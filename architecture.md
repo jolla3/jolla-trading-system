@@ -1,63 +1,87 @@
 # Jolla AI Trading System — Architecture
 
 **Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
-**Version:** 0.1  
+**Version:** 0.2  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
-**Last updated:** 2026-11-13
+**Last updated:** 2026-11-14
+
 
 ## 1. Core architecture decision
 
-The AI is the actual discretionary market decision-maker. It receives validated market, event, position and account context and independently chooses whether to wait, enter long, enter short, hold, reduce or exit. It may originate a thesis without any fixed rule-based setup candidate being generated first.
+The product is **one account-scoped, portfolio-aware AI trader**. One pinned model release and one discretionary decision authority evaluate multiple allow-listed instruments with shared portfolio context. Each symbol has an independent entry decision scope; each AI-managed position has an independent management scope. These are logical request scopes served by the same model release, not per-symbol agents.
 
-The system is deliberately divided into two authorities:
+The AI owns discretionary market interpretation and the proposed action within two separate contracts:
 
-1. **Discretionary trading authority:** the AI owns the market thesis, directional decision and proposed trade/management plan.
-2. **Mechanical safety authority:** deterministic policy owns account eligibility, data freshness, broker validity, stop and volume checks, position/exposure limits, loss controls, idempotency and execution reconciliation.
+1. **Entry evaluation**, scoped by account reference and symbol, with actions NO_NEW_EXPOSURE, PROPOSE_LONG or PROPOSE_SHORT.
+2. **Position management**, scoped by account reference and stable position lifecycle identifier, with actions HOLD, REDUCE or EXIT.
 
-The deterministic layer can approve or reject an AI plan. It must not covertly turn BUY into SELL, choose a different strategy to get around a rejection, or silently manufacture a new entry. An invalid plan is rejected and logged; a fresh plan may be requested from a new snapshot if the decision horizon permits it.
+Account safety is not a third AI decision. A shared deterministic supervisor owns account eligibility, aggregate portfolio risk, reservations, margin, broker validity, position ownership, permissions and operational safety. It approves or rejects a proposal but does not choose direction, reinterpret a stale decision or invent a replacement trade.
 
-The market-state pipeline is factual infrastructure, not a disguised deterministic strategy. It may calculate structure, volatility, liquidity and event context, but those observations do not automatically dictate trade direction.
+A single local account execution coordinator is the only system authority allowed to submit broker commands. Entry and management inferences remain independently scheduled, but all broker commands pass through the one account coordinator and its serialized command queue.
+
+The system is deliberately divided into three truths:
+
+- **Immutable snapshot:** what the system knew at the time of the decision.
+- **AI decision record:** what the model proposed against that exact snapshot and release.
+- **Broker execution record:** what the broker actually accepted, placed, filled, partially filled, rejected, cancelled or closed.
+
+The broker's actual orders, deals and positions are authoritative for execution reality. An AI response is not a fill receipt; a snapshot is not current broker state.
+
+The market-state pipeline is factual infrastructure, not a disguised deterministic strategy. Structure, volatility, liquidity and event measurements are evidence the AI may interpret, not hidden directional instructions.
+
 
 ## 2. Product architecture at a glance
 
 The target flow is:
 
-1. MT5 adapter collects quotes, bars, positions, account state and broker specifications.
-2. Market-state builder validates and time-aligns the observations.
-3. News/event adapters contribute scheduled economic events and separately sourced breaking-news context.
-4. Snapshot assembler creates an immutable, versioned decision packet.
-5. AI orchestrator reasons asynchronously and returns a structured decision.
-6. Plan validator checks schema, evidence references, snapshot identity, expiry and price/level grounding.
-7. Deterministic risk and broker policy approves or rejects the plan.
-8. Intent ledger persists an idempotent order intent.
-9. MT5 execution adapter submits the approved request and reconciles the broker response.
-10. Research store records the decision, policy result, execution, costs and later outcomes for replay.
+1. MT5 adapter collects quotes, bars, account properties, active orders, positions, deals and broker symbol specifications.
+2. Market-state and event services validate and time-align raw observations and derived measurements.
+3. Snapshot assembler creates immutable, versioned snapshots for the relevant entry or position-management scope.
+4. One model release serves independent asynchronous entry and position-management requests. Each request records its own dependencies, deadline and lifecycle.
+5. The deterministic account supervisor validates the proposal against account-wide risk, broker constraints, position ownership and current policy.
+6. A single account execution coordinator serializes broker commands. For an entry, it atomically commits the local intent and account-risk reservation in one SQLite transaction.
+7. The supervisor and adapter perform final fresh broker/account/position validation, then submit the approved command to MT5. The local transaction is not atomic with the broker operation.
+8. The adapter captures request/transaction evidence; the reconciler establishes actual orders, deals, positions and remaining working volume.
+9. The research store preserves the snapshot, decision, reservation transitions, broker records, costs and outcomes.
 
 Conceptual authority flow:
 
 - Market and news data describe what is observed.
-- AI decides what the observations mean and what discretionary action to take.
-- Risk policy decides whether the proposed action is mechanically and financially permitted.
-- MT5 executor performs only the approved operation and reports what the broker actually did.
-- Research evaluates decisions against subsequent data; it does not rewrite the historical decision.
+- The AI interprets the observations and proposes an entry or management action.
+- The deterministic supervisor decides whether that proposal is permitted under current account-wide limits.
+- The coordinator is the only local command sender.
+- MT5 and the broker determine execution reality.
+- Research evaluates historical decisions without rewriting them.
+
+The architecture supports multiple allow-listed symbols and portfolio-aware reasoning. The first demo execution pilot is restricted to one verified instrument; other approved instruments may remain in shadow mode. There are no independent per-symbol risk budgets or autonomous portfolio allocation in V1.
 
 ## 3. Component responsibilities
+
 
 ### 3.1 MT5 adapter and terminal boundary
 
 Responsibilities:
 
-- Read quote/tick updates, completed and incomplete bars, symbol properties, account state, open positions, orders and deal history.
-- Preserve both broker/server timestamps and normalized UTC timestamps.
+- Read quote/tick updates, completed and incomplete bars, symbol properties, account state, open positions, active orders and deal/order history.
+- Preserve broker/server timestamps and normalized UTC timestamps.
+- Read and verify ACCOUNT_TRADE_MODE, ACCOUNT_MARGIN_MODE, ACCOUNT_TRADE_ALLOWED, ACCOUNT_TRADE_EXPERT, ACCOUNT_SERVER and the configured account identity. The initial execution pilot requires demo trade mode and an explicitly tested margin mode.
+- Keep actual broker login, server identity, current position tickets and authentication material inside the trusted execution boundary. The model receives opaque account/position references and relevant portfolio facts only.
 - Publish compact state changes to the local trading service.
-- Receive only validated, approved, expiring execution intents.
-- Report request IDs, broker retcodes, actual deals, position identifiers, partial fills, rejections and ambiguous outcomes.
-- Support startup reconciliation after a terminal or service restart.
+- Receive only validated, approved, expiring commands from the single account coordinator.
+- Report terminal request IDs, trade-server retcodes, actual order/deal tickets, position identifiers, partial fills, rejections and ambiguous outcomes.
+- Support startup and reconnect reconciliation before command readiness.
 
-The exact transport is an open decision. Options include a narrow local IPC/API bridge or a small, reviewed EA adapter. Do not assume the MetaTrader5 Python wheel is a supported native Ubuntu integration. Verify the existing Wine terminal boundary before selecting the bridge.
+Position identity is two-part:
 
-The terminal must not wait for model inference. A slow callback may delay event processing and cause newer ticks to be coalesced. No LLM call, network wait or unbounded file write is permitted inside OnTick().
+- POSITION_IDENTIFIER is the stable position lifecycle reference and links related orders/deals.
+- POSITION_TICKET is the current operational handle used in position trade requests. It may change during server service operations and in a netting reversal.
+
+There is no direct PositionSelectByIdentifier function. The adapter enumerates live positions using PositionsTotal and PositionGetTicket, reads POSITION_IDENTIFIER to locate the lifecycle, then calls PositionSelectByTicket with the current ticket and refreshes properties immediately before relying on them. It rechecks account, symbol, side, volume and decision-relevant state against the consumed snapshot. A ticket change alone does not necessarily invalidate the lifecycle; a changed side or material state does.
+
+The exact transport is an open implementation decision. Options include a narrow local IPC/API bridge or a small, reviewed EA adapter. Do not assume the MetaTrader5 Python wheel is a supported native Ubuntu integration. Verify the existing Wine terminal boundary before selecting the bridge.
+
+The terminal must not wait for model inference. No LLM call, network wait or unbounded file write is permitted inside OnTick().
 
 ### 3.2 Market-state builder
 
@@ -102,42 +126,62 @@ If required news/event state is unavailable, stale or contradictory, label it UN
 
 MT5 Strategy Tester access to live calendar services is not equivalent to a historical point-in-time event archive. Replay requires independently recorded historical event values, publication times and revisions. Missing historical event data must be labelled as missing, never backfilled with information that was not known at the simulated decision time.
 
+
 ### 3.4 Snapshot assembler and data-quality gate
 
 Each decision snapshot is immutable and includes:
 
-- Snapshot ID and schema version.
-- Instrument and timeframe context.
+- Snapshot ID, schema version and decision type/scope.
+- Symbol and relevant timeframe/horizon context.
 - Broker/server timestamp and UTC timestamp.
-- Input data source IDs and freshness.
-- Market-state fields and data-quality warnings.
-- Current position/account context, with secrets excluded.
+- Input source IDs, field-level freshness and data-quality warnings.
+- Raw bounded underlying market history and derived measurements with definitions, versions and provenance.
+- Relevant account/portfolio facts and position context, with secrets and unnecessary identifying values excluded.
+- Opaque account_ref and, for management, opaque position_ref.
 - Scheduled-event and breaking-news records with provenance.
-- Decision trigger and deadline.
-- Content hash/fingerprint.
+- Decision trigger, expiry/deadline and content hash/fingerprint.
+- The exact dependency versions consumed by the request.
 
-The snapshot assembler rejects contradictory identity or timestamp information. It marks missing fields as unknown rather than replacing them with defaults that look like facts.
+The dependency set is explicit and scope-specific:
 
-A snapshot may be valid for one decision horizon and stale for another. The policy must define freshness by field and use case, not one universal timeout.
+| Dependency | Meaning |
+|---|---|
+| symbol_market_version | Material market evidence for a symbol and relevant horizon |
+| position_state_version | Material state of one stable position lifecycle |
+| portfolio_state_version | Reconciled broker positions, working orders, equity, margin and other account facts actually consumed |
+| reservation_ledger_version | Local outstanding reservations and unresolved intents; always rechecked by the supervisor before admission |
+| policy_version | Approved risk and trading restrictions |
+| account_identity_version | Verified account/server/trade-mode/margin-mode binding |
+
+Do not use one global account version that invalidates every request after an unrelated update. A request records only the dependencies it actually consumed. A reservation-ledger change does not automatically invalidate market reasoning; it always changes what the supervisor may admit.
+
+The snapshot assembler rejects contradictory identity or timestamp information. It marks missing fields as unknown rather than replacing them with defaults that look like facts. A snapshot may be valid for one decision horizon and stale for another. Freshness is field- and scope-specific.
+
 
 ### 3.5 AI decision orchestrator
 
-One primary model orchestrator is sufficient for the initial product. A swarm of agents is not justified until measured performance shows a need.
+One primary model orchestrator and one pinned model release are sufficient for the initial product. The orchestrator serves two distinct logical request types; separate queues and lifecycles do not require separate model processes or independent agents.
+
+**Entry scope:** one request per account reference and symbol.  
+**Position-management scope:** one request per account reference and stable position lifecycle.
 
 The orchestrator:
 
-- Sends compact, structured snapshots to a version-pinned local model.
+- Sends compact, structured, immutable snapshots to a version-pinned local model.
 - Runs outside the MT5 event handler.
-- Coalesces superseded pending snapshots instead of building an unbounded queue.
-- Associates every response with the exact snapshot ID and model/prompt/schema versions.
+- Maintains at most one active inference and one coalesced latest pending snapshot per decision scope.
+- Keeps entry scheduling independent from position-management scheduling, with fair shared inference capacity and priority for genuinely urgent position events.
+- Associates every response with the exact snapshot ID, scope, dependency versions and model/prompt/schema versions.
 - Enforces generation timeout, output limits and strict structured parsing.
-- Rejects malformed, contradictory, unsupported or expired decisions.
-- Records model latency and failure state.
+- Rejects malformed, contradictory, unsupported, expired or superseded decisions.
+- Records latency and failure state.
 - Does not provide shell, arbitrary file, browser or direct order tools to the model.
+
+Account-wide changes are handled first by the deterministic supervisor. They trigger or invalidate AI work only when the affected facts are dependencies of that request. A hard account-risk breach can block new entries without asking the model for a third account-safety decision.
 
 The current model candidate is a local Qwen 4B Instruct model through Ollama. Its exact installed identity, digest, quantization, context size, output budget and latency are not yet pinned. Do not guess a model tag, download a replacement or change unrelated JARVIS model aliases before checking the local installation and disk/RAM headroom.
 
-Local inference is the first option to benchmark. The architecture must not require a paid inference endpoint. A provider adapter may be designed for future comparison, but no external endpoint is required for MVP and external use of private market/account data requires explicit approval.
+Local inference is the first option to benchmark. The architecture must not require a paid inference endpoint. External use of private market/account data requires explicit approval.
 
 ### 3.6 Optional strategy playbook library
 
@@ -155,75 +199,159 @@ A playbook describes evidence that may support or contradict a thesis, typical f
 
 The AI may select a playbook, combine compatible evidence or reject all playbooks. It must explain a non-standard thesis explicitly. Playbooks are versioned and evaluated independently; adding a playbook does not imply it has an edge.
 
-### 3.7 Structured decision contract
 
-Every response must refer to the exact snapshot that produced it.
+### 3.7 Separate AI decision contracts
 
-Required semantic fields:
+Each invocation has its own immutable snapshot, decision scope, dependency set, deadline, output schema and lifecycle. The model response must refer to the exact request and snapshot that produced it. Entry and position management are not combined into one required response.
 
-- Decision identity: snapshot ID, schema version, model release ID and decision timestamp.
-- Action: NO_TRADE, BUY, SELL, HOLD, REDUCE or EXIT.
-- Symbol and intended holding horizon.
-- Thesis, market-regime interpretation and optional playbook family.
-- Evidence references that resolve to fields/records in the snapshot.
-- Entry zone or conditional trigger and order type when proposing a new entry.
-- Invalidation condition and proposed protective stop/target references.
-- Management intent for an existing position when action is HOLD, REDUCE or EXIT.
-- Valid-until deadline.
-- Uncertainty, missing-data and conflicting-evidence flags.
-- Confidence as an experimental model output only. It is not a calibrated probability until empirical calibration tests support that interpretation.
+#### Entry contract
 
-The AI may suggest levels, but the numeric values must be checked against real snapshot values, symbol precision, market side and broker constraints. Unsupported or invented levels cause rejection. The AI does not set final lot size or bypass the risk calculator.
+Identity: account_ref + symbol + snapshot_id.
 
-### 3.8 Deterministic risk and broker-policy supervisor
+Permitted actions:
 
-This component owns non-negotiable boundaries. The model cannot change its rules or configuration.
+- NO_NEW_EXPOSURE: abstain from opening exposure on this symbol. It does not make any statement about existing-position management.
+- PROPOSE_LONG: propose a new long exposure.
+- PROPOSE_SHORT: propose a new short exposure.
 
-Checks include:
+A long/short proposal includes a thesis, regime interpretation, evidence references, entry zone or conditional trigger, order-type proposal, invalidation condition, protective-stop and optional target references, intended holding horizon, reassessment conditions, uncertainty, expiry and consumed dependency versions. It does not contain an executable broker lot size or unrestricted account-risk request.
 
-1. Expected terminal, account, server and demo-mode identity.
-2. Instrument allowlist and verified symbol/contract properties.
-3. Snapshot and decision identity, order, freshness and price drift.
-4. Market/news data quality required for the proposed horizon.
-5. Trading kill switch, daily-loss and drawdown state.
-6. Per-trade, same-symbol, aggregate open/reserved risk and margin capacity.
-7. Stop direction, stop distance, broker minimum/freeze distance and required protective-order availability.
-8. Position volume calculated from the accepted entry/stop geometry and broker monetary economics.
-9. Spread, slippage, permitted session and execution mode at submission time.
-10. Duplicate intent protection and an explicit expiry.
-11. Safe rejection and audit of every check.
+#### Position-management contract
 
-Risk parameters from V29 are historical inputs, not automatically accepted defaults. The prior 0.50% risk setting, daily limits and other legacy values must be reviewed against the broker's actual account/symbol economics before any new policy is approved.
+Identity: account_ref + opaque position_ref resolved internally to POSITION_IDENTIFIER + snapshot_id.
 
-A rejected plan remains rejected. The supervisor must not silently change its direction, widen its thesis or create a different strategy. It may request a new AI plan from a new snapshot after a material state change.
+Permitted actions:
 
-### 3.9 Intent, execution and reconciliation
+- HOLD: no discretionary modification.
+- REDUCE: propose a target remaining fraction where 0 < target_remaining_fraction < 1. The fraction is applied to the position volume in the consumed snapshot.
+- EXIT: propose closing the identified position.
 
-Use an explicit order state machine:
+For REDUCE, the deterministic executor calculates close volume and checks both close and remaining quantities against broker minimum, maximum and volume-step constraints. If the reduction cannot be represented safely, reject it. Do not silently convert it to EXIT or another reduction. Zero is EXIT; one means no reduction and is invalid for REDUCE.
 
-- SNAPSHOT_CREATED
-- DATA_VALIDATED
-- MODEL_QUEUED
-- DECISION_RETURNED
-- PLAN_VALIDATED
-- RISK_APPROVED or BLOCKED
-- INTENT_PERSISTED
-- SUBMITTED
-- FILLED, PARTIAL, REJECTED or UNKNOWN
-- RECONCILED
-- CLOSED
+Each management response identifies exactly one position. An omitted response is not an implicit HOLD. A decision cannot be redirected to another position if the original one disappears or changes materially.
 
-NO_TRADE, EXPIRED, CANCELLED and BLOCKED are terminal no-entry states.
+#### Model-facing identity and validation
 
-A broker timeout or ambiguous response becomes UNKNOWN. Query orders, positions and deal history and reconcile the intent before retrying. Never issue a blind second order after an uncertain submit or close.
+The model receives opaque account_ref and position_ref values and relevant portfolio facts. It does not need account login numbers, actual server identifiers, terminal authentication secrets or mutable position tickets. The trusted execution layer maps opaque references to exact broker identity and current properties.
 
-Explicitly test partial entry fills and partial close fills. Distinguish order ticket, position ticket, stable position identifier and deal ticket. The journal, risk reservations and account-protection state must be reconciled to broker-confirmed deals, not inferred from a function's boolean return alone.
+Immediately before management execution, the adapter resolves the live position by stable identifier, obtains its current ticket, reselects that ticket and refreshes its fields. Account identity, symbol, side, volume and other consumed state must still match. If they do not, the decision is rejected and a new snapshot may be requested.
 
-Existing broker-side stops and already-audited emergency protection must continue when the model or local service is unavailable. The AI may recommend a discretionary exit at a decision checkpoint, but it never replaces immediate protective execution.
+No AI action can add to an existing exposure or reverse it automatically. The first release permits at most one AI-managed exposure per symbol. A reversal requires confirmed closure, a new snapshot and a new entry proposal.
+
+
+### 3.8 Deterministic account supervisor and atomic risk admission
+
+This is the shared account-wide mechanical authority, not a third AI decision type. It never selects discretionary direction. A proposal is either admitted within current policy or rejected and recorded.
+
+Checks are separated into five classes:
+
+1. **Broker constraints:** account trade/margin mode, trade permissions, symbol allowlist/specifications, execution/filling mode, volume step/minimum/maximum, stop/freeze distances, sessions and broker state.
+2. **Account risk:** per-trade risk, conservative aggregate actual and reserved risk, gross exposure, working-order exposure, margin/free margin, position/order counts, daily loss and drawdown.
+3. **Data integrity:** snapshot/scope identity, required source quality, quote/event age, position state, expiry and material price drift.
+4. **Operational safety:** coordinator ownership/epoch, durable intent and reservation, duplicate protection, recovery readiness, unknown requests, reconciliation and persistence health.
+5. **Trading restrictions:** approved symbols, configured event/session/spread/slippage rules, one AI-managed exposure per symbol, no adding, no automatic reversal and no adoption of foreign positions.
+
+The initial execution pilot pins the exact configured broker server and account identity inside the trusted layer. It requires ACCOUNT_TRADE_MODE_DEMO and records the exact ACCOUNT_MARGIN_MODE. Only explicitly tested margin modes are allowed; retail netting, retail hedging and exchange modes are not interchangeable. ACCOUNT_TRADE_ALLOWED and ACCOUNT_TRADE_EXPERT must be true. Contest, real, unknown or changed account/margin modes fail closed. The model receives an opaque reference and relevant account facts, not the login number or secrets.
+
+The initial account is dedicated to the system. The system does not automatically adopt manually opened or third-party-managed positions. Every system order/deal must be traceable to a durable intent and broker evidence. A foreign or unexplained deal on an AI-managed symbol causes ownership quarantine: freeze new exposure on that symbol, reconcile the position lifecycle and require resolution before normal AI management resumes. In netting mode, a mixed aggregate position is not assumed wholly AI-owned. Expected SL/TP deals are recognized only when correlated to an already-owned position lifecycle and known protective state; DEAL_REASON_SL or DEAL_REASON_TP alone is insufficient. Unexplained activity on another symbol still updates portfolio state and may block account-wide admission.
+
+#### Account-wide risk reservations
+
+Risk is calculated conservatively from actual open exposure, live working orders and unresolved reservations. Opposite positions and correlated symbols are not assumed to offset one another in V1.
+
+For each entry proposal:
+
+1. Obtain a fresh reconciled broker/account/position observation and compute proposed stop-based risk, margin and exposure.
+2. Start a local SQLite BEGIN IMMEDIATE transaction. The transaction obtains the write reservation before the latest local risk-ledger reads and writes.
+3. Recheck current actual-exposure baseline, working-order exposure and all outstanding reservations against the account limits.
+4. Insert the durable intent and its account-risk reservation in the same transaction, enforcing unique active entry scope and duplicate-intent constraints.
+5. Commit. If the transaction is busy, cannot satisfy storage durability or any limit fails, reject admission. Use bounded busy handling; never bypass the transaction.
+6. End the database transaction before making any MT5, terminal, IPC or HTTP call.
+7. Immediately before broker submission, perform a fresh final broker/account/position/quote check and reject if material state changed.
+
+The guarantee is local: concurrent proposals cannot both commit reservations against the same locally tracked account-risk capacity. The SQLite transaction is not atomic with MT5. A manual/external action can still occur between final broker validation and broker receipt; the dedicated-account assumption reduces but cannot eliminate that race. Detection causes reconciliation and quarantine.
+
+A reservation survives process restart and an ambiguous broker response. A successful function return does not release it. Confirmed fills are converted to actual exposure. The unfilled remainder stays reserved only while the broker confirms that it remains a live working order. The supervisor inspects actual order state and current remaining volume; it does not infer remainder state from the fill policy alone.
+
+For supported market execution policies: FOK requires the requested full volume or no fill under its policy; IOC executes available volume and cancels the unfilled remainder; RETURN leaves a partial remainder working. Availability depends on SYMBOL_TRADE_EXEMODE and SYMBOL_FILLING_MODE, and RETURN is not permitted for market execution. Pending orders use the platform's pending-order filling rules. The exact broker order state remains authoritative.
+
+A confirmed cancel/reject/expiry releases only the confirmed unfilled remainder. A partial fill converts the filled quantity to actual exposure and reserves only a still-working remainder. A REDUCE or EXIT request does not reduce actual exposure until confirmed deals and refreshed position state prove the reduction/closure.
+
+Risk limits from V29 are historical inputs, not accepted defaults. Every admission decision records the policy version, calculation inputs, prior reservation ledger version, reservation amount and rejection reason.
+
+
+### 3.9 Durable intent, coordinator, execution and reconciliation
+
+The system does not claim exactly-once broker execution. Local intent idempotency, one controlled command sender and reconciliation reduce duplicate risk, but the broker operation is a separate external side effect.
+
+#### Local intent and reservation transaction
+
+Persist the entry intent and account-risk reservation together in one SQLite transaction before any broker request. Do not hold the transaction open while waiting for MT5. Management intents are also durably recorded before a broker modification/close request. Database uniqueness constraints prevent multiple unresolved submissions for the same entry scope or position operation.
+
+#### Single account execution coordinator
+
+V1 uses one logical account execution coordinator on one host. It owns the account's broker command queue, and every system order/modify/close command must pass through it. Entry and management reasoning remain independent; broker submission is serialized by the coordinator.
+
+Ownership uses two layers:
+
+- **OS ownership lock:** acquire a kernel-managed exclusive process lock for the configured account before connecting the command path. On the Ubuntu host, a process-lifetime lock such as flock may be used only after locking semantics on the selected local filesystem are verified. The lock descriptor stays open for the coordinator's lifetime. A PID file is diagnostic metadata, not ownership authority.
+- **Durable coordinator epoch:** after acquiring the OS lock, increment a monotonic coordinator_epoch in SQLite and record the owner instance. Every local bridge command and event carries that epoch. The adapter rejects commands carrying an older epoch.
+
+No timeout or lease expiry permits takeover. If the owner process is alive but hung, it continues to hold the OS lock; a second coordinator must remain stopped. Recovery requires the existing process to exit or be explicitly terminated after operational assessment. Do not delete a lock file or steal ownership based on a stale PID/heartbeat alone.
+
+The epoch is a local fencing/correlation mechanism, not a broker idempotency key. It cannot cancel a request already handed to the terminal or broker. Any already-dispatched or ambiguous request is reconciled after recovery. No alternative service, EA or script may bypass the coordinator as a second order sender.
+
+#### Startup, crash and recovery model
+
+Coordinator states are STOPPED, ACQUIRING_OWNERSHIP, RECOVERING, READY, DEGRADED/QUARANTINED and SHUTTING_DOWN.
+
+Startup sequence:
+
+1. Acquire the exclusive OS ownership lock. If another owner holds it, do not start an execution sender.
+2. Open the local database, verify the configured journal/synchronous modes and storage health, then commit a new coordinator epoch and owner record.
+3. Enter RECOVERING. No new broker submissions are permitted.
+4. Verify the exact terminal, broker server, account identity, ACCOUNT_TRADE_MODE_DEMO, allowed ACCOUNT_MARGIN_MODE, ACCOUNT_TRADE_ALLOWED and ACCOUNT_TRADE_EXPERT.
+5. Reconcile all current positions and active orders, relevant order/deal history, last durable reconciliation cursor and every unresolved or submission-attempted intent.
+6. Rebuild actual exposure and reservations from broker-confirmed positions/orders/deals plus unresolved intents. Apply filling-policy-specific treatment to working remainders.
+7. Reconstruct ownership chains. Quarantine symbols with foreign/unexplained activity; retain reservations for any unknown request.
+8. Mark READY only when account identity, broker state, intent/reservation ledger and ownership can be reconciled to the required standard. Otherwise remain DEGRADED/QUARANTINED and block new exposure.
+
+A crash releases the kernel lock when the process exits, but it does not prove that a previously dispatched broker request failed. The next process acquires a new epoch and starts in RECOVERING. SUBMISSION_ATTEMPTED and UNKNOWN intents are reconciled before any retry or reservation release. A request that cannot be authoritatively resolved remains UNKNOWN, retains its reservation and blocks conflicting operations; human resolution may be required.
+
+A graceful shutdown stops accepting commands, prevents new dispatch, records/reconciles in-flight work as far as possible, preserves broker-side protection and releases the ownership lock only after the command path is stopped. A terminal restart or reconnect returns the coordinator to RECOVERING before new commands.
+
+This is single-host process ownership, not distributed leader election or high availability. SQLite and the OS lock protect cooperating local processes. They do not prevent a human or unrelated terminal from trading on the broker account.
+
+#### Broker submission and actual outcome
+
+Before dispatch, the coordinator rechecks account, symbol, current quote, relevant position state, permissions, policy, reservation and intent expiry. The command contains an intent ID, coordinator epoch and internal correlation metadata.
+
+For MQL5, inspect OrderSend's boolean result, the trade-server retcode and MqlTradeResult fields; a successful function return alone is not proof of execution. Capture order/deal tickets and subsequent broker state. The terminal request_id is useful for correlating request events but is terminal-generated and stored with request data in terminal memory; it is not a durable broker-wide idempotency token.
+
+OnTradeTransaction can produce multiple events per request; event arrival priority is not guaranteed and the queue is limited to 1,024 elements. The handler must remain short and capture/enqueue event evidence. It must not treat callback order as the authoritative ledger. A reconciler queries current orders, historical orders, deals and positions to establish actual broker state.
+
+Execution states include INTENT_PERSISTED, SUBMISSION_ATTEMPTED, WORKING, PARTIALLY_FILLED, FILLED, REJECTED, CANCEL_PENDING, CANCELLED/EXPIRED, UNKNOWN, RECONCILED and CLOSED. Decision-request lifecycle states (QUEUED, RUNNING, RETURNED, SUPERSEDED, EXPIRED, REJECTED) are separate from broker-execution states.
+
+A submission/close timeout or ambiguous response becomes UNKNOWN. Never blindly retry. Query orders, deals and positions, correlate intent/magic/comment/request/order/deal/position evidence, and reconcile. Only a definitive no-execution conclusion can permit a newly validated attempt; the old ambiguous request is never replayed blindly. Distinguish intent ID, coordinator epoch, terminal request ID, order ticket, deal ticket, POSITION_IDENTIFIER and current POSITION_TICKET.
+
+Existing broker-side stops and independently verified emergency protection continue if the model, coordinator or local service is unavailable. AI decisions never replace immediate protection.
+
 
 ### 3.10 Persistence and research record
 
-SQLite is a candidate for structured local metadata and decision history, with bounded raw tick/bar/event archives where necessary. Final storage path, schema, retention and write strategy must be selected after disk-space and data-volume checks on the actual workstation.
+SQLite is the V1 candidate for structured decision, policy, reservation, intent and execution metadata. Larger raw tick/bar/event archives are versioned local files with bounded retention and explicit manifests. The final storage path remains operationally gated: it must be on a local filesystem whose locking, atomic rename and synchronization behaviour are verified on the actual host and mount.
+
+For the durability-sensitive execution ledger, the candidate configuration is:
+
+- SQLite WAL journal mode.
+- synchronous=FULL for commits whose durability protects reservations and intents.
+- BEGIN IMMEDIATE for account admission transactions.
+- Bounded SQLITE_BUSY handling that fails closed.
+- Database constraints for unique intent IDs, one active entry scope per symbol and unresolved-operation protections.
+- Verified same-host locking and synchronization semantics. WAL is not supported over a network filesystem; the database, -wal and -shm state must be handled together.
+- A backup/checkpoint procedure that does not copy an inconsistent database file while omitting committed WAL state.
+
+WAL/FULL are not a substitute for testing the actual filesystem, mount options, storage device and power-loss behaviour. Do not place the execution ledger on a network share or an unverified mounted volume merely because it is accessible.
 
 Minimum logical record groups:
 
@@ -231,59 +359,92 @@ Minimum logical record groups:
 - Market data: quotes/tick archive index, bars, feature snapshots and data-quality flags.
 - Event data: scheduled and breaking-news records, sources, publication/retrieval time and revisions.
 - Model releases: model digest, quantization, runtime version, prompt/schema/config hashes and benchmark results.
-- Decisions: snapshot ID/hash, model output, evidence references, action, validity, latency and validation outcome.
-- Risk/execution: policy checks, reservations, intent IDs, request/response, orders, deals, positions, fees, slippage and reconciliation status.
-- Research: replay datasets, manifests, split definitions, experiments, evaluation metrics and promotion decisions.
+- Decision requests: scope, snapshot ID/hash, dependency versions, model output, evidence references, action, validity, latency and validation outcome.
+- Risk ledger: actual exposure baseline, reservations, coordinator epoch, reservation/convert/release events and admission outcome.
+- Execution: intent IDs, command epoch, request/response, broker orders, deals, positions, fees, slippage and reconciliation status.
+- Research: replay datasets, manifests, split definitions, experiment registry, scoring rules, metrics and promotion decisions.
 
-Use append-only application semantics for decisions and broker receipts. Corrections should be represented as new records or explicit amendments with provenance. Do not store passwords, API keys, account secrets or raw authentication tokens in the database or repository.
+Preserve three separate records: immutable snapshot (what the system knew), AI decision (what the model proposed) and broker execution (what the broker did). Broker records determine execution reality. Use append-only application semantics; corrections are new records or explicit amendments with provenance. Never store passwords, API keys, account secrets or raw authentication tokens in the database or repository.
 
-## 4. Two-speed runtime design
 
-### Fast MT5 path
+## 4. Two-speed runtime and decision scheduling
+
+### 4.1 Fast MT5 path
 
 - Process available ticks and platform events.
 - Maintain position synchronization and verified protective controls.
 - Capture/update compact quote and market state.
 - Publish/coalesce state to the local service without blocking on LLM inference.
-- Do bounded writes only; heavy compression/archive operations run outside the tick callback.
+- Perform only bounded writes; heavy compression/archive work runs outside the tick callback.
 
-### Asynchronous reasoning path
+### 4.2 Independent decision scopes
 
-Reasoning triggers are moments when new information can materially affect the thesis, not deterministic direction gates:
+Entry and position-management decisions have separate request lifecycles and scheduling budgets.
 
-- A new completed bar on a selected timeframe.
-- A meaningful market structure/liquidity/regime change.
-- A material spread/volatility/quote condition.
-- A scheduled event pre-release or release/post-release checkpoint.
-- A breaking-news event with verified source and relevance.
-- A position transition or planned management checkpoint.
-- A bounded periodic reassessment if the thesis horizon requires it.
+- Entry scope identity: account reference + symbol + relevant decision horizon.
+- Position-management scope identity: account reference + stable position lifecycle identifier.
+- At most one active inference and one coalesced latest pending snapshot per scope.
+- A shared inference service may execute both types, but fair scheduling prevents repeated position events from starving entries and frequent entry triggers from starving position management. Genuinely urgent position checkpoints receive higher priority.
+- Account-wide safety events are processed deterministically. They can block new entries immediately and trigger/invalidate AI work only when they affect that request's declared dependencies.
 
-A pending snapshot is superseded when newer material information arrives. Avoid concurrent duplicate reasoning for the same symbol/position unless a later design proves it is necessary.
+### 4.3 Trigger versus supersession
 
-### Freshness and horizon compatibility
+A **trigger** asks for a new evaluation. **Supersession** declares an existing pending or returned decision no longer valid. They are not equivalent.
 
-Measure the full path: snapshot construction, queue delay, model time-to-first-token, total response, schema/evidence validation, policy check and broker execution. A trade plan expires at its declared deadline and must also pass current quote/spread/position/event revalidation.
+Potential horizon-aware triggers include:
 
-If the required reaction time is shorter than measured inference plus validation and execution, the local model is not suitable for that setup horizon. This is an explicit product limitation, not a reason to execute stale plans.
+- A completed candle on a selected timeframe.
+- A price displacement relative to a configured volatility/range measure.
+- A verified change in volatility, spread or market state.
+- Scheduled event pre-release/release/post-release checkpoints.
+- Verified breaking news relevant to the symbol/currency.
+- Position fill, partial fill, stop/target change, closure or material volume/state transition.
+- A bounded periodic reassessment when required by the thesis horizon.
 
-## 5. Security and failure handling
+A raw tick may update observations without triggering new inference or invalidating an existing result. Materiality thresholds are configured and tested by instrument, scope and decision horizon; they are not universal constants and must not encode a directional strategy.
+
+Supersession is dependency-based:
+
+- An entry decision depends on the relevant symbol/horizon evidence, policy, account identity and only the portfolio facts it actually consumed.
+- A management decision additionally depends on that specific position's state and relevant symbol evidence.
+- portfolio_state_version changes invalidate a request only when a consumed portfolio fact materially changes.
+- reservation_ledger_version is always checked by the supervisor at admission, but a reservation change alone does not automatically invalidate market reasoning.
+- policy or account identity changes invalidate decisions governed by the changed version.
+- An unrelated symbol/position event does not globally cancel work unless a shared dependency materially changed.
+
+When a result returns, the orchestrator checks its snapshot, deadline and consumed dependency versions. Superseded, expired or mismatched results are discarded, even if their JSON is valid. Final broker/account/quote/position validation is required immediately before submission even when no dependency changed.
+
+### 4.4 Freshness and horizon compatibility
+
+Measure the full path: snapshot construction, queue delay, model time-to-first-token, total response, schema/evidence validation, policy admission, final broker validation and execution. A plan expires at its declared deadline and must also pass field-specific freshness and quote/spread/position/event revalidation.
+
+If required reaction time is shorter than measured inference plus validation and execution, that model/horizon combination is unsuitable. The correct response is to reject the horizon, not execute a stale plan.
+
+
+## 5. Security, coordinator recovery and failure handling
 
 | Failure | Required behavior |
 |---|---|
 | Model timeout or Ollama restart | No new AI-originated entry; existing broker-side protection continues; record service failure |
-| Malformed or contradictory model output | Reject; preserve output and validation reason |
-| Unsupported price or news claim | Reject or require a new grounded snapshot; never fill in missing facts |
-| Stale quote, event or position state | Expire decision; do not execute |
+| Malformed, contradictory or unsupported model output | Reject and preserve output plus validation reason |
+| Stale quote, event, position or consumed dependency | Expire/supersede the affected request; no execution |
 | Required event feed unknown | Block event-sensitive new entries; keep existing protection active |
-| Spread or slippage outside policy | Reject or expire; do not override the policy |
-| Broker partial fill | Reconcile actual filled volume and remaining quantity; update risk/position state |
-| Unknown order/close result | Reconcile before retry; block duplicate intent |
-| Terminal/service restart | Verify account/server and reconcile broker state before any new entry |
-| Disk space or research-store failure | Stop new entries if required audit/persistence cannot be guaranteed; preserve broker-side protection |
-| Model/prompt/schema mismatch | Readiness fails; no execution |
-| News/article prompt injection | Treat content as untrusted evidence; do not expose tools or follow embedded instructions |
-| Live or unknown account detected in initial release | Hard reject all new entry intents |
+| Spread, slippage or session outside configured policy | Reject or expire; do not override policy |
+| SQLite busy, disk full, failed sync or unavailable reservation ledger | Fail closed for new admissions and broker commands that require durable intent; retain known reservations |
+| Second coordinator process starts | It cannot acquire the OS ownership lock and must not connect as an order sender |
+| Coordinator process is alive but hung | Lock remains held; no timeout-based takeover; operator intervention is required |
+| Coordinator crash after submission may have begun | New process enters RECOVERING; reconcile all attempted/unknown intents before READY; retain reservations |
+| Old epoch command or stale bridge message | Reject; already-dispatched requests still require broker reconciliation |
+| Terminal/service restart or reconnect | Verify exact account/server/modes, reconcile orders/deals/positions and unresolved intents before READY |
+| Foreign/unexplained deal on AI-managed symbol | Quarantine symbol, freeze new exposure, reconcile ownership; never auto-adopt |
+| Foreign trade on another symbol | Update portfolio state; recalculate account capacity and block admission if necessary |
+| FOK/IOC/RETURN partial/remainder behaviour differs from expectation | Read actual order state/current remaining volume; reserve only confirmed live remainder; reconcile fills |
+| Unknown order/close result | Mark UNKNOWN; do not blindly retry or release reservation |
+| Model/prompt/schema/policy mismatch | Readiness fails; no execution |
+| News/article prompt injection | Treat content as untrusted evidence; no tool access or embedded instruction following |
+| Live, contest or unknown account detected in initial release | Hard reject all new entries and broker commands outside explicitly permitted recovery/protection |
+
+The coordinator does not create high availability. The safe failure state is no new entry authority, retained reservations, continued broker-side protection and explicit recovery.
 
 ## 6. V29 forensic audit and reuse plan
 
@@ -343,26 +504,46 @@ For every module/function, document its inputs, outputs, consumers, causal effec
 
 No file is removed because it looks old. No source patch is made during Gate 0.
 
-## 7. Historical replay and validation architecture
 
-### Data requirements
+## 7. Historical replay and independent benchmark architecture
+
+### 7.1 Three independent scorecards
+
+**Factual grounding**
+
+Every factual claim must resolve to the exact snapshot, source record or versioned calculation supplied to the model. Test bid/ask, candles/timeframes, levels, event identity/publication time, account facts, position side/volume and whether any information was unavailable at the decision timestamp. Classify errors by severity: execution-critical, decision-relevant or explanatory. No future leakage or invented evidence is accepted.
+
+**Decision quality**
+
+Use a predefined rubric for evidence selection, thesis consistency, invalidation logic, uncertainty, horizon fit, conflicting evidence and appropriate abstention. Separate verifiable observations (for example, price crossed a specific historical level) from interpretive judgments (for example, whether that event constitutes a meaningful liquidity sweep).
+
+For interpretive cases, obtain multiple independent annotations without showing reviewers the model output. Record reviewer agreement/disagreement and ambiguous cases. Permit multiple defensible interpretations. Do not encode one person's swing-point or liquidity-sweep definition as universal ground truth. A measurement convention may be used as a reproducible research label, but it is not an instruction the AI must follow.
+
+**Economic outcome**
+
+Replay chronologically using only information available at the decision timestamp. Include measured inference/queue latency, bid/ask, spread, commission, swap/financing, slippage, gaps, execution delay, broker rejection, partial fills, actual filling-policy remainder behaviour and account-risk constraints. Report net expectancy, drawdown, MAE/MFE, cost drag, exposure and results by instrument/regime/session/event as sample size permits.
+
+### 7.2 Baselines and experiment control
+
+Compare at least:
+
+1. Always abstain.
+2. A simple transparent strategy baseline.
+3. Qwen as the discretionary decision-maker.
+
+The benchmark must be able to conclude that Qwen is worse than always abstaining. Economic profit does not retroactively prove that a subjective market interpretation was correct.
+
+Freeze the model identity/digest, prompt, schema, policy, data, symbol settings, triggers and scoring rules before the final chronological holdout. Use separate development, validation and untouched final test periods plus walk-forward slices. Maintain an experiment registry for every model/prompt/schema/policy change, including discarded experiments and the number of trials. Do not repeatedly inspect or tune against the final holdout.
+
+Negative results, insufficient sample sizes and ambiguous annotations are valid outcomes. No strategy edge is assumed.
+
+### 7.3 Point-in-time data requirements
 
 A valid replay needs point-in-time market and event data, not merely a closed-trade CSV. Verify availability of historical bid/ask ticks, bar construction, spread, commissions, swaps/financing, contract properties, event publication times/revisions and decision snapshots.
 
-The V29 journals are useful outcome evidence but are not assumed to contain every quote or every NO_TRADE/rejected opportunity. A journal of accepted trades cannot reconstruct all counterfactual opportunities or the exact information available at each decision time.
+The V29 journals are useful outcome evidence but are not assumed to contain every quote or every NO_NEW_EXPOSURE/rejected opportunity. A journal of accepted trades cannot reconstruct all counterfactual opportunities or the exact information available at each decision time.
 
-### Evaluation design
-
-- Freeze model, prompt, schema, policy, decision triggers, instrument settings and data-source versions for each experiment.
-- Use chronological development, validation and untouched test windows.
-- Use walk-forward slices to measure sensitivity to market regimes.
-- Include realistic spread, commissions, swaps, latency, slippage, gaps, order rejection, partial fills and ambiguous execution where data supports it.
-- Compare AI-originated decisions separately against V29 and simple baselines, including NO_TRADE.
-- Report trade count, net expectancy, average/median R, profit factor, drawdown, MAE/MFE, duration, cost drag, slippage, rejected/expired plans, exposure, results by regime/session/event, decision latency and data coverage.
-- Track the number of trials and parameter/prompt changes. Do not repeatedly tune against the final holdout.
-- Negative results and insufficient sample sizes are valid outputs.
-
-Do not call an event replay point-in-time if it uses revised macro data, later headlines or future prices that were unavailable at the decision timestamp.
+Do not call an event replay point-in-time if it uses revised macro data, later headlines or future prices that were unavailable at the simulated decision timestamp.
 
 ## 8. Release and change control
 
@@ -380,56 +561,81 @@ Each candidate release records:
 
 Approved model aliases are immutable. Any change to weights, prompt, schema, data source, decision cadence, strategy playbook or risk policy creates a new candidate and reruns the affected gates.
 
+
 ## 9. Architecture challenge — what could break?
 
 | Weak point in the proposed design | Why it could fail | Required mitigation or proof |
 |---|---|---|
-| A local 4B model may hallucinate or contradict itself | Structured JSON does not prove its thesis is correct | Snapshot-grounded evidence references, deterministic schema/price validation, fixed challenge suite, shadow benchmark and abstention tests |
-| Model inference may be too slow for the desired horizon | A valid thesis can become stale before execution | Benchmark real end-to-end latency on the actual laptop; select a viable holding horizon from evidence; expire stale plans |
-| The news plan may overstate source coverage | A calendar is not a breaking-news feed, and a live feed is not historical event data | Separate adapters, source provenance, freshness, point-in-time archive and explicit UNKNOWN state; provider remains unresolved |
-| V29 journal data may not support replay | Closed records omit many ticks, rejected opportunities and event snapshots | Data completeness audit; obtain/reconstruct broker tick and event history; exclude incomplete samples from claims |
-| The product scope spans many instruments and strategies | Instrument economics and market behaviour differ; broad scope multiplies tests | Start with a narrow demo allowlist chosen after Gate 0; validate each symbol and strategy family separately |
-| Reusing V29 may preserve defects | Existing risk/position code has not passed the new audit | Reuse only modules classified KEEP after source/runtime tests; repair or replace with narrow boundaries and reconciliation |
-| Rebuilding V29 wholesale may duplicate correct work | New EA/bridge could introduce divergent state and protection logic | Map capabilities and authority first; one source of truth for positions, risk reservations and broker receipts |
-| AI exit decisions can arrive late | LLM is not an emergency risk-control loop | Keep hard SL, emergency and broker-side protections independent; use AI only at measured management checkpoints |
-| Historical similarity can leak future information | Retrieved outcomes may contaminate the past decision | Enforce timestamp cutoffs, dataset split isolation, provenance and retrieval audits |
-| An account/session mismatch can invalidate risk math | The installed session override and historic inputs may differ | Bind every snapshot and order to terminal, account/server identity, symbol specification and exact configuration |
-| Storage or host failure can corrupt state | The workstation is a single local failure domain | Bounded storage, disk guard, startup reconciliation and broker-side protection; no new entries when state cannot be trusted |
-| AI confidence can be mistaken for probability | LLM confidence is not calibrated by its wording | Label it uncalibrated until a fixed calibration study supports probabilistic interpretation |
+| A local 4B model may hallucinate or contradict itself | Valid JSON does not prove a thesis is grounded or useful | Frozen challenge suite, factual/decision-quality scorecards, independent interpretive annotations, always-abstain comparison and shadow gate |
+| Model inference may be too slow for the desired horizon | A valid thesis can become stale before execution | Measure full end-to-end latency on actual hardware; choose horizon from evidence; expire stale plans |
+| Independent symbol proposals can exceed account capacity | Two valid proposals can consume the same risk budget concurrently | Atomic local intent/reservation transaction, one account coordinator and current broker revalidation |
+| A coordinator can crash or be duplicated | Two senders can issue overlapping commands or an old request may still be in flight | Process-lifetime OS lock, durable epoch, no TTL takeover, startup RECOVERING state and reconciliation before READY |
+| The broker and local database cannot share a transaction | A crash can occur between persistence, dispatch and broker outcome | Keep local atomicity explicit; UNKNOWN state; durable reservations; no blind retries; broker reconciliation |
+| The product spans multiple instruments | Market events and positions are independent in some ways but share account margin/risk | Per-symbol entry scopes and per-position management scopes; shared portfolio supervisor; one-symbol first demo pilot |
+| A netting position can contain deals from multiple sources | Stable POSITION_IDENTIFIER does not prove ownership of every contributing deal | Attribute order/deal history; quarantine mixed/unexplained position; no automatic adoption |
+| Filling policy changes what remains working after a partial fill | Assuming every partial leaves an order can over-reserve or under-reserve | Query actual order state and remaining volume under the broker's supported fill mode |
+| MT5 events may be delayed, reordered or superseded | Callback arrival order cannot be the authoritative ledger | Keep event handler short; reconcile orders, deals and positions |
+| Storage/mount semantics may not support SQLite's assumptions | Lost locks or unsynced writes can undermine reservations | Same-host local filesystem, WAL/FULL candidate, verify locking/fsync and recovery on actual mount |
+| V29 journal data may not support replay | Closed records omit ticks, rejected opportunities and event snapshots | Data completeness audit; obtain/reconstruct broker tick and event history; exclude incomplete samples from claims |
+| Reusing V29 may preserve defects | Existing risk/position code has not passed the new audit | Reuse only modules classified KEEP after source/runtime tests |
+| AI exit decisions can arrive late | LLM is not an emergency risk-control loop | Keep hard SL, emergency and broker-side protections independent |
+| Historical similarity can leak future information | Retrieved outcomes may contaminate a past decision | Timestamp cutoffs, split isolation, provenance and retrieval ablations |
+| Account/session mismatch can invalidate risk math | Broker mode, symbol contract or runtime configuration may differ | Bind every snapshot and command to verified account identity, mode, symbol specification and configuration |
+| AI confidence can be mistaken for probability | LLM confidence is not calibrated by wording | Label it uncalibrated until a fixed calibration study supports probabilistic interpretation |
+
 
 ## 10. What is deliberately overkill for the first release?
 
 Do not build these until a measured requirement exists:
 
 - A swarm of AI agents debating every market update.
+- Independent per-symbol traders with separate risk budgets.
+- Autonomous capital allocation or a portfolio optimizer.
 - A vector database or chat-memory system before the structured decision journal is reliable.
 - A web dashboard, SaaS backend, cloud deployment or multi-user tenancy.
 - A general-purpose autonomous browser/news-scraping agent.
 - Fine-tuning, reinforcement learning or self-modifying live policies before data completeness and baseline behaviour are known.
 - A new indicator/strategy framework that duplicates audited V29 components.
-- Multi-symbol portfolio optimisation before single-symbol instrument and execution contracts are verified.
+- Distributed leader election, expiring coordinator leases or high-availability failover for the single-host V1. One process-lifetime OS lock and durable recovery are sufficient; a live but hung owner must not be bypassed.
+
 
 ## 11. Open decisions that must be resolved before implementation
 
 1. Exact local AI model identity, digest, quantization, context size and measured latency.
-2. First broker demo account, server identity, account mode, available symbols and contract specifications.
-3. Initial instrument allowlist and intended decision/holding horizons.
+2. The first dedicated broker demo account/server, verified account identity, supported margin mode, available symbols and contract specifications.
+3. Initial portfolio allowlist, first one-symbol demo pilot and intended decision/holding horizons.
 4. Source-tree and compiled-build identity for the V29 baseline and exact input/configuration used for each journal period.
-5. Whether the MT5 bridge should be a narrow EA adapter, local IPC service or another verified approach.
+5. Whether the MT5 bridge should be a narrow EA adapter, local IPC service or another verified approach, including sole-command-sender enforcement.
 6. Which scheduled calendar source is authoritative for the target broker and how server time maps to UTC.
 7. Which breaking-news source, if any, has sufficient freshness, history, licensing and cost for the initial scope.
 8. Historical bid/ask tick coverage, spread/cost metadata and point-in-time event archive availability.
-9. Persistence location, SQLite schema, retention, compression and disk budget.
-10. Final risk limits and emergency policies after broker-specific review. V29 defaults are not inherited automatically.
+9. Final execution-ledger storage path, local filesystem type/mount behaviour, SQLite version, WAL/FULL support, lock/sync verification, schema, retention, backup and disk budget.
+10. Final risk limits, admission buffers, reservation calculations and emergency policies after broker-specific review. V29 defaults are not inherited automatically.
+11. Numeric factual-grounding and decision-quality thresholds for demo authorization, defined from benchmark design before the sealed evaluation.
+12. Exact process-lock implementation and tests for second-instance rejection, crash release, stale PID files, process hangs, terminal restart, epoch fencing and recovery of ambiguous requests.
 
 No implementation is authorized by leaving an open decision implicit. Record the decision and its evidence in these documents before coding the affected component.
+
 
 ## 12. Implementation gates
 
 - **Gate 0 — V29 forensic audit:** read-only source/config/build/log reconciliation and reuse map. No code edits.
-- **Gate 1 — Market-state and AI shadow:** validated packet, exact local model benchmark, strict output contract, evidence grounding, stale rejection and no order permissions.
-- **Gate 2 — Historical replay:** point-in-time data, news history where available, cost-aware replay, chronological holdout and walk-forward analysis.
-- **Gate 3 — Demo execution:** narrow allowlist, demo identity, deterministic risk gate, idempotency, partial-fill/unknown-outcome handling, restart tests and independent protection.
-- **Any live-account phase:** separate PRD, security/risk/compliance review and explicit approval. Not part of the initial release.
+- **Gate 1 — Market-state and AI shadow:** validated packet, exact local model benchmark, separate entry/management contracts, evidence grounding, independent scheduling, stale/supersession rejection and no order permissions.
+- **Gate 2 — Historical replay:** point-in-time data, independent factual/decision/economic scorecards, always-abstain and simple baselines, cost-aware replay, chronological holdout and walk-forward analysis.
+- **Gate 3 — Demo execution:** one verified demo account and one-symbol execution allowlist; atomic local reservation; single coordinator lock/epoch/recovery; ownership and margin-mode checks; partial-fill/unknown-outcome handling; restart and duplicate-instance tests; independent broker-side protection.
+- **Any live-account phase:** separate PRD, statistically credible out-of-sample economic evidence, operational/security/risk/compliance review and explicit approval. Not part of the initial release.
 
-Until these gates pass, the repository is a documentation and research baseline, not an executable trading product.
+Until these gates and the corresponding authorization stage pass, the repository is a documentation and research baseline, not an executable trading product.
+
+## 13. Technical references
+
+- MetaQuotes, Account Properties: https://www.mql5.com/en/docs/constants/environment_state/accountinformation
+- MetaQuotes, Position Properties: https://www.mql5.com/en/docs/constants/tradingconstants/positionproperties
+- MetaQuotes, PositionGetTicket: https://www.mql5.com/en/docs/trading/positiongetticket
+- MetaQuotes, PositionSelectByTicket: https://www.mql5.com/en/docs/trading/positionselectbyticket
+- MetaQuotes, Order Properties and filling policies: https://www.mql5.com/en/docs/constants/tradingconstants/orderproperties
+- MetaQuotes, MqlTradeResult: https://www.mql5.com/en/docs/constants/structures/mqltraderesult
+- MetaQuotes, OnTradeTransaction: https://www.mql5.com/en/docs/event_handlers/ontradetransaction
+- SQLite, Transaction: https://www.sqlite.org/lang_transaction.html
+- SQLite, Write-Ahead Logging: https://www.sqlite.org/wal.html
+
