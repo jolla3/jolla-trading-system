@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture Short
 
 **Status:** Proposed; no implementation authorized before the V29 audit and authorization gates.  
-**Version:** 0.2  
+**Version:** 0.3  
 **Last updated:** 2026-11-14  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
@@ -130,3 +130,14 @@ Broker orders, deals and positions are authoritative for execution reality. Reco
 ## Read before any implementation task
 
 Read PRD.md, architecture.md and this file. Challenge assumptions against source and data. Do not modify V29 in place, do not assume an old module is correct because it exists, and do not begin implementation before Gate 0, architecture decisions and the applicable authorization stage are satisfied.
+
+
+## 12. Gold-first research data path
+
+The first market-specific research instrument is the exact HFM Live symbol `XAUUSD`; `XAUUSD247` is a separate CFD and separate dataset. The Live audit found both at 100 oz/lot and 0.01 minimum volume, but OrderCalcMargin at 0.01 lots returned KSh 1,262.30 versus KSh 252.25. Their one-time spreads were not synchronized, so no cost ranking is valid. Commission is still unverified. XAUUSDpro.D was disabled/no current tick, XAUUSD.FIX was disabled/stale, and XAUEUR's hypothetical monetary calculations returned zero despite successful function return codes.
+
+A research-only MQL5 EA polls CopyTicks on a 500 ms OnTimer cycle and collects completed/forming M1/M5/M15/H1/H4 bars. It must not rely on OnTick for lossless events, deduplicate by timestamp alone, silently accept maximum-sized batches or apply one server-to-UTC offset to historical records. It writes immutable per-run files to unique Common Files paths; a local Python ingestor validates, hashes, compresses and indexes them. No order/position API, account credentials, balances or positions are exported. Terminal trade permission remains untouched.
+
+The versioned packet is `schemas/xauusd-market-state-v1.schema.json`. It separates exact contract identity, quote/time provenance, bars, ticks, measurements, sessions, external macro/events/news and data-quality status. The Qwen case matrix is `research/benchmarks/xauusd-challenge-set-v1.yaml`. Entry and position-management decisions are benchmarked separately with strict structured output, factual/decision/economic scorecards, multiple blinded reviewers, always-abstain and a transparent baseline, and a sealed chronological holdout.
+
+Detailed design, evidence, failure modes, acceptance checks and the implementation boundary are in `research/xauusd-market-data-collector-and-qwen-benchmark.md`. This remains Research authorization only. It does not alter V29, authorize orders or advance the existing Shadow/Demo/Live gates.
