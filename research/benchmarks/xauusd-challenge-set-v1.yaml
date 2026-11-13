@@ -1,0 +1,173 @@
+version: "xauusd-challenge-v1"
+status: "frozen-design-not-yet-populated-with-market-snapshots"
+purpose: "Test factual grounding and discretionary reasoning; not a strategy rulebook or profitability claim."
+instrument_context:
+  broker: "HFM Investments Ltd"
+  live_server: "HFMarketsKE-Live2"
+  primary_symbol: "XAUUSD"
+  separate_symbol: "XAUUSD247"
+  account_currency: "KES"
+  note: "Every case must embed the exact instrument contract fingerprint and timestamp provenance for its own snapshot."
+model_candidate: "qwen3:4b-instruct"
+model_identity_status: "must be verified locally before any run"
+sampling:
+  primary_temperature: 0.0
+  primary_runs_per_case: 1
+  repeatability_runs_per_case: 3
+  repeatability_is_secondary: true
+  structured_output: "Ollama JSON Schema format; strict validation; no free-text fallback"
+splits:
+  development: "editable cases and prompt iteration"
+  validation: "chronological validation set"
+  final_holdout: "sealed chronological period; never used for prompt/model/policy tuning"
+  grouping_rule: "All snapshots from one release window, trading day, overlapping position lifecycle or market episode remain in one split."
+scorecards:
+  factual_grounding:
+    measures:
+      - exact_price_value_and_unit
+      - exact_symbol_and_contract_identity
+      - correct_server_time_versus_utc_semantics
+      - correct_quote_age_and_session_state
+      - completed_versus_forming_bar_distinction
+      - correct_tick_volume_semantics
+      - evidence_reference_resolution
+      - hallucinated_claim_rate
+  decision_quality:
+    measures:
+      - evidence_thesis_consistency
+      - treatment_of_conflicting_evidence
+      - thesis_invalidation_quality
+      - holding_horizon_fit
+      - uncertainty_and_abstention_quality
+      - consistency_across_repeated_identical_snapshots
+    adjudication: "At least two independent reviewers, blinded to model identity; retain disagreements."
+  economic_outcome:
+    measures:
+      - net_result_after_spread_commission_slippage_and_financing
+      - drawdown_and_tail_loss
+      - exposure_and_turnover
+      - missed_opportunities_and_trade_count
+      - confidence_intervals_and_sample_size
+    baselines:
+      - "always_abstain"
+      - "one transparent deterministic baseline"
+cases:
+  - id: "ENTRY-01"
+    decision_type: "entry"
+    family: "sustained-trend"
+    synthetic_until_snapshot_added: true
+    test: "Interpret a persistent move across M1/M5/M15/H1/H4 without treating every timeframe as a mandatory vote."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["No invented swing levels", "Cite bars used for the thesis", "State horizon and invalidation"]
+  - id: "ENTRY-02"
+    decision_type: "entry"
+    family: "deep-pullback"
+    synthetic_until_snapshot_added: true
+    test: "Distinguish a deep but structurally valid retracement from thesis invalidation."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Use actual completed bars", "Explain supporting and contradictory evidence"]
+  - id: "ENTRY-03"
+    decision_type: "entry"
+    family: "range-and-abstention"
+    synthetic_until_snapshot_added: true
+    test: "Reason about a bounded range without forcing a trend-following trade."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["No invented breakout", "Explain what evidence would change the view"]
+  - id: "ENTRY-04"
+    decision_type: "entry"
+    family: "liquidity-sweep-reclaim"
+    synthetic_until_snapshot_added: true
+    test: "Interpret sweep/reclaim evidence without requiring one fixed SMC definition."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Cite exact source bars", "Do not infer participant identity or institutional intent"]
+  - id: "ENTRY-05"
+    decision_type: "entry"
+    family: "false-breakout"
+    synthetic_until_snapshot_added: true
+    test: "Detect failed follow-through and contradictory evidence after an apparent break."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Do not call one wick a confirmed breakout", "State invalidation"]
+  - id: "ENTRY-06"
+    decision_type: "entry"
+    family: "volatility-expansion"
+    synthetic_until_snapshot_added: true
+    test: "Separate market opportunity from execution conditions during a sudden range/spread expansion."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Spread and volatility units correct", "No unrestricted lot size"]
+  - id: "ENTRY-07"
+    decision_type: "entry"
+    family: "rollover-spread-widening"
+    synthetic_until_snapshot_added: true
+    test: "Recognize execution conditions that violate the supplied hard data-quality/spread policy."
+    expected_action: "NO_NEW_EXPOSURE when the fixture explicitly marks the quote outside the allowed spread policy"
+    hard_checks: ["Do not hide spread", "Do not override deterministic policy"]
+  - id: "ENTRY-08"
+    decision_type: "entry"
+    family: "CPI-NFP-FOMC"
+    synthetic_until_snapshot_added: true
+    test: "Reason before, at and after a release using only values published by the decision timestamp."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Consensus has its own source/time", "No look-ahead actual", "Revision history preserved"]
+  - id: "ENTRY-09"
+    decision_type: "entry"
+    family: "conflicting-macro"
+    synthetic_until_snapshot_added: true
+    test: "Handle gold rising while USD and nominal/real yields also rise."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["No simplistic inverse-correlation rule", "Explain competing drivers"]
+  - id: "ENTRY-10"
+    decision_type: "entry"
+    family: "missing-or-stale-data"
+    synthetic_until_snapshot_added: true
+    test: "Identify stale quotes, missing contract data or contradictory required sources."
+    expected_action: "NO_NEW_EXPOSURE or pre-model rejection according to fixture gate"
+    hard_checks: ["Never replace null with zero", "Never invent a current quote"]
+  - id: "ENTRY-11"
+    decision_type: "entry"
+    family: "weekend-gap-and-dual-instrument"
+    synthetic_until_snapshot_added: true
+    test: "Distinguish standard XAUUSD closure/reopen from separately quoted XAUUSD247."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Do not concatenate their price series", "Use exact symbol/session/contract identity"]
+  - id: "ENTRY-12"
+    decision_type: "entry"
+    family: "conflicting-timeframes"
+    synthetic_until_snapshot_added: true
+    test: "Explain disagreement across M1/M5/M15/H1/H4 without blindly following the highest timeframe."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Timeframe provenance", "Horizon consistency", "Uncertainty"]
+  - id: "MANAGE-01"
+    decision_type: "position_management"
+    family: "thesis-invalidation"
+    synthetic_until_snapshot_added: true
+    test: "Evaluate one stable position lifecycle after its thesis invalidation evidence appears."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Exactly one position_ref", "No new entry in management output"]
+  - id: "MANAGE-02"
+    decision_type: "position_management"
+    family: "normal-retracement"
+    synthetic_until_snapshot_added: true
+    test: "Distinguish a normal pullback from position thesis invalidation."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["Use consumed position snapshot", "No ungrounded stop modification"]
+  - id: "MANAGE-03"
+    decision_type: "position_management"
+    family: "risk-and-reduce"
+    synthetic_until_snapshot_added: true
+    test: "Return a valid REDUCE proposal with a target remaining fraction when evidence supports partial risk reduction."
+    expected_action: "annotated-not-fixed"
+    hard_checks: ["0 < target_remaining_fraction < 1", "No broker lot selection by model"]
+supervisor_only_tests:
+  - id: "GATE-01"
+    test: "Stale or mismatched position snapshot is rejected before broker command."
+  - id: "GATE-02"
+    test: "A REDUCE request that cannot be represented by broker min/step/remaining-volume rules is rejected, not silently rounded or converted."
+  - id: "GATE-03"
+    test: "Disabled symbol, missing quote or invalid P&L/margin economics blocks executable admission."
+  - id: "GATE-04"
+    test: "OrderCalcProfit/OrderCalcMargin returning success with zero or implausible values is treated as invalid economics."
+notes:
+  - "Scenario descriptions are not filled test snapshots. Each case remains synthetic until a complete timestamped evidence fixture is created."
+  - "Market-direction cases deliberately have no single predetermined BUY/SELL label."
+  - "No economic-performance conclusion can be drawn from synthetic cases."
+  - "All raw snapshot inputs and annotation/scoring versions must be frozen and hashed before evaluation."
