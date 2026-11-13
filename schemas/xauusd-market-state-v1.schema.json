@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jolla3.github.io/jolla-trading-system/schemas/xauusd-market-state-v1.schema.json",
+  "title": "Jolla XAUUSD Market State v1",
+  "description": "Factual, timestamped, provenance-bearing market snapshot. It describes observations and measurements; it does not prescribe BUY or SELL.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "snapshot_id",
+    "captured_at",
+    "decision_scope",
+    "instrument",
+    "clock",
+    "quote",
+    "bars",
+    "ticks",
+    "measurements",
+    "sessions",
+    "external_context",
+    "data_quality",
+    "provenance"
+  ],
+  "properties": {
+    "schema_version": { "const": "xauusd.market-state.v1" },
+    "snapshot_id": { "type": "string", "minLength": 1 },
+    "snapshot_hash_sha256": { "type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$" },
+    "captured_at": { "$ref": "#/$defs/timePoint" },
+    "decision_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "symbol", "horizon"],
+      "properties": {
+        "kind": { "enum": ["entry", "position_management", "research"] },
+        "symbol": { "type": "string", "minLength": 1 },
+        "horizon": { "type": ["string", "null"] },
+        "position_ref": { "type": ["string", "null"] }
+      }
+    },
+    "instrument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "broker_company", "server", "account_mode", "account_currency",
+        "symbol", "instrument_class", "quote_currency", "profit_currency",
+        "margin_currency", "contract_fingerprint", "trade_mode",
+        "execution_mode", "contract_size", "tick_size", "volume_min",
+        "volume_max", "volume_step", "spec_observed_at"
+      ],
+      "properties": {
+        "broker_company": { "type": "string" },
+        "server": { "type": "string" },
+        "account_mode": { "enum": ["demo", "real", "contest", "unknown"] },
+        "account_currency": { "type": "string", "minLength": 3, "maxLength": 8 },
+        "symbol": { "type": "string", "minLength": 1 },
+        "description": { "type": ["string", "null"] },
+        "symbol_path": { "type": ["string", "null"] },
+        "instrument_class": { "enum": ["gold_spot_cfd", "gold_247_cfd", "gold_eur_cfd", "gold_future_cfd", "other", "unknown"] },
+        "quote_currency": { "type": ["string", "null"] },
+        "profit_currency": { "type": ["string", "null"] },
+        "margin_currency": { "type": ["string", "null"] },
+        "contract_fingerprint": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "digits": { "type": ["integer", "null"], "minimum": 0, "maximum": 12 },
+        "point": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "contract_size": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "tick_size": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "tick_value_profit_account_currency": { "type": ["number", "null"] },
+        "tick_value_loss_account_currency": { "type": ["number", "null"] },
+        "volume_min": { "type": ["number", "null"], "minimum": 0 },
+        "volume_max": { "type": ["number", "null"], "minimum": 0 },
+        "volume_step": { "type": ["number", "null"], "minimum": 0 },
+        "volume_limit": { "type": ["number", "null"], "minimum": 0 },
+        "trade_mode": { "type": "string" },
+        "execution_mode": { "type": "string" },
+        "filling_mode_flags": { "type": ["integer", "null"], "minimum": 0 },
+        "swap_mode": { "type": ["string", "null"] },
+        "swap_long": { "type": ["number", "null"] },
+        "swap_short": { "type": ["number", "null"] },
+        "stops_level_points": { "type": ["integer", "null"], "minimum": 0 },
+        "freeze_level_points": { "type": ["integer", "null"], "minimum": 0 },
+        "spec_observed_at": { "$ref": "#/$defs/timePoint" }
+      }
+    },
+    "clock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server_time", "utc_estimate", "server_minus_gmt_seconds", "offset_quality", "offset_observed_at"],
+      "properties": {
+        "server_time": { "$ref": "#/$defs/timePoint" },
+        "utc_estimate": { "oneOf": [{ "$ref": "#/$defs/timePoint" }, { "type": "null" }] },
+        "local_time": { "oneOf": [{ "$ref": "#/$defs/timePoint" }, { "type": "null" }] },
+        "server_minus_gmt_seconds": { "type": ["integer", "null"] },
+        "offset_quality": { "enum": ["paired_fresh_quote", "paired_recent_quote", "estimated", "unknown"] },
+        "offset_observed_at": { "oneOf": [{ "$ref": "#/$defs/timePoint" }, { "type": "null" }] },
+        "offset_history_ref": { "type": ["string", "null"] }
+      }
+    },
+    "quote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bid", "ask", "mid", "spread_price", "spread_points", "tick_time_server", "tick_time_msc_server", "received_at", "age_ms", "status"],
+      "properties": {
+        "bid": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "ask": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "mid": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "spread_price": { "type": ["number", "null"], "minimum": 0 },
+        "spread_points": { "type": ["number", "null"], "minimum": 0 },
+        "tick_time_server": { "type": ["string", "null"], "format": "date-time" },
+        "tick_time_msc_server": { "type": ["integer", "null"], "minimum": 0 },
+        "tick_time_utc_estimate": { "type": ["string", "null"], "format": "date-time" },
+        "received_at": { "$ref": "#/$defs/timePoint" },
+        "age_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "status": { "enum": ["fresh", "stale_in_quote_session", "outside_quote_session", "missing", "invalid_bid_ask", "unknown"] }
+      }
+    },
+    "bars": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["M1", "M5", "M15", "H1", "H4"],
+      "properties": {
+        "M1": { "$ref": "#/$defs/barSeries" },
+        "M5": { "$ref": "#/$defs/barSeries" },
+        "M15": { "$ref": "#/$defs/barSeries" },
+        "H1": { "$ref": "#/$defs/barSeries" },
+        "H4": { "$ref": "#/$defs/barSeries" }
+      }
+    },
+    "ticks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from_server", "to_server", "count", "last_sequence", "batch_cap_hit", "cursor_status", "summary", "raw_chunk_refs"],
+      "properties": {
+        "from_server": { "type": ["string", "null"], "format": "date-time" },
+        "to_server": { "type": ["string", "null"], "format": "date-time" },
+        "count": { "type": "integer", "minimum": 0 },
+        "last_sequence": { "type": ["integer", "null"], "minimum": 0 },
+        "batch_cap_hit": { "type": "boolean" },
+        "cursor_status": { "enum": ["continuous", "overlap_verified", "overlap_mismatch", "stalled", "incomplete", "not_started"] },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["median_intertick_ms", "p95_intertick_ms", "p99_intertick_ms", "median_spread_price", "p95_spread_price", "p99_spread_price", "quote_update_rate_per_minute"],
+          "properties": {
+            "median_intertick_ms": { "type": ["number", "null"], "minimum": 0 },
+            "p95_intertick_ms": { "type": ["number", "null"], "minimum": 0 },
+            "p99_intertick_ms": { "type": ["number", "null"], "minimum": 0 },
+            "median_spread_price": { "type": ["number", "null"], "minimum": 0 },
+            "p95_spread_price": { "type": ["number", "null"], "minimum": 0 },
+            "p99_spread_price": { "type": ["number", "null"], "minimum": 0 },
+            "quote_update_rate_per_minute": { "type": ["number", "null"], "minimum": 0 }
+          }
+        },
+        "raw_chunk_refs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "measurements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value", "unit", "window", "formula_id", "formula_version", "observed_at", "input_refs", "quality"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": { "type": ["number", "integer", "string", "boolean", "null"] },
+          "unit": { "type": "string" },
+          "window": { "type": "string" },
+          "formula_id": { "type": "string" },
+          "formula_version": { "type": "string" },
+          "observed_at": { "$ref": "#/$defs/timePoint" },
+          "input_refs": { "type": "array", "items": { "type": "string" } },
+          "quality": { "enum": ["valid", "provisional", "incomplete", "unknown", "invalid"] }
+        }
+      }
+    },
+    "sessions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["quote_schedule_ref", "trade_schedule_ref", "empirical_state", "session_label"],
+      "properties": {
+        "quote_schedule_ref": { "type": ["string", "null"] },
+        "trade_schedule_ref": { "type": ["string", "null"] },
+        "empirical_state": { "enum": ["quotes_observed", "no_quotes_observed", "schedule_mismatch", "not_measured", "unknown"] },
+        "session_label": { "type": ["string", "null"] }
+      }
+    },
+    "external_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["macro", "events", "news"],
+      "properties": {
+        "macro": { "type": "array", "items": { "$ref": "#/$defs/externalObservation" } },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/eventRecord" } },
+        "news": { "type": "array", "items": { "$ref": "#/$defs/newsRecord" } }
+      }
+    },
+    "data_quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "issues"],
+      "properties": {
+        "status": { "enum": ["valid", "degraded", "invalid", "unknown"] },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "severity", "field", "observed_at", "detail"],
+            "properties": {
+              "code": { "type": "string" },
+              "severity": { "enum": ["info", "warning", "error", "critical"] },
+              "field": { "type": "string" },
+              "observed_at": { "$ref": "#/$defs/timePoint" },
+              "detail": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["collector_build", "source_refs", "calculation_versions", "model_input_hash"],
+      "properties": {
+        "collector_build": { "type": "string" },
+        "source_refs": { "type": "array", "items": { "type": "string" } },
+        "calculation_versions": { "type": "array", "items": { "type": "string" } },
+        "model_input_hash": { "type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$" }
+      }
+    }
+  },
+  "$defs": {
+    "timePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "clock", "quality"],
+      "properties": {
+        "value": { "type": "string", "format": "date-time" },
+        "clock": { "enum": ["broker_server", "utc", "system_local"] },
+        "quality": { "enum": ["observed", "estimated", "unknown"] },
+        "source": { "type": ["string", "null"] }
+      }
+    },
+    "barSeries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "completed_bars", "forming_bar", "raw_chunk_refs"],
+      "properties": {
+        "status": { "enum": ["complete", "partial", "missing", "error", "stale"] },
+        "completed_bars": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["bar_open_server_time", "open", "high", "low", "close", "tick_volume", "real_volume", "spread_points"],
+            "properties": {
+              "bar_open_server_time": { "type": "string", "format": "date-time" },
+              "bar_open_utc_estimate": { "type": ["string", "null"], "format": "date-time" },
+              "open": { "type": "number", "exclusiveMinimum": 0 },
+              "high": { "type": "number", "exclusiveMinimum": 0 },
+              "low": { "type": "number", "exclusiveMinimum": 0 },
+              "close": { "type": "number", "exclusiveMinimum": 0 },
+              "tick_volume": { "type": "integer", "minimum": 0 },
+              "real_volume": { "type": "integer", "minimum": 0 },
+              "spread_points": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "forming_bar": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["bar_open_server_time", "open", "high", "low", "close", "tick_volume", "real_volume", "spread_points"],
+              "properties": {
+                "bar_open_server_time": { "type": "string", "format": "date-time" },
+                "open": { "type": "number", "exclusiveMinimum": 0 },
+                "high": { "type": "number", "exclusiveMinimum": 0 },
+                "low": { "type": "number", "exclusiveMinimum": 0 },
+                "close": { "type": "number", "exclusiveMinimum": 0 },
+                "tick_volume": { "type": "integer", "minimum": 0 },
+                "real_volume": { "type": "integer", "minimum": 0 },
+                "spread_points": { "type": "integer", "minimum": 0 }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "raw_chunk_refs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "externalObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "series_id", "observation_date", "value", "unit", "published_at", "retrieved_at", "vintage_id", "quality"],
+      "properties": {
+        "source": { "type": "string" },
+        "series_id": { "type": "string" },
+        "observation_date": { "type": "string", "format": "date" },
+        "value": { "type": ["number", "null"] },
+        "unit": { "type": "string" },
+        "published_at": { "type": ["string", "null"], "format": "date-time" },
+        "retrieved_at": { "type": "string", "format": "date-time" },
+        "vintage_id": { "type": ["string", "null"] },
+        "quality": { "enum": ["observed", "revised", "stale", "missing", "unknown"] }
+      }
+    },
+    "eventRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "source", "name", "country_or_currency", "scheduled_at", "published_at", "retrieved_at", "consensus", "previous", "revised_previous", "actual", "quality"],
+      "properties": {
+        "event_id": { "type": "string" },
+        "source": { "type": "string" },
+        "name": { "type": "string" },
+        "country_or_currency": { "type": "string" },
+        "scheduled_at": { "type": ["string", "null"], "format": "date-time" },
+        "published_at": { "type": ["string", "null"], "format": "date-time" },
+        "retrieved_at": { "type": "string", "format": "date-time" },
+        "consensus": { "type": ["object", "null"] },
+        "previous": { "type": ["object", "null"] },
+        "revised_previous": { "type": ["object", "null"] },
+        "actual": { "type": ["object", "null"] },
+        "quality": { "enum": ["scheduled", "published", "revised", "stale", "unavailable", "disputed"] }
+      }
+    },
+    "newsRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "publisher", "headline", "published_at", "retrieved_at", "affected_entities", "corroboration", "status"],
+      "properties": {
+        "source": { "type": "string" },
+        "publisher": { "type": "string" },
+        "headline": { "type": "string" },
+        "published_at": { "type": ["string", "null"], "format": "date-time" },
+        "retrieved_at": { "type": "string", "format": "date-time" },
+        "affected_entities": { "type": "array", "items": { "type": "string" } },
+        "corroboration": { "type": "array", "items": { "type": "string" } },
+        "status": { "enum": ["confirmed", "disputed", "unverified", "corrected", "withdrawn"] }
+      }
+    }
+  }
+}
