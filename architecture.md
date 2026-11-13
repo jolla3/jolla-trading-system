@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture
 
 **Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
-**Version:** 0.2  
+**Version:** 0.3  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
 **Last updated:** 2026-11-14
@@ -656,3 +656,73 @@ Until the corresponding authorization stage and engineering gates pass, the repo
 - SQLite, Transaction: https://www.sqlite.org/lang_transaction.html
 - SQLite, Write-Ahead Logging: https://www.sqlite.org/wal.html
 
+
+
+## 14. Research-only HFM gold collector, schema and benchmark
+
+This section defines a separate research instrument path. It does not alter the single account coordinator or authorize a broker command. The product remains read-only at Research authorization.
+
+### 14.1 Evidence baseline and instrument identity
+
+The HFM Live inventory on `HFMarketsKE-Live2` reported HFM Investments Ltd, KES account currency, REAL mode, 1:400 leverage and retail hedging. The terminal-global trade permission was false during collection. The account/expert permission fields were true. No permission change or trade request occurred.
+
+The Live symbol inventory contained five name matches. The initial market-data allowlist is `XAUUSD` and `XAUUSD247`. Both reported 100 ounces per lot, 0.01 minimum volume, 0.01 tick size and FULL trade mode at capture. At 0.01 lots, OrderCalcMargin returned KSh 1,262.30 for XAUUSD and KSh 252.25 for XAUUSD247; OrderCalcProfit returned about -KSh 129.99 for a 1.00 USD adverse move on either. Those figures are point-in-time, depend on quote/conversion state and are not universal sizing constants.
+
+The two spreads in the one-time capture were not synchronized: XAUUSD's last quote was Friday 23:59:59 server time; XAUUSD247 had a Saturday 01:42:00 quote. No normal-cost ranking can be derived from those two numbers. Commission remains unverified. XAUUSDpro.D was disabled with no current tick despite historical bars; XAUUSD.FIX was disabled/stale; XAUEUR is excluded because zero-valued hypothetical economics were returned despite successful calculation calls. Demo2's XAUUSDb/XAUUSDr observations are not Live account evidence.
+
+### 14.2 Collection topology
+
+The intended research flow is:
+
+MT5 read-only EA  
+→ append-only broker/server-time CSV chunks in Common Files  
+→ Ubuntu Python ingestor and schema validator  
+→ immutable, hashed/compressed raw archive + SQLite manifest/index  
+→ deterministic measurements and versioned market-state snapshots  
+→ offline Qwen challenge/replay harness
+
+The EA is attached to a chart but observes the explicit symbol allowlist independently of the chart symbol. It has no CTrade instance and no order, deal, pending-order, position-close or position-modification calls. It does not read or export login, account name, credentials, balance, equity, positions or order history. It may record broker/server, account mode/currency, margin mode, leverage and trade-permission booleans for provenance. A false terminal-wide trade permission is preserved; the collector must never turn it on.
+
+### 14.3 Tick acquisition and completeness
+
+Use a 500 ms initial OnTimer interval and per-symbol CopyTicks with COPY_TICKS_ALL, an inclusive timestamp cursor and a bounded batch. OnTick is not a lossless tick stream: MetaQuotes documents that a NewTick event is not added if one is queued or being processed. Timer events can also be coalesced. Therefore callbacks are poll opportunities; CopyTicks is the event-history source.
+
+CopyTicks may synchronize local tick history and wait. Record call duration, returned count, GetLastError, poll start/end, timer lag and synchronization status. A batch equal to the configured maximum is potentially incomplete. Warm-up/synchronization is a distinct state and is excluded from clean measurement windows.
+
+MqlTick.time_msc is not a unique identifier. Persist the last exported millisecond and occurrence count, query inclusively from that millisecond, validate the returned overlap prefix, and skip only the already-emitted occurrences at that exact timestamp. Do not deduplicate by timestamp or identical Bid/Ask. If the overlap does not match, the cursor stalls, or a same-millisecond batch cannot be paged past its cap, emit a quality event and mark the interval incomplete.
+
+### 14.4 Bars and time alignment
+
+Collect M1/M5/M15/H1/H4. Keep completed bars and the current forming bar separate. Preserve OHLC, tick_volume, real_volume, spread and raw bar-open server time. A bounded recovery query after restart can backfill available completed bars; any remaining gap is explicit.
+
+Store TimeCurrent, TimeTradeServer, TimeGMT, local time and server-minus-GMT offset observations. TimeCurrent is the last known quote time from the Market Watch set; TimeTradeServer is calculated by the terminal and depends on local machine time; TimeGMT depends on the computer timezone configuration. Preserve their raw values and source semantics. Do not convert old bars/ticks with one current offset. Each UTC estimate references a contemporaneous offset observation; when historical offset/DST mapping is unavailable, UTC is null and broker/server time remains authoritative.
+
+Quote age is evaluated in the context of quote sessions. A closed market with no new tick is not automatically stale. Preserve raw SymbolInfoSessionQuote/Trade results, including zero/zero rows, and empirically reconcile them against observed quotes. Do not infer continuous weekend trading from the string XAUUSD247.
+
+### 14.5 Storage, run isolation and recovery
+
+Use unique paths under Common Files, partitioned by account mode, server and run ID. Live and Demo cannot share a fixed output directory. Each run has an immutable manifest with collector build, configured symbols/timeframes, clock samples, source/sequence counts, batch caps, gaps, file hashes and clean/unclean stop state. Chunk rotation bounds memory and disk usage. A restart creates a new run and a visible capture gap; no guessed cursor resume is allowed.
+
+The Ubuntu ingestor validates headers/schema, record sequence, time ordering, contract fingerprint and file integrity before archiving. Preserve the raw source and create compressed copies. SQLite is used for run/chunk/spec/quality metadata and measurement manifests; raw high-volume ticks remain in partitioned files. The final archive destination is selected only after checking the actual filesystem/mount and free space.
+
+### 14.6 Versioned market-state packet
+
+The schema is `xauusd.market-state.v1` in `schemas/xauusd-market-state-v1.schema.json`. The snapshot includes exact instrument/contract fingerprint, quote Bid/Ask/spread/age, raw clocks and UTC quality, completed/forming M1/M5/M15/H1/H4 bars, bounded tick summaries and raw references, measurements with units/formula versions, sessions, macro/event/news source records, data-quality issues and provenance hashes.
+
+Tick volume is not called consolidated traded volume. Every value retains its currency and unit. Unknown/missing values are null plus a quality reason. Measurements do not become hidden BUY/SELL gates. The exact canonical model-input hash must match the immutable stored snapshot.
+
+### 14.7 Qwen benchmark
+
+The frozen initial case index is `research/benchmarks/xauusd-challenge-set-v1.yaml`; full design and challenge rules are in `research/xauusd-market-data-collector-and-qwen-benchmark.md`. Benchmark entry and position-management contracts separately. Do not force a single expected BUY/SELL label on interpretive cases. Use independent blinded reviewers for decision quality and retain disagreement. Hard data-integrity failures have deterministic no-new-exposure/rejection expectations.
+
+Pin the exact local Ollama model digest, quantization, context configuration, prompt, schema and runtime. Use schema-constrained JSON with strict parsing and no free-text fallback. Run with bounded context and one inference at a time on the current 4-core/16-GB machine; record cold/warm latency, tokens, memory and timeouts. Compare factual grounding, decision quality and cost-aware economic outcomes separately against always-abstain and one transparent baseline. Synthetic challenge cases are not profitability evidence. The final chronological holdout is sealed before prompt/model/policy iteration ends.
+
+### 14.8 Architecture challenge and non-goals
+
+Key failure cases are timer/NewTick coalescing, CopyTicks synchronization stalls, same-millisecond tick collisions, max-sized batches, server DST/offset changes, ambiguous session rows, Common Files writer collisions, disk exhaustion, stale symbol specifications, zero-valued calculation outputs and non-synchronous spread comparisons. The implementation must surface these as quality events; it must not silently repair them with assumptions.
+
+Kafka, Redis, Postgres, vector databases, cloud feeds, dashboards, multi-agent debate, tick-level LLM inference, collecting every matching symbol and paid data providers are overkill until a measured gap exists. No live execution, account permission changes, strategy direction rules, risk limits or changes to V29 are part of this collector.
+
+### 14.9 Research implementation boundary
+
+A research-only MQL5 EA, local Python ingestor, schema validator and offline benchmark harness may be implemented under the research tree. Their code must be source-reviewed, compiled by the user's Wine 10 MetaEditor and tested for restart/gap/batch/overlap behaviour. Compilation alone is not proof of completeness. This work does not advance Demo execution or Live authorization gates and cannot submit, modify or close a trade.
