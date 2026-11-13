@@ -17,11 +17,11 @@ These repositories are **research references only**. None is approved as the sys
 
 | Repository | Evidence inspected | Useful direction | Current verdict |
 |---|---|---|---|
-| [Claudiodong/AI-trading-MT5](https://github.com/Claudiodong/AI-trading-MT5) | Python bridge source including `run.py`, `orchestrator.py`, `risk_manager.py` and `subagents/fx_agent.py` | Snapshot polling, local bridge, intent/receipt separation | **RESEARCH ONLY**; FX strategy is a hardcoded safe stub, not our AI trader |
-| [Chukie99/xau-bot](https://github.com/Chukie99/xau-bot) | `brain/brain.py`, `brain/llm_client.py`, `brain/news_filter.py` and MT5 polling design | Narrow example of an LLM-originated trade proposal and separate terminal polling | **RESEARCH ONLY**; XAUUSD-specific, strategy-constrained and has unsafe event-unknown behaviour |
-| [07anishu12/TradingAgent](https://github.com/07anishu12/TradingAgent) | README/product documentation describing local Ollama/Qwen and multi-agent financial research | Possible reference for structured research roles and model orchestration | **RESEARCH ONLY**; mainly stock/fundamentals-oriented, not a broker-native MT5 Forex system |
-| [dizengoff/releat](https://github.com/dizengoff/releat) | README/framework description of MT5 tick-derived features and reinforcement-learning workflow | Possible later reference for numeric ML and historical market-data pipelines | **RESEARCH ONLY**; not an LLM discretionary decision system and appears materially heavier than the first milestone |
-| [EA31337/EA31337](https://github.com/EA31337/EA31337) | Repository-level description and earlier review notes | Potential reference for isolated rule-based EA components | **RESEARCH ONLY**; a rule-based EA framework, not the target AI decision architecture |
+| [Claudiodong/AI-trading-MT5](https://github.com/Claudiodong/AI-trading-MT5) | Pinned Python and MQL5 bridge paths; runtime wiring, batch parser, schemas and risk code inspected | Atomic file handoff pattern only; snapshot/receipt separation as a concept | **RESEARCH ONLY**; no root licence found; active hardcoded FX rules, late duplicate check and symbol-only position operations |
+| [Chukie99/xau-bot](https://github.com/Chukie99/xau-bot) | Pinned Python brain, LLM client, memory/trade sync and MQL5 execution bridge inspected | Proposal-file handoff, temp/replace writes and position-ID deal aggregation as research patterns | **RESEARCH ONLY**; no root licence found; local no-key claim conflicts with key guard, news UNKNOWN is fail-open, signal replay and retcode handling are unsafe |
+| [07anishu12/TradingAgent](https://github.com/07anishu12/TradingAgent) | Pinned Apache-2.0 source, Pydantic decision schemas, Ollama Qwen Modelfile and project dependencies inspected | Historical Qwen3 4B Instruct configuration and structured-output schema examples | **RESEARCH ONLY**; separate repository from canonical upstream; BUY/HOLD/SELL schema and multi-agent investment-plan flow do not match our contracts |
+| [dizengoff/releat](https://github.com/dizengoff/releat) | Pinned MIT source for RL model, feature config, MT5 connector, trader, Flask API and Docker/dependency setup inspected | Numeric tick-feature/RL research only; no implementation selected | **RESEARCH ONLY**; stale, heavyweight stack, unauthenticated network-facing trade API and position-ticket/retry defects |
+| [EA31337/EA31337](https://github.com/EA31337/EA31337) | Pinned main MQL5 entry point, GPL-3.0 licence, gitlinks and selected submodule licences inspected | No specific component selected | **RESEARCH ONLY**; conventional multi-strategy EA; root/submodule licence obligations and one submodule licence gap remain |
 
 ## 3. Source-level findings
 
@@ -38,7 +38,7 @@ Observed design:
 
 - The brain process wires a file bridge, orchestrator, risk manager and market subagents.
 - The orchestrator polls snapshots at a configurable interval; the inspected default is two seconds.
-- The FX subagent explicitly presents itself as a safe stub. Its default path uses fixed EURUSD/GBPUSD micro-mean-reversion parameters rather than independently originating a general market thesis.
+- The FX subagent's module docstring calls it a safe stub, but the inspected `analyze()` implementation contains executable EURUSD/GBPUSD mean-reversion rules. `run.py` enables `fx` by default when `enabled_subagents` is absent, and the example config does not disable it. The shipped run path therefore can emit hardcoded directional signals; the docstring is not an accurate description of the executable path.
 - A separate optional `TradingAgentsSource` can supply cached external opinions.
 - The inspected risk manager uses defaults including a 0.55 conviction threshold, a five-position cap, a 5% daily-loss limit and fixed default FX/crypto volumes (0.10/0.01 lots). These are project defaults, not safe universal values.
 
@@ -62,7 +62,7 @@ Observed design:
 - The Python brain is described as making decisions on a roughly 15-minute cycle; the MT5 EA polls for a signal on a shorter interval (roughly ten seconds).
 - The LLM can return BUY/SELL/SKIP and a proposed entry, stop and target.
 - Its prompt also prescribes a directional trend-alignment method based on moving averages and a fixed ATR-based stop/target convention. This constrains the discretionary reasoning.
-- The inspected risk defaults include a 0.01 fixed lot, 1% daily-loss limit, 5% drawdown limit and three trades per day.
+- The inspected risk defaults include a 0.01 fixed lot, 1% daily-loss limit, 5% drawdown limit and three trades per day. `llm_client.py` returns SKIP before creating the client when `LLM_API_KEY` is absent, even though its comments say a keyless local Ollama endpoint is supported; a local endpoint therefore still needs a non-empty configured key under this code path.
 - The calendar filter blocks around selected high-impact events. Its inspected unknown-calendar path is fail-open, meaning missing calendar information does not reliably stop an event-sensitive trade.
 - The project is XAUUSD-focused and its documented strategy edge is not established.
 
@@ -157,3 +157,170 @@ The first engineering priority remains the read-only V29 forensic audit and the 
 - [Product requirements](../PRD.md)
 - [Detailed architecture](../architecture.md)
 - [Architecture short reference](../architecture-short.md)
+
+
+## 8. Pinned source audit addendum — 2026-11-14
+
+This addendum upgrades the preliminary notes above with source-level findings from exact commit snapshots. Repository paths below are inspected at the named commit; blob hashes are recorded for the highest-value files. This was a read-only source review. No candidate repository was cloned, installed, executed or copied into this project. Runtime behaviour on the local Ubuntu/Wine/MT5 host remains untested unless explicitly stated.
+
+### 8.1 Commit and licence evidence
+
+| Repository | Inspected commit | Licence present at that revision | Reuse position |
+|---|---|---|---|
+| [Claudiodong/AI-trading-MT5](https://github.com/Claudiodong/AI-trading-MT5/commit/2571568784f453c3ec538e672c146ce785b6914f) | `2571568784f453c3ec538e672c146ce785b6914f` | No root `LICENSE`, `COPYING` or equivalent was present in the recursive tree; GitHub repository metadata returned no detected licence | Do not copy or vendor code without explicit permission or a subsequently verified licence |
+| [Chukie99/xau-bot](https://github.com/Chukie99/xau-bot/commit/c49e1ef833e8c46c73e8382cf221e80f764f3932) | `c49e1ef833e8c46c73e8382cf221e80f764f3932` | No root `LICENSE`, `COPYING` or equivalent was present in the recursive tree; GitHub repository metadata returned no detected licence | Do not copy or vendor code without explicit permission or a subsequently verified licence |
+| [07anishu12/TradingAgent](https://github.com/07anishu12/TradingAgent/commit/9b514b4e06e3d9305bb66ae7b528c5621757fd84) | `9b514b4e06e3d9305bb66ae7b528c5621757fd84` | Apache-2.0 `LICENSE` present | Reuse is legally possible subject to Apache-2.0 conditions and separate dependency review; no code is selected |
+| [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents/commit/9fa1196fffbcfd9de5146d2dd2869df84ab99838) | `9fa1196fffbcfd9de5146d2dd2869df84ab99838` | Apache-2.0 `LICENSE` present | Reuse is legally possible subject to Apache-2.0 conditions and separate dependency review; prefer studying this canonical upstream over the separate 07anishu12 repository |
+| [dizengoff/releat](https://github.com/dizengoff/releat/commit/1ce89febaeb897a65bb3516b297f455fd73a7cb5) | `1ce89febaeb897a65bb3516b297f455fd73a7cb5` | MIT `LICENSE` present | Reuse is legally possible subject to MIT notice retention and separate dependency review; no code is selected |
+| [EA31337/EA31337](https://github.com/EA31337/EA31337/commit/9b9bd38c4e49dd6916f4fe3936e50e97fca7a692) | `9b9bd38c4e49dd6916f4fe3936e50e97fca7a692` | GPL-3.0 `LICENSE` present | Do not incorporate into this project without an explicit copyleft/distribution decision and a full dependency/submodule licence review |
+
+Licence findings apply to the repository snapshots above, not automatically to every dependency, model weight, data source or submodule. The EA31337 parent commit pins submodules independently: `EA31337-classes` at `35a2814b2543987e3dc33b6ede70e864160df3c1`, `EA31337-strategies` at `3da76f4bd8d5e8a53a348c525486fd1430de82f2`, and `EA31337-strategies-meta` at `3ddd3ea23c652679349c3264bedd18bc19670747`; each inspected submodule has a GPL-3.0 licence. `EA31337-indicators` is pinned at `f707f99f2b29a23d90a62b646fb5de67adbb3121`, but no root `LICENSE` was found there at that gitlink. That submodule's terms remain unresolved. Do not infer its licence from the parent repository.
+
+A public GitHub repository without a licence is not treated as permission to copy. A permissive root licence is also not proof that all transitive dependencies and data are permissively licensed.
+
+### 8.2 Claudiodong/AI-trading-MT5 — bridge patterns mixed with execution defects
+
+Pinned sources:
+
+- [`run.py`](https://github.com/Claudiodong/AI-trading-MT5/blob/2571568784f453c3ec538e672c146ce785b6914f/mt5_bridge/brain/run.py), blob `da74a07cb1879b4f9c0fb2519998d13aa501b65c`
+- [`orchestrator.py`](https://github.com/Claudiodong/AI-trading-MT5/blob/2571568784f453c3ec538e672c146ce785b6914f/mt5_bridge/brain/orchestrator.py), blob `a0fcb708f01b2ba2e5b9685422ea7a5e9693c783`
+- [`risk_manager.py`](https://github.com/Claudiodong/AI-trading-MT5/blob/2571568784f453c3ec538e672c146ce785b6914f/mt5_bridge/brain/risk_manager.py), blob `062090103d94ef217a5f034766ceb6c49297e85c`
+- [`fx_agent.py`](https://github.com/Claudiodong/AI-trading-MT5/blob/2571568784f453c3ec538e672c146ce785b6914f/mt5_bridge/brain/subagents/fx_agent.py), blob `87410bd2cbed11141758ea612ac675fec235e375`
+- [`schema.py`](https://github.com/Claudiodong/AI-trading-MT5/blob/2571568784f453c3ec538e672c146ce785b6914f/mt5_bridge/brain/schema.py), blob `ab81c0e1576f2460ee17a7ac18b1b58582e8c7b3`
+- [`bridge.py`](https://github.com/Claudiodong/AI-trading-MT5/blob/2571568784f453c3ec538e672c146ce785b6914f/mt5_bridge/brain/bridge.py), blob `f690cddca64174e6925cc1265f7db74cec1bbe06`
+- [`Codex_Bridge_EA.mq5`](https://github.com/Claudiodong/AI-trading-MT5/blob/2571568784f453c3ec538e672c146ce785b6914f/mt5_bridge/mql5/Codex_Bridge_EA.mq5), blob `cbbbe8fad08aa14d1a2381321cd0848c4e536c93`
+
+Confirmed observations:
+
+1. **The FX stub description is misleading.** `run.py` defaults `enabled_subagents` to `["fx", "crypto"]` and creates `FxSubagent`. In the pinned `fx_agent.py`, `analyze()` first reads optional source signals and then executes built-in EURUSD/GBPUSD return/spread rules. Those rules can emit long/short signals with fixed conviction 0.80, fixed basis-point entry/stop/target thresholds and fixed short holding-time exits. The example configuration disables the optional TradingAgents cache source by default; it does not disable the built-in FX rules. This is a conventional directional strategy path, not an LLM-originated discretionary thesis.
+
+2. **The duplicate-batch check occurs after side effects.** In `ProcessOrders()`, the EA parses each row and calls `ExecuteRow()` inside the file-reading loop. It deletes the batch file and only then checks `batch_seq <= g_last_batch`. A stale or duplicate batch can therefore have its rows submitted before the guard rejects the batch. `g_last_batch` is process memory and resets when the EA restarts. The sequence check must precede all order/position side effects and be backed by durable intent state; this implementation does neither.
+
+3. **Symbol-based position operations violate position ownership in hedging mode.** The EA exports only positions whose `POSITION_MAGIC` matches its configured magic, but `ExecuteRow("CLOSE")` calls `g_trade.PositionClose(symbol)` and `MODIFY` calls `g_trade.PositionModify(symbol,...)`. MetaQuotes documents that, when multiple hedging positions exist for a symbol, these symbol overloads operate on the position with the lowest ticket. That may not be the AI-owned position exported in the snapshot. The executor must resolve and use the intended current ticket. See [PositionClose](https://www.mql5.com/en/docs/standardlibrary/tradeclasses/ctrade/ctradepositionclose) and [PositionModify](https://www.mql5.com/en/docs/standardlibrary/tradeclasses/ctrade/ctradepositionmodify).
+
+4. **The acknowledgement is not a reconciled execution ledger.** The EA writes return codes, order/deal tickets, volume and price. Python's `Fill.ok` treats both 10008 and 10009 as `ok`, while MetaQuotes defines them as PLACED and DONE respectively; 10008 is not proof of a completed fill. The orchestrator logs acknowledgements but does not reconstruct the intent against authoritative active orders, deal history and positions. See [trade-server return codes](https://www.mql5.com/en/docs/constants/errorswarnings/enum_trade_return_codes).
+
+5. **The snapshot identity is weaker than our contract.** The pinned `Snapshot` schema exposes the raw account login and position ticket, but not the stable `POSITION_IDENTIFIER`, broker server, trade mode or margin mode. It has no opaque model-facing account/position references or consumed dependency versions. The raw login belongs in the trusted execution boundary, not a model prompt.
+
+6. **A useful but limited bridge pattern exists.** Python `FileBridge._atomic_write()` writes a temporary file, flushes and calls `fsync()`, then uses `os.replace()`. This is a useful atomic file-publication pattern for non-authoritative snapshots or research exchange. It does not supply durable idempotency, a transactional risk ledger, broker reconciliation or a coordinator lock/epoch. The candidate's source licence is unresolved, so this remains a design observation, not code to copy.
+
+**Verdict:** RESEARCH ONLY. No code reuse. The file-bridge concept is not sufficient for our intent/reservation/coordinator architecture, and the no-licence plus execution defects make this a poor foundation.
+
+### 8.3 Chukie99/xau-bot — useful idea fragments, unsafe assumptions
+
+Pinned sources:
+
+- [`brain.py`](https://github.com/Chukie99/xau-bot/blob/c49e1ef833e8c46c73e8382cf221e80f764f3932/brain/brain.py), blob `67c9129cc449531d78c670fec098faa678a68597`
+- [`llm_client.py`](https://github.com/Chukie99/xau-bot/blob/c49e1ef833e8c46c73e8382cf221e80f764f3932/brain/llm_client.py), blob `ed6ca7a2ed8e08c237a5a2c87377e9ecd1814dc0`
+- [`xau_bridge.mq5`](https://github.com/Chukie99/xau-bot/blob/c49e1ef833e8c46c73e8382cf221e80f764f3932/brain/mql5/xau_bridge.mq5), blob `4f120634b07ae674b08b5411375d90b821b8cf49`
+- [`memory_manager.py`](https://github.com/Chukie99/xau-bot/blob/c49e1ef833e8c46c73e8382cf221e80f764f3932/brain/memory_manager.py), blob `d84c2a88c4d2dd29f4f837f5670eb627df790528`
+- [`trade_sync.py`](https://github.com/Chukie99/xau-bot/blob/c49e1ef833e8c46c73e8382cf221e80f764f3932/brain/trade_sync.py), blob `b5f591ec0d5f2845f3d38a88ec13d63bceb04b00`
+
+Confirmed observations:
+
+1. **Local Ollama without a key does not work through the shown default path.** The source comment says an Ollama-compatible endpoint can run without a key, but `analyze_xau()` returns SKIP immediately when `LLM_API_KEY` is empty, before constructing the client or calling the configured `LLM_BASE_URL`. A non-empty placeholder key would be needed to get past that guard. The prompt itself hardcodes XAUUSD, fixed 0.01 lot, EMA trend-alignment rules, ATR stop/target rules and one-position assumptions. This is not a general discretionary decision contract.
+
+2. **Unknown news is recorded but does not block.** `risk_check()` treats a `NEWS UNKNOWN` result as a note, returns pass, and sends that note to the model. Event-sensitive entries are therefore still possible with an unreadable/unknown calendar. This is fail-open, even though the uncertainty is disclosed to the LLM.
+
+3. **Missing risk-state files produce permissive fallback values.** If `trade_result.json` cannot be read, daily loss and trade count remain zero; balance defaults to 1000 and equity estimation falls back to 1000. The risk check can therefore proceed with synthetic state instead of failing closed when its account-risk input is unavailable.
+
+4. **The EA's signal deduplication is volatile and has no age test.** `g_lastTimestamp` is in memory; the EA records the timestamp before handling the signal. It does not enforce an independent maximum signal age. After an EA restart, the same still-present `signal.json` can be processed again because the in-memory timestamp is reset.
+
+5. **OrderSend's boolean is treated as placement/fill evidence.** `PlaceOrder()` logs ORDER PLACED and increments the daily trade count when `OrderSend(req,res)` returns true, without checking `res.retcode`. MetaQuotes explicitly says a true return means the basic request checks passed, not necessarily that the trade completed; inspect retcode and reconcile subsequent trade events. See [OrderSend](https://www.mql5.com/en/docs/trading/ordersend).
+
+6. **Ownership and position count depend on a comment string.** The EA intentionally leaves magic at zero and uses a fixed comment as its ownership marker. Comments are not a sufficient durable intent-to-order-to-deal ownership chain for the account model specified in our architecture.
+
+7. **The trade-history synchronizer contains a partial-close accounting defect.** `collect_round_turns()` treats any position group containing at least one DEAL_ENTRY_OUT as a completed round turn, even if part of the position remains open. `memory_manager.add_trade()` then permanently drops later records with the same `position_id`. A first partial close can therefore be recorded as if the position were complete, and the later final close will not update it. The collector also only classifies DEAL_ENTRY_IN and DEAL_ENTRY_OUT; other entry semantics need explicit handling before it could be used as a reference implementation.
+
+8. **One pattern is worth studying, not copying.** Grouping deal history by stable position identifier and summing realised profit, swap and commission across closing deals is directionally useful. It must be combined with an actual zero-volume/closed-position check, all relevant deal-entry types, restart-safe incremental cursors and an updateable position lifecycle record. The JSON memory writer uses temporary-file replacement but does not perform the same flush/fsync durability sequence as the other bridge.
+
+**Verdict:** RESEARCH ONLY. No code reuse because no licence was found and the signal, news, risk-state and execution paths conflict with our fail-closed, position-scoped architecture.
+
+### 8.4 TradingAgents — keep the small schema/provider ideas, reject the graph
+
+Pinned sources:
+
+- [Canonical upstream `schemas.py`](https://github.com/TauricResearch/TradingAgents/blob/9fa1196fffbcfd9de5146d2dd2869df84ab99838/tradingagents/agents/schemas.py), blob `be561f2c467ab2e414f8b2c9bf206fbb2653efbc`
+- [Canonical `trader.py`](https://github.com/TauricResearch/TradingAgents/blob/9fa1196fffbcfd9de5146d2dd2869df84ab99838/tradingagents/agents/trader/trader.py), blob `8993095ec368e548d1aeb1014ebb0020a009904f`
+- [Canonical `structured.py`](https://github.com/TauricResearch/TradingAgents/blob/9fa1196fffbcfd9de5146d2dd2869df84ab99838/tradingagents/agents/structured.py), blob `8992e535167be65451cc39ec04a58fc19cf6bdda`
+- [Canonical `model_catalog.py`](https://github.com/TauricResearch/TradingAgents/blob/9fa1196fffbcfd9de5146d2dd2869df84ab99838/tradingagents/llm_clients/model_catalog.py), blob `52bceb86e5f55424185c4e90e4de7aa3b3de7d1c`
+- [07 copy's Qwen Modelfile](https://github.com/07anishu12/TradingAgent/blob/9b514b4e06e3d9305bb66ae7b528c5621757fd84/examples/ollama/Qwen3.Modelfile), blob `d5f797a89ec2c6d19673fb91c00376b0872bba21`
+- [07 copy's `pyproject.toml`](https://github.com/07anishu12/TradingAgent/blob/9b514b4e06e3d9305bb66ae7b528c5621757fd84/pyproject.toml), blob `231aae65208fd8da784830e0587b9d58ae899d22`
+
+The 07anishu12 repository is a separate repository, not the canonical TauricResearch upstream. Its own pinned revision has its own Apache-2.0 licence. Its Qwen Modelfile uses `qwen3:4b-instruct` with `num_ctx 32768`, `num_predict 1536`, temperature 0.7, top-p 0.8 and top-k 20. This is a historical configuration example only; it is not evidence that those settings are optimal for our market packet or current laptop latency.
+
+Canonical upstream findings:
+
+1. The Trader's `TraderProposal` schema has only BUY, HOLD and SELL, plus reasoning, optional entry price, optional stop loss and free-text `position_sizing`. It has no immutable snapshot identity, dependency versions, expiry, opaque position reference, per-position management scope, target-remaining fraction or executable intent. It is not a substitute for either Jolla contract.
+2. The Trader does not make a decision from one raw market-state snapshot alone. Its prompt consumes a Research Manager investment plan, analyst reports, instrument context and optionally a technical market report. The broader graph is a multi-role financial research workflow. That direction is useful for research, but it is not our one account-scoped AI decision authority.
+3. `structured.py` uses Pydantic structured output where supported, but deliberately falls back to plain free-text generation when schema binding or invocation fails. For Jolla, a free-text fallback must be treated as a rejected decision, never as an executable proposal. The outer validation boundary must fail closed.
+4. The canonical provider/client code supports Ollama and generic OpenAI-compatible endpoints, including custom model IDs. This makes it a useful reference for a small provider adapter if the Qwen benchmark proves we need one. It does not justify importing the full framework.
+5. The pinned `pyproject.toml` for the 07 copy includes a broad set of LangChain provider packages, LangGraph, pandas, Backtrader, yfinance, Redis and other dependencies. The full application is materially larger than the Pydantic schema/provider ideas we may study.
+
+**Verdict:** RESEARCH ONLY. Study the small structured-schema and provider abstraction patterns. Do not import the graph, debate roles, free-text fallback path or portfolio manager. Build Jolla's two contracts independently and validate strictly.
+
+### 8.5 dizengoff/releat — numeric RL reference; do not adopt its MT5 control plane
+
+Pinned sources:
+
+- [MIT licence](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/LICENSE), blob `1d97de9e4db4a8579b2d0b42a44a216b5bce6a02`
+- [RL model](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/agents/t00001/agent_model.py), blob `262d58fe28c8570c57fa5d25136d814652118166`
+- [Feature configuration](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/agents/t00001/feature_config.py), blob `a15c5cc33d318077986d86361b390b9b4ae19d04`
+- [MT5 connector](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/releat/connectors/mt5.py), blob `335eea0a8db2b24532a1b894f51324b9b0ab31b9`
+- [Flask MT5 API](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/apis/mt5.py), blob `d32c5523163d47742d30bd4373cdffaf136be220`
+- [Trader loop](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/releat/trader/trader.py), blob `a3cb0a70bae4fa773b5ac428b91e4943c1c363d7`
+- [Dependency manifest](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/pyproject.toml), blob `f80248272ddfe01c9015800473bbf8b3a3ecf3a0`
+- [Dockerfile](https://github.com/dizengoff/releat/blob/1ce89febaeb897a65bb3516b297f455fd73a7cb5/infrastructure/releat/Dockerfile), blob `bedc0150e5b274a6b6c3a7409b8d59597c4084bb`
+
+Confirmed observations:
+
+1. `AgentModel` is a Ray RLlib TensorFlow actor-critic model, not an LLM. The selected example is EURUSD-focused and uses numeric tick/price/spread features. It is a possible future numeric-model research lead, not the primary AI trader.
+2. The feature config in this revision defines rolling 30-second and 5-minute feature groups. The agent config separately uses a 10-second trade timeframe. These are implementation-specific sampling choices, not validated universal settings.
+3. The documented deployment is heavyweight: Python 3.10.10, TensorFlow 2.13, Ray 2.5, Aerospike, Redis, Docker, Ubuntu 20.04 and Wine/MT5. It conflicts with the first milestone's small, local-first footprint and would compete for the laptop's limited CPU/RAM/storage.
+4. **The close-position identifier appears to be passed in the wrong field.** `get_positions()` drops the `ticket` column but retains `identifier`. `close_position()` then puts that identifier into the request's `position` field. MetaQuotes documents the Python `order_send` request's `position` as the position ticket, while `POSITION_IDENTIFIER` is a distinct stable lifecycle reference. This must not be copied; the bridge must resolve the current ticket from the stable identifier. See [Python order_send request fields](https://www.mql5.com/en/docs/python_metatrader5/mt5ordersend_py) and [position properties](https://www.mql5.com/en/docs/constants/tradingconstants/positionproperties).
+5. **Retry logic is not safe for an external trade boundary.** Both open and close retry loops repeat whenever the retcode is not 10009. The MQL5 return-code table distinguishes PLACED (10008), DONE (10009) and DONE_PARTIAL (10010), as well as timeout and other results. Repeating all non-DONE outcomes can duplicate a request that was already accepted/placed or partially completed. Unknown/placed/partial cases need reconciliation before a retry. See [trade-server return codes](https://www.mql5.com/en/docs/constants/errorswarnings/enum_trade_return_codes).
+6. **The HTTP trade API has no visible authentication in the inspected source.** Flask binds to `0.0.0.0` and exposes `/open` and `/close` routes that forward request JSON into the MT5 connector. Unless an external network boundary is guaranteed and verified, this exposes a trading control surface to other reachable hosts. Do not reuse this API as-is.
+7. The README's clone instruction points to `releat215/releat`, while the inspected repository path is `dizengoff/releat`. Resolve repository ownership/canonical identity before treating the two URLs as interchangeable.
+
+**Verdict:** RESEARCH ONLY. MIT permits reuse subject to its notice condition, but the current implementation is not a safe bridge and the full stack is excessive. Retain only the idea that separately trained numerical models might later be evaluated if they add measurable value.
+
+### 8.6 EA31337 — GPL framework, submodule provenance matters
+
+Pinned source: [`src/EA31337.mq5`](https://github.com/EA31337/EA31337/blob/9b9bd38c4e49dd6916f4fe3936e50e97fca7a692/src/EA31337.mq5), blob `f8e80398b472ca84dbb799ff677ad63ba91b1123`.
+
+The main file initializes strategies via `InitStrategies()` and delegates tick handling to `ea.OnTick(...)`. This is a conventional multi-strategy framework, not an AI-originated discretionary decision contract.
+
+The root licence is GPL-3.0. Its submodules are separately pinned and licensed; the indicators submodule had no licence file found at the referenced gitlink. The root licence does not remove the need to inspect submodule terms. No particular isolated utility has been identified as worth that compatibility burden.
+
+**Verdict:** RESEARCH ONLY. Do not adopt the framework. If a later concrete utility is considered, inspect that exact submodule commit, file headers, dependencies and licence before any extraction.
+
+### 8.7 What survives this audit for Jolla
+
+These are design ideas only; none is currently approved third-party code:
+
+| Source idea | Assessment against current architecture |
+|---|---|
+| Atomic temporary-file publication (`fsync` + replace) from Claudiodong | Useful for publishing non-authoritative snapshots across a process boundary; it does not replace SQLite intent/reservation transactions or broker reconciliation |
+| Deal grouping by stable position identifier from xau-bot | Useful for research aggregation, but must handle partial-open lifecycles, every deal-entry type, and only finalize a trade when the broker confirms the position is closed |
+| Pydantic schema definitions and provider adapters from TradingAgents | Potential small reference for schema validation and local Ollama client setup; Jolla still needs separate entry/management contracts and fail-closed response handling |
+| Numeric tick feature engineering / RL experiments from ReLeAT | Future research only after dataset completeness and a baseline exist; not the discretionary decision authority |
+| EA31337 strategy/indicator components | No concrete extraction need; GPL/submodule burden and existing V29 audit take priority |
+
+Explicitly reject these patterns:
+
+- Checking a duplicate batch after executing its rows.
+- Symbol-only close/modify operations for a position-scoped system.
+- Treating PLACED as FILLED or a successful request boolean as a completed deal.
+- In-memory-only sequence/timestamp deduplication for broker commands.
+- Unknown event/news state that still permits an event-sensitive entry.
+- Synthetic account-risk defaults when the risk-state input cannot be read.
+- Retrying every non-DONE retcode without reconciling the order/deal/position state.
+- Passing a stable position identifier into an API field that requires the current position ticket.
+- An unauthenticated HTTP API that exposes order/close operations.
+- Importing a multi-agent research graph or an RL trading stack without a measured requirement.
+
+### 8.8 Audit boundary and next research queue
+
+This review is source inspection, not a security certification, runtime validation, profitability study or legal opinion. No dependencies were installed and no trading code was executed. The first two candidates have no root licence at the inspected commits, so their code remains off-limits for copying absent permission. For permissively licensed candidates, dependency and model/data licences still require separate review before adoption.
+
+Next source work should focus on a specific proven gap rather than accumulating repositories. The highest-value follow-up is to inspect a minimal local MT5 bridge/API implementation and its restart/idempotency tests against Jolla's coordinator contract. FinRL remains an unreviewed lead, not an approved dependency. The V29 forensic audit is a separate read-only workstream and was not touched by this review.
