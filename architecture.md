@@ -617,7 +617,24 @@ Do not build these until a measured requirement exists:
 No implementation is authorized by leaving an open decision implicit. Record the decision and its evidence in these documents before coding the affected component.
 
 
-## 12. Implementation gates
+## 12. Authorization matrix and implementation gates
+
+Authorization stages define the permissions of a running system. Engineering gates define what has been built and evidenced. Passing an engineering gate does not automatically grant the next authorization.
+
+### 12.1 Authorization matrix
+
+| Authorization | Permitted | Not permitted |
+|---|---|---|
+| Research | Read-only MT5 inspection, market/event collection, model benchmark, historical replay and architecture development | AI order authority or position modification |
+| Shadow | Live/replay observations and logged AI entry/position decisions across approved symbols | Broker order submission or position modification |
+| Demo execution | Restricted AI-generated orders on one verified dedicated demo account and the initial one-symbol execution allowlist | Live/contest accounts, unapproved symbols, adding exposure, automatic reversal or unmanaged/manual interference |
+| Live | Separately authorized deployment with explicit account, symbol, risk and operational limits | Any capability outside that separate approval |
+
+Profitability is not required to test demo execution safety. Demo execution authorization does require verified account/data integrity, position ownership and lifecycle handling, durable risk reservations, coordinator crash recovery, unknown-outcome reconciliation, independent protective controls, factual grounding and basic decision-quality/abstention thresholds declared before the evaluation. Structurally valid JSON alone is not sufficient.
+
+Live authorization separately requires positive, statistically credible out-of-sample economic evidence after realistic costs, chronological holdout integrity, adequate sample size, drawdown/tail-risk analysis, robustness across relevant conditions, operational reliability and explicit human approval. Acceptance thresholds must be declared before the sealed final holdout is evaluated.
+
+### 12.2 Engineering delivery gates
 
 - **Gate 0 — V29 forensic audit:** read-only source/config/build/log reconciliation and reuse map. No code edits.
 - **Gate 1 — Market-state and AI shadow:** validated packet, exact local model benchmark, separate entry/management contracts, evidence grounding, independent scheduling, stale/supersession rejection and no order permissions.
@@ -625,7 +642,7 @@ No implementation is authorized by leaving an open decision implicit. Record the
 - **Gate 3 — Demo execution:** one verified demo account and one-symbol execution allowlist; atomic local reservation; single coordinator lock/epoch/recovery; ownership and margin-mode checks; partial-fill/unknown-outcome handling; restart and duplicate-instance tests; independent broker-side protection.
 - **Any live-account phase:** separate PRD, statistically credible out-of-sample economic evidence, operational/security/risk/compliance review and explicit approval. Not part of the initial release.
 
-Until these gates and the corresponding authorization stage pass, the repository is a documentation and research baseline, not an executable trading product.
+Until the corresponding authorization stage and engineering gates pass, the repository is a documentation and research baseline, not an executable trading product.
 
 ## 13. Technical references
 
