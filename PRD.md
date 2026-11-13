@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Product Requirements Document
 
 **Status:** Proposed product baseline; implementation is blocked on the V29 forensic audit and architecture review.  
-**Version:** 0.2  
+**Version:** 0.3  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
@@ -373,3 +373,40 @@ These counts are evidence leads only. The reported monetary P&L and win/loss sta
 - Deflated Sharpe Ratio: https://doi.org/10.3905/jpm.2014.40.5.094
 - Probability of Backtest Overfitting: https://escholarship.org/uc/item/4w1110bb
 
+
+
+## 15. Gold-first market collection, schema and Qwen benchmark baseline
+
+The first market-specific research phase is HFM gold, not a generic FX feed with its symbol changed. The exact connected broker symbol and its current contract fingerprint control execution economics. External futures, benchmarks, macro data and news remain contextual evidence and never replace the broker's executable Bid/Ask.
+
+### Broker evidence captured
+
+A read-only Live inventory was captured from HFM Investments Ltd on server `HFMarketsKE-Live2`. The account reported KES deposit currency, 1:400 leverage and retail hedging. Account trade and expert permissions were true, while terminal-wide trade permission was false during capture. No permission was enabled, and no order or position operation was sent.
+
+The initial Live candidates were `XAUUSD` and `XAUUSD247`, both 100 troy ounces per lot, 0.01 minimum volume and full trade mode at capture. They are separate CFDs with different margin calculations: at 0.01 lots the recorded OrderCalcMargin result was KSh 1,262.30 for `XAUUSD` and KSh 252.25 for `XAUUSD247`. A 1.00 USD adverse move at 0.01 lots returned approximately -KSh 129.99 for either instrument. These are point-in-time account/symbol calculations, not constants or a risk policy.
+
+The standard symbol had a 0.63 quoted spread at its last Friday quote; `XAUUSD247` had a 0.87 quoted spread on a later Saturday quote. They were not synchronized observations and must not be used to rank their normal costs. `XAUUSDpro.D` had history but no current tick and was disabled; `XAUUSD.FIX` was disabled with a stale quote; `XAUEUR` produced zero-valued hypothetical calculations despite successful API return codes and is not in the initial USD-gold allowlist. Demo2 exposed a different symbol catalogue, including `XAUUSDb`; Demo evidence does not prove Live symbol availability.
+
+Commission has not yet been established. Static margin fields of zero are not accepted as proof of zero margin; the actual hypothetical OrderCalcMargin results are recorded. A successful OrderCalcProfit/OrderCalcMargin return with a zero or implausible result is invalid economics for risk use.
+
+### Research collector boundary
+
+A research-only collector may be built as a read-only MQL5 EA plus a local Python ingestor. Its initial explicit allowlist is `XAUUSD` and `XAUUSD247`; the other discovery matches remain inventory/reference records unless separately verified. It uses timer-driven incremental CopyTicks polling and completed-bar collection for M1, M5, M15, H1 and H4. It must not treat OnTick as a lossless tick callback, deduplicate ticks by timestamp alone, silently accept capped batches, or merge the two symbol histories.
+
+Raw files are append-only, partitioned by symbol/run and written under unique account-mode/server/run directories in MT5 Common Files. The ingestor validates schema/sequence, hashes and compresses closed chunks, and indexes manifests/quality events in SQLite. Login, account name, password, balance, equity, positions and order history are excluded. Server time is stored as broker time; UTC is derived only from contemporaneous verified offset observations. The collector records quote age, poll lag, copy errors, overlap mismatches, cap hits, gaps, session state and symbol-specification changes.
+
+This tooling is Research authorization only. It does not grant Shadow, Demo execution or Live order authority, does not change terminal trade permissions, and does not bypass Gate 0 or the separate execution gates.
+
+### Market-state schema
+
+The first versioned schema is `xauusd.market-state.v1`, defined in `schemas/xauusd-market-state-v1.schema.json`. It keeps instrument/contract identity, raw clock observations, broker quote, completed and forming bars, tick summaries/raw references, measurements, quote/trade sessions, macro observations, events/news, data-quality issues and source provenance separate. Every derived measurement includes units, formula/version, observation time and input references. Unknown values remain null with a quality reason; zero is not a substitute for unknown.
+
+Tick volume is explicitly broker-provided quote/tick activity unless a source proves actual trade-volume semantics. USD and KES values remain separately currency-labelled. Standard XAUUSD and XAUUSD247 are never joined into one continuous price series.
+
+### Qwen benchmark
+
+The initial case matrix is `research/benchmarks/xauusd-challenge-set-v1.yaml`. It covers sustained trends, deep pullbacks, ranges, sweeps/reclaims, false breakouts, volatility expansion, rollover spread widening, scheduled macro releases, conflicting USD/yield evidence, missing/stale data, weekend gaps and conflicting timeframes. Entry and position-management contracts are evaluated separately. Deterministic supervisor tests cover stale position state, invalid reductions and broker-economics failures.
+
+The current local candidate remains `qwen3:4b-instruct`, but the exact installed digest, quantization, context, runtime and latency must be verified before any benchmark run. Structured output must be schema-constrained and strictly validated; malformed output has no free-text fallback. Score factual grounding, decision quality and economic outcomes separately. Compare Qwen with always-abstain and one transparent baseline. Synthetic cases test reasoning mechanics only and do not count as economic evidence. Use independent blinded annotations and an untouched chronological holdout.
+
+The detailed collector design, risk review and acceptance checks are in `research/xauusd-market-data-collector-and-qwen-benchmark.md`. Completion of this research work does not authorize order submission or claim profitability.
