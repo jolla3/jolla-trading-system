@@ -1,28 +1,31 @@
 # Jolla AI Trading System — Product Requirements Document
 
 **Status:** Proposed product baseline; implementation is blocked on the V29 forensic audit and architecture review.  
-**Version:** 0.1  
+**Version:** 0.2  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
-**Last updated:** 2026-11-13
+**Last updated:** 2026-11-14
+
 
 ## 1. Product definition
 
-Build a local-first AI trading system for MetaTrader 5 (MT5) that observes market and event information, forms its own trading thesis, chooses what action to take, and produces an auditable decision.
+Build a local-first AI trading system for MetaTrader 5 (MT5) that observes market and event information, forms its own trading thesis, makes discretionary entry and position-management decisions, and produces an auditable record.
 
-The AI is the **primary discretionary market decision-maker**. It may independently decide:
+The product is **one account-scoped, portfolio-aware AI trader**. One pinned model release and one discretionary decision authority evaluate multiple explicitly allow-listed instruments using shared portfolio context. This is not a collection of independent per-symbol traders with separate risk budgets, a capital allocator, a portfolio optimizer or an agent swarm.
 
-- NO_TRADE
-- BUY
-- SELL
-- HOLD
-- REDUCE
-- EXIT
+The AI receives two distinct decision contracts:
 
-It may originate a trade idea directly from the validated market-state packet. A deterministic indicator strategy is **not** required to fire first and supply a candidate. The model can use known trading playbooks such as trend pullbacks, liquidity-sweep reversals, breakout/retests and range mean reversion, but these are reference patterns, not mandatory signal gates. It may propose another explicit thesis or abstain.
+- **Entry evaluation**, scoped to an account reference and symbol. Its only actions are NO_NEW_EXPOSURE, PROPOSE_LONG and PROPOSE_SHORT. A proposal is not an order and grants no execution authority.
+- **Position management**, scoped to an account reference and one identified AI-managed position. Its only actions are HOLD, REDUCE and EXIT. Each request applies to exactly one position lifecycle.
 
-The AI does not have unrestricted terminal or account authority. A separate deterministic policy and execution boundary checks data freshness, account mode, broker constraints, position sizing, exposure, protective stops, loss limits, idempotency and execution state. Those checks may approve or reject the AI's plan. They must not silently reverse its direction or invent a different trade.
+Entry abstention does not imply a position-management decision. HOLD on one position does not prevent EXIT on another. The two request types have independent snapshots, dependencies, deadlines, scheduling and result lifecycles. The same model release may serve both; they are separate logical requests, not separate AI agents.
+
+Account safety is **not a third AI decision type**. A deterministic account supervisor owns account eligibility, aggregate exposure, risk reservations, margin, broker constraints, trading permissions and operational safety. It may approve or reject a proposal, but it does not select market direction or invent a replacement trade.
+
+The AI may originate a trade idea directly from validated market-state evidence. A deterministic indicator strategy is **not** required to fire first and supply a candidate. Trend pullbacks, liquidity-sweep reversals, breakout/retests, range mean reversion and other playbooks are reference patterns, not mandatory signal gates. The model may propose another explicit thesis or abstain.
+
+The AI has no direct MT5 order API, shell, arbitrary code or unrestricted account authority. The trusted execution boundary validates every proposal against current broker and account state. It must not silently reverse direction, add to exposure, widen the AI thesis or manufacture a different trade.
 
 This is a research and engineering product. No strategy, model or architecture is assumed profitable.
 
@@ -49,7 +52,7 @@ The first release is for the operator's controlled research and MT5 demo environ
 ## 3. Product principles
 
 1. **AI owns the thesis and discretionary action.** Market-state calculations describe evidence. They do not covertly force trade direction.
-2. **NO_TRADE is a valid decision.** The system must not trade merely to prove that it is active.
+2. **NO_NEW_EXPOSURE is a valid entry decision.** The system must not trade merely to prove that it is active.
 3. **Evidence must be grounded.** Every price, level, event and account fact used in a plan must resolve to the decision snapshot or a cited source record. Unknown data stays unknown.
 4. **Safety remains deterministic.** The model cannot choose unrestricted volume, increase risk caps, disable protective requirements, switch account mode or bypass broker checks.
 5. **Two operating speeds.** MT5's fast event path handles observations and existing-position protection. AI reasoning runs asynchronously on meaningful snapshots and never blocks OnTick().
@@ -73,51 +76,81 @@ The operator needs to:
 - Learn from losing trades, rejected opportunities, missed opportunities and winning trades without changing live rules recklessly.
 - Run the initial development and validation path without requiring paid model inference.
 
+
 ## 5. Scope
 
 ### 5.1 Initial product scope
 
-- A single operator, local-first deployment and one MT5 demo environment.
-- A narrow instrument allowlist selected only after the broker's symbol specifications and V29 evidence are audited. Existing journal names include XAUUSD, XAUUSD247 and US100.F; their current broker availability and equivalence are not assumed.
+- One local-first account-scoped AI trader with shared portfolio awareness across multiple explicitly allow-listed instruments.
+- Shadow evaluation may cover multiple approved symbols. The first demo execution pilot is restricted to one verified instrument on one dedicated MT5 demo account; other allow-listed symbols may remain in shadow mode.
+- A narrow instrument allowlist selected only after broker symbol specifications and V29 evidence are audited. Existing journal names include XAUUSD, XAUUSD247 and US100.F; current broker availability and equivalence are not assumed.
 - A factual market-state pipeline: timestamped quotes, bars, spread, volatility, structure, liquidity, session, instrument specifications, active positions and account state.
 - A news/event pipeline that distinguishes scheduled economic calendar events from unscheduled breaking news.
-- One primary AI decision orchestrator using a version-pinned local model candidate.
-- A strict structured decision contract with explicit expiry, uncertainty and evidence references.
-- Deterministic risk, account-mode, broker-validity and execution controls.
-- Append-only decision and execution evidence sufficient for replay and audit.
+- One version-pinned local model release serving separate entry and position-management decision contracts.
+- A deterministic portfolio/account supervisor and one controlled account execution coordinator.
+- Atomic local persistence of each admitted entry intent and its account-risk reservation, followed by separate broker submission and reconciliation.
+- Append-only decision, reservation and broker-execution evidence sufficient for replay and audit.
 - Shadow decisions before any order authority.
-- Historical replay/backtesting and demo forward testing before any consideration of live execution.
+- Historical replay/backtesting and restricted demo forward testing before any consideration of live execution.
 
 ### 5.2 Later scope, only when justified
 
-- Additional instruments and asset classes after symbol-specific validation.
+- Expansion of the instrument allowlist and demo execution coverage after each symbol's market-data, contract, risk and execution behaviour is validated.
+- Additional asset classes after separate instrument and broker validation.
 - Additional trusted news providers and broader macro/cross-asset data.
-- Historical similarity retrieval from the system's own point-in-time decision/outcome archive.
-- Separate numerical prediction or classification models if they demonstrate incremental value over the AI baseline.
+- Historical similarity retrieval from the system's own point-in-time decision/outcome archive after the structured journal is reliable and retrieval adds measured value.
+- Separate numerical prediction or classification models only if they demonstrate incremental value over the AI baseline.
 - Optional additional AI roles only when a measured need justifies the latency, compute and complexity.
 - A separately reviewed live-account capability. It is not part of the initial release and must not be exposed as a hidden switch.
 
+
 ## 6. AI decision responsibilities
 
-The model receives a bounded, immutable and timestamp-aligned market-state packet. It may:
+The model receives a bounded, immutable and timestamp-aligned snapshot with an explicit decision scope. Account login, broker credentials and operational position tickets remain inside the trusted execution boundary. The model receives opaque account and position references plus only the portfolio facts needed for the decision.
 
-- Interpret regime and market context.
-- Form and explain a trading thesis.
-- Choose a playbook or describe another explicit thesis.
-- Decide whether to wait, enter long, enter short, hold, reduce or exit.
-- Propose an entry zone/trigger, order type, thesis invalidation, protective-stop and target references, expected holding horizon and reassessment conditions.
+### Entry evaluation
+
+One entry request is scoped to an account reference and one symbol. The model may return exactly one of:
+
+- NO_NEW_EXPOSURE: abstain from opening new exposure on that symbol. This says nothing about the management of existing positions.
+- PROPOSE_LONG: propose a new long exposure with a thesis, evidence, conditional entry, invalidation and protective-stop/target references.
+- PROPOSE_SHORT: propose a new short exposure with the same required supporting information.
+
+A proposal is not an executable order. The model does not choose final lots, leverage, account-risk capacity or broker filling policy. A proposal must include exact snapshot identity, consumed dependency versions, evidence references, intended holding horizon, expiry and uncertainty/missing-data details.
+
+### Position-management evaluation
+
+One management request is scoped to one opaque position reference that resolves internally to an account and stable position lifecycle identifier. The model may return exactly one of:
+
+- HOLD: make no discretionary modification to that position.
+- REDUCE: propose a target_remaining_fraction strictly between zero and one, measured against the position volume in the consumed snapshot.
+- EXIT: propose closing the identified position.
+
+For REDUCE, the deterministic executor calculates the close volume and validates both the requested close and resulting remaining volume against broker volume step/minimum/maximum rules. An unrepresentable reduction is rejected; it is not silently converted into an exit or a different reduction. Zero is EXIT; one is no reduction and is not a valid REDUCE value.
+
+A missing position decision is not an implicit HOLD and grants no permission to modify the position. A decision for one position cannot be applied to another. Entry and management requests are not combined into one required model response.
+
+### Shared restrictions
+
+The model may:
+
+- Interpret regime and market context, form and explain a thesis, and choose or reject optional playbooks.
 - Identify conflicting evidence, uncertainty, missing data and reasons to abstain.
-- Reassess an existing position at defined decision checkpoints.
+- Propose an entry zone/trigger, order type, thesis invalidation, protective-stop and target references, expected holding horizon and reassessment conditions for an entry proposal.
+- Reassess an identified position at defined asynchronous checkpoints.
 
 The model must not:
 
-- Invent prices, candles, levels, news, forecasts, actual values or account data.
-- Treat its own confidence score as a calibrated probability or risk budget.
-- Choose unrestricted lots, leverage or maximum account exposure.
+- Invent prices, candles, levels, news, forecasts, actual values, account facts or position state.
+- Treat its confidence score as a calibrated probability or risk budget.
+- Choose unrestricted lots, leverage, maximum exposure or a broker filling policy.
 - Call MT5 order APIs, execute shell commands, run arbitrary code or modify its own runtime.
-- Alter live strategy/risk/model rules after a trade outcome without a separately reviewed and validated release.
+- Change live strategy/risk/model rules after a trade outcome without a separately reviewed and validated release.
+- Add to an existing exposure or reverse it automatically.
 
-Protective SL execution, emergency exits, margin safeguards and account loss controls must not wait for an LLM response. AI position-management decisions operate at measured, asynchronous checkpoints; they are not tick-level emergency controls.
+For the first release, permit at most one AI-managed exposure per symbol. No adding, simultaneous opposite AI-managed exposure on the same symbol or automatic reversal is allowed. A reversal requires confirmed closure, a new snapshot and a fresh entry decision. Positions opened manually or by another system are not automatically adopted.
+
+Protective SL execution, emergency exits, margin safeguards and account loss controls must not wait for an LLM response. AI position-management decisions operate at measured asynchronous checkpoints; they are not tick-level emergency controls.
 
 ## 7. Market and news intelligence requirements
 
@@ -152,36 +185,65 @@ If required event/news data is missing, stale, contradictory or unavailable, the
 
 - Before release: assess event proximity, consensus, previous values/revisions, known risks and conditional scenarios. Never claim to know an unreleased actual value.
 - At release: use actual figures only after their publication timestamp and preserve revisions.
-- After release: reason from observed price reaction, spread, volatility, liquidity and follow-through. Continuation, retest, reversal or NO_TRADE are alternatives, not hardcoded actions.
+- After release: reason from observed price reaction, spread, volatility, liquidity and follow-through. Continuation, retest, reversal or NO_NEW_EXPOSURE for entry evaluation are alternatives, not hardcoded actions.
+
 
 ## 8. Safety, execution and operational constraints
 
-The deterministic boundary must independently enforce:
+A deterministic account supervisor is shared across every symbol and position. It does not make discretionary market decisions. Its checks are separated into five policy classes:
 
-- Demo account and expected terminal/server identity for the initial execution pilot.
-- Symbol allowlist and broker-derived instrument/contract specifications.
-- Fresh market, event, account and position state; decision expiry and quote-drift checks.
-- Position sizing from accepted stop geometry and broker monetary economics, never free-form model lots.
-- Per-trade, aggregate, same-symbol, margin, position-count, daily-loss and drawdown limits as approved in the risk policy.
-- A protective-stop policy and valid broker stop/freeze distances.
-- Spread, slippage, session and execution-mode constraints.
-- One intent identity per proposed trade, deduplication and reconciliation before retry.
-- Explicit handling of rejected, partial, delayed and unknown order/close outcomes.
-- Broker-side protection and safe startup/reconciliation if the local process restarts.
+1. **Broker constraints:** trade mode, supported margin mode, symbol permissions, execution/filling mode, volume steps, stop/freeze distances, market state and broker contract specifications.
+2. **Account risk:** per-trade risk, conservative aggregate open and reserved risk, gross exposure, free/used margin, position/order counts, daily loss and drawdown.
+3. **Data integrity:** snapshot identity, quote and event freshness, source provenance, contradictory data, position-state freshness and decision expiry.
+4. **Operational safety:** coordinator ownership, durable intent/reservation persistence, duplicate prevention, restart recovery, unknown outcomes, disk health and reconciliation.
+5. **Trading restrictions:** approved symbol list, configured session/event/spread/slippage restrictions and the explicit no-add/no-reversal/one-exposure-per-symbol policy.
 
-The kill switch blocks new entries. It must not remove an existing protective stop or disable required position protection.
+The initial execution pilot must verify and pin the exact broker server and account identity in the trusted execution layer. It must require ACCOUNT_TRADE_MODE_DEMO, record the exact ACCOUNT_MARGIN_MODE, allow only margin modes that have been explicitly tested, and verify ACCOUNT_TRADE_ALLOWED and ACCOUNT_TRADE_EXPERT. Contest, real, unknown or unexpected account/margin modes fail closed. Actual login numbers and broker identifiers are not unnecessarily exposed to the model.
 
-No martingale, grid recovery, loss doubling, unbounded averaging down or loss-recovery mode is permitted.
+Every position decision resolves its opaque position reference to POSITION_IDENTIFIER, enumerates live positions to locate the matching lifecycle, obtains the current POSITION_TICKET, reselects that ticket and refreshes properties immediately before an operation. The executor rejects a decision if account identity, symbol, side, volume or other decision-relevant state no longer matches the consumed snapshot. A ticket change alone is not necessarily a lifecycle change; a changed side or material position state invalidates the decision.
+
+The initial account is dedicated to the system. Manual or third-party orders must not alter AI-managed symbols. Every system order/deal must be attributable to a durable intent and broker records. A foreign or unexplained deal on an AI-managed symbol triggers ownership quarantine: freeze new exposure on that symbol, reconcile orders/deals/positions and never automatically adopt the resulting position. In netting mode, a mixed aggregate position is not assumed wholly AI-owned. Expected broker-generated SL/TP deals are recognized only when their order/deal/position chain matches a known owned lifecycle; a deal reason alone is insufficient proof. An external trade on another symbol still updates portfolio risk and can block new admissions.
+
+### Atomic local admission and reservations
+
+Before a new entry is submitted, the supervisor calculates permitted risk and margin, then atomically checks the current local risk ledger and reserves capacity across the account. Existing actual exposure, working orders and unresolved reservations are counted conservatively. Opposite positions and correlated symbols are not assumed to offset one another.
+
+The intent record and its risk reservation must commit in the same local SQLite transaction. SQLite BEGIN IMMEDIATE is the candidate admission transaction: it acquires the write transaction before reading the reservation ledger and writing the intent/reservation. Uniqueness constraints prevent duplicate active entry scopes. A bounded SQLITE_BUSY or persistence failure fails closed; it never bypasses admission.
+
+The database transaction ends before any MT5/bridge call. Local database atomicity does not extend to the broker. A broker timeout or process crash after dispatch begins remains ambiguous until reconciliation. Reservations survive restart and are not released merely because an HTTP call, EA function or OrderSend call returned.
+
+Confirmed fills become actual exposure. A reservation remains for an unfilled remainder only while the broker confirms that quantity is still a live working order. FOK, IOC and RETURN behaviours differ and are available according to symbol execution/filling settings; the executor inspects actual order state and remaining volume instead of assuming every partial fill leaves an order working. A cancelled, rejected or expired remainder is released only after broker confirmation. A requested REDUCE or EXIT does not reduce recorded exposure until confirmed deals and refreshed position state prove the change.
+
+The V1 account execution coordinator is the only local authority permitted to send broker commands. It serializes broker submissions for the account. Before submission, the supervisor performs a final fresh broker/account/position check. A manual or external broker action can still occur between that check and broker receipt; the dedicated-account assumption reduces this race but cannot make the local database and MT5 one atomic system. Detected external activity causes reconciliation and quarantine.
+
+No exactly-once broker execution guarantee is claimed. Local intent idempotency and one unresolved submission per scope reduce duplicates, but an ambiguous broker request is UNKNOWN and is never blindly resent. The bridge reconciles orders, deals and positions before any further action. Account reservations are retained until the actual state is sufficiently established.
+
+The kill switch blocks new entries. It must not remove an existing protective stop or disable required position protection. No martingale, grid recovery, loss doubling, unbounded averaging down or loss-recovery mode is permitted.
+
 
 ## 9. Learning and experience
 
-The system's learning loop is an evidence pipeline, not an automatic live self-modification loop.
+The learning loop is an evidence pipeline, not an automatic live self-modification loop.
 
-For each decision, record the exact market/event snapshot, source timestamps, model release, prompt/schema versions, AI output, policy checks, order intent, broker receipt, costs, position management and final outcome.
+Preserve three distinct records:
 
-The research layer may compare similar historical market conditions, strategy playbooks, model decisions and outcomes. Similarity retrieval must respect point-in-time availability, instrument differences, regime differences, sample size and data quality. It must not expose future information to a historical decision.
+1. **Immutable decision snapshot:** what the system knew, with source timestamps, schema, dependency versions and content hash.
+2. **AI decision record:** what the model proposed for that snapshot, with decision type/scope, model release, prompt/schema versions, output, evidence references, expiry and validation result.
+3. **Broker execution record:** what the broker actually accepted, placed, filled, partially filled, rejected, cancelled or closed, with order/deal/position identifiers, costs and reconciliation evidence.
 
-Model/prompt/playbook/risk changes become versioned candidates. They are tested offline and in shadow/demo before promotion. No change is promoted solely because it follows one win or loss.
+Broker orders, deals and current positions are authoritative for execution reality. A model response is not evidence of a fill, and a snapshot is not a substitute for the broker's current state.
+
+The initial structured journal uses SQLite for decision, policy, reservation and execution metadata. Versioned local market/event files hold larger tick, bar and source archives. Do not add a vector database merely to journal decisions.
+
+Benchmark the model with three independent scorecards:
+
+- **Factual grounding:** every factual claim resolves to the exact supplied snapshot, calculation or source record; no future information or fabricated market/event/position facts.
+- **Decision quality:** thesis/evidence consistency, invalidation logic, horizon fit, uncertainty and appropriate abstention under a predefined rubric. Use multiple independent annotations for interpretive cases, record reviewer disagreement and retain ambiguous cases rather than forcing a universal label.
+- **Economic outcome:** chronological replay/forward results after realistic spread, commissions, swaps, slippage, latency, gaps, rejects, partial fills and account-risk constraints.
+
+Compare Qwen with an always-abstain baseline and a simple transparent strategy baseline. Record every experiment, model/prompt/schema/policy revision and the number of trials. Freeze benchmark inputs and scoring rules before the final chronological holdout; do not tune against that holdout. The benchmark must be allowed to conclude that Qwen is worse than always abstaining.
+
+Similarity retrieval may be considered later only when the journal is reliable and a point-in-time ablation shows incremental value. Model/prompt/playbook/risk changes remain separately versioned candidates. No change is promoted solely because it follows one win or loss.
 
 ## 10. Non-goals and explicit constraints
 
@@ -197,9 +259,27 @@ Model/prompt/playbook/risk changes become versioned candidates. They are tested 
 - No martingale, grid, loss doubling or unbounded averaging down.
 - No claim that an existing journal alone is sufficient for full historical market replay.
 
-## 11. Delivery phases and gates
 
-### Phase 0 — Preserve and audit V29 (read-only)
+## 11. Authorization stages and delivery phases
+
+Authorization stages define what the running system is permitted to do. Engineering delivery phases define what has been built and evidenced. They are separate controls; completing an engineering phase does not silently grant a higher authorization.
+
+### Authorization matrix
+
+| Authorization | Permitted | Not permitted |
+|---|---|---|
+| Research | Read-only MT5 inspection, market/event data collection, model benchmark, historical replay and architecture development | AI order authority or position modification |
+| Shadow | Live/replay observations and logged AI entry/position decisions across approved symbols | Broker order submission or position modification |
+| Demo execution | Restricted AI-generated orders on one verified dedicated demo account and initial one-symbol execution allowlist | Live/contest accounts, unapproved symbols, adding exposure, automatic reversal or unmanaged/manual interference |
+| Live | Separately authorized deployment with explicit account, symbol, risk and operational limits | Any capability outside that separate approval |
+
+Profitability is not required to test the demo execution pipeline. Demo execution authority does require verified account/data integrity, position ownership and lifecycle handling, durable reservations, coordinator crash recovery, unknown-outcome reconciliation, protective controls, factual grounding and basic decision-quality/abstention thresholds set before the evaluation. Structurally valid JSON alone is not sufficient.
+
+Live authorization is separate. It requires positive, statistically credible out-of-sample economic evidence after realistic costs, chronological holdout integrity, adequate sample size, drawdown/tail-risk analysis, robustness across relevant conditions, operational reliability and explicit human approval. Acceptance thresholds are declared before evaluating the sealed final holdout.
+
+### Engineering delivery phases
+
+#### Phase 0 — Preserve and audit V29 (read-only)
 
 Confirm the exact source tree, include graph, EA property version, installed copy, compiled artifact if available, runtime inputs, session override, broker/account type, symbol specifications and log/journal provenance. Trace actual tick handling, new-bar entry evaluation, news/calendar support, every decision-affecting field, risk sizing, execution receipts, exit/partial-close handling, position identity and journal writes.
 
@@ -207,29 +287,32 @@ Classify relevant artifacts as KEEP, REPAIR, MERGE, REMOVE, UNUSED, LEGACY, NEED
 
 **Exit condition:** a source-to-runtime evidence map and reuse decision exists. No source changes during this phase.
 
-### Phase 1 — Market-state and AI benchmark (shadow only)
+#### Phase 1 — Market-state and AI benchmark (research/shadow)
 
-Build/validate the structured market-state input and decision schema. Pin the exact local model identity and measure inference latency, context fit, schema reliability, grounding, consistency, uncertainty and NO_TRADE discipline. Record model decisions without any order permission.
+Build/validate the structured market-state inputs and the two decision contracts. Pin the exact local model identity. Measure end-to-end latency, context fit, factual grounding, interpretive decision quality, abstention, schema reliability and consistency across multiple market conditions. Log multiple symbols in shadow mode without order permission.
 
-**Exit condition:** reproducible shadow decisions; inference does not block MT5 or protective management; stale and malformed results are rejected.
+**Exit condition:** reproducible frozen benchmark results and shadow decisions; inference does not block MT5 or protective management; stale and malformed results are rejected.
 
-### Phase 2 — Historical replay and research
+#### Phase 2 — Historical replay and research
 
-Determine what history is complete enough to reconstruct point-in-time states. Build replay datasets only from information available at each decision time. Include variable spread, commissions, swaps/financing, slippage, gaps, execution delay, rejects and partial fills where the data supports them. Add point-in-time scheduled event data and breaking-news archives only when source history is available.
+Determine what history is complete enough to reconstruct point-in-time states. Include only information available at each decision timestamp. Model realistic spread, commissions, swaps/financing, slippage, gaps, execution delay, rejects, filling behaviour and partial fills where data supports them.
 
-Use chronological development/validation/untouched-test periods and walk-forward evaluation. Compare the AI with the legacy EA and simple baselines as separate variants, not as required candidate generators.
+Compare always-abstain, a simple transparent baseline and Qwen. Use chronological development/validation/untouched-test periods and walk-forward evaluation. Record all trials and prompt/model/policy revisions.
 
-**Exit condition:** evaluation reports include negative results, data gaps and realistic costs. No profitability assertion is made from an in-sample result.
+**Exit condition:** reports include all three scorecards, realistic costs, data gaps, sample size and negative results. No profitability assertion is made from in-sample results.
 
-### Phase 3 — Restricted MT5 demo pilot
+#### Phase 3 — Restricted MT5 demo execution pilot
 
-Enable a narrowly scoped demo execution path only after the model, data, policy, bridge, fault handling and replay gates pass review. Verify demo identity independently. Test restarts, AI timeouts, stale plans, provider failures, partial fills, unknown execution outcomes and kill-switch behaviour.
+Enable order authority only after the demo account identity, exact supported margin mode, initial one-symbol allowlist, bridge, coordinator ownership/recovery, ownership attribution, risk reservations, broker reconciliation, fault handling and independent protective controls pass review. Other approved instruments may remain shadow-only.
 
-**Exit condition:** every order is traceable, idempotent, policy-approved, fresh and demo-only; existing protective management survives AI/service failure.
+Test process crash/restart, second-instance launch, stale coordinator messages, terminal restart, AI timeout, stale plans, manual/foreign deal detection, FOK/IOC/RETURN outcomes, partial fills, unknown execution outcomes and kill-switch behaviour.
 
-### Later — Broader research and deployment decision
+**Exit condition:** all commands are attributable, locally deduplicated, risk-reserved, revalidated and demo-only; every unresolved request remains reserved and is reconciled; existing protective management survives AI/service failure. Profitability is not a prerequisite for this execution-safety test.
 
-Expand symbols, event sources, strategy playbooks, models or account modes only through separately versioned and reviewed changes. Live-account capability requires a separate product decision and risk/compliance/security review.
+#### Later — Broader research and deployment decision
+
+Expand symbol execution coverage, event sources, strategy playbooks, models or account modes only through separately versioned and reviewed changes. Live-account capability requires the separate authorization above and is not part of the initial release.
+
 
 ## 12. Acceptance criteria
 
@@ -237,16 +320,25 @@ The product is not accepted based on profitability claims or number of trades.
 
 It must demonstrate:
 
+- One account-scoped AI decision authority with independent entry and per-position management contracts.
 - A traceable AI-originated thesis that does not depend on a mandatory hardcoded candidate signal.
-- Correct handling of NO_TRADE, incomplete data, contradictory evidence and news uncertainty.
-- Reproducible inputs and outputs tied to exact model/prompt/schema/data versions.
-- Measured decision latency compatible with the tested holding horizon.
-- No model access to unrestricted order execution or account-risk settings.
-- No stale, malformed, unsupported or duplicate plan reaching the broker.
-- Correct broker-side protection and safe failure behaviour.
-- Point-in-time replay with documented data completeness and cost assumptions.
-- Demo-only execution during the initial automated trading pilot.
+- Correct independent abstention and position handling: NO_NEW_EXPOSURE does not suppress management; each management decision identifies exactly one owned position.
+- Correct handling of incomplete data, contradictory evidence, unknown events, expiry and dependency-based supersession.
+- Reproducible snapshots, model outputs, reservation transitions and broker receipts tied to exact versions.
+- Verified account identity, trade mode, margin mode, permissions and symbol contract.
+- Atomic local intent/reservation admission under concurrent proposals; no claim of atomicity with MT5.
+- Single-coordinator ownership, crash recovery, no timeout-based takeover and no readiness before reconciliation.
+- Conservative account-wide risk accounting across actual exposure, working orders and unresolved reservations.
+- Correct FOK/IOC/RETURN remainder accounting based on actual broker order state.
+- Position lifecycle resolution by stable identifier plus refreshed current ticket/state.
+- No stale, malformed, unsupported, foreign-owned or duplicate operation reaching the broker.
+- Correct handling of ambiguous submission/close outcomes without blind retry or premature reservation release.
+- Broker-side protection and safe failure behaviour.
+- A frozen benchmark with factual, decision-quality and economic scorecards, always-abstain and simple baselines, independent annotations for interpretive cases and an untouched chronological holdout.
+- Demo-only execution during the initial automated trading pilot; first demo execution restricted to one verified symbol.
 - Evidence and negative results retained so the system can be disproved, audited and improved.
+
+A valid response schema is necessary but not sufficient for demo authorization. Positive economic performance is not required for the demo execution-safety test; it is required, with predeclared statistical and risk criteria, before live authorization is considered.
 
 ## 13. Initial legacy evidence — provisional, not a performance baseline
 
@@ -260,6 +352,7 @@ The current exploratory parsing found:
 
 These counts are evidence leads only. The reported monetary P&L and win/loss statistics are not accepted as a validated V29 baseline because build attribution, account currency, journal schema history, active input values and broker-side deal reconciliation have not been established. Do not combine these records into a profitability claim or use them as clean AI training labels yet.
 
+
 ## 14. References and technical leads
 
 - MetaQuotes, MT5 OnTick: https://www.mql5.com/en/docs/event_handlers/ontick
@@ -267,7 +360,16 @@ These counts are evidence leads only. The reported monetary P&L and win/loss sta
 - MetaQuotes, MT5 Strategy Tester: https://www.metatrader5.com/en/terminal/help/algotrading/testing
 - MetaQuotes, MT5 Linux installation: https://www.metatrader5.com/en/terminal/help/start_advanced/install_linux
 - MetaTrader5 Python package platforms: https://pypi.org/project/metatrader5/
+- MetaQuotes, account properties and trade/margin modes: https://www.mql5.com/en/docs/constants/environment_state/accountinformation
+- MetaQuotes, position properties and identifiers: https://www.mql5.com/en/docs/constants/tradingconstants/positionproperties
+- MetaQuotes, position enumeration and fresh selection: https://www.mql5.com/en/docs/trading/positiongetticket and https://www.mql5.com/en/docs/trading/positionselectbyticket
+- MetaQuotes, order execution/filling policies: https://www.mql5.com/en/docs/constants/tradingconstants/orderproperties
+- MetaQuotes, MqlTradeResult and request_id: https://www.mql5.com/en/docs/constants/structures/mqltraderesult
+- MetaQuotes, OnTradeTransaction ordering/queue: https://www.mql5.com/en/docs/event_handlers/ontradetransaction
+- SQLite, transactions and BEGIN IMMEDIATE: https://www.sqlite.org/lang_transaction.html
+- SQLite, WAL, synchronous FULL and same-host requirement: https://www.sqlite.org/wal.html
 - New York Fed, economic news and FX markets: https://www.newyorkfed.org/newsevents/news/research/2008/rp080908
 - CFTC, AI trading-bots advisory: https://www.cftc.gov/LearnAndProtect/AdvisoriesAndArticles/AITradingBots.html
 - Deflated Sharpe Ratio: https://doi.org/10.3905/jpm.2014.40.5.094
 - Probability of Backtest Overfitting: https://escholarship.org/uc/item/4w1110bb
+
