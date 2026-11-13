@@ -324,3 +324,130 @@ Explicitly reject these patterns:
 This review is source inspection, not a security certification, runtime validation, profitability study or legal opinion. No dependencies were installed and no trading code was executed. The first two candidates have no root licence at the inspected commits, so their code remains off-limits for copying absent permission. For permissively licensed candidates, dependency and model/data licences still require separate review before adoption.
 
 Next source work should focus on a specific proven gap rather than accumulating repositories. The highest-value follow-up is to inspect a minimal local MT5 bridge/API implementation and its restart/idempotency tests against Jolla's coordinator contract. FinRL remains an unreviewed lead, not an approved dependency. The V29 forensic audit is a separate read-only workstream and was not touched by this review.
+
+
+## 9. Gold-first candidate audit — XAUUSD
+
+**Scope correction (2026-11-14):** current market research is focused on **gold / XAUUSD**, not EURUSD. The earlier EURUSD and generic-FX repositories remain useful only for instrument-independent bridge and execution lessons. Their strategies, pip conventions, thresholds and performance claims are not evidence for XAUUSD. The first demo instrument must use the exact broker symbol and verified contract specifications (for example, a broker may expose `XAUUSD`, `XAUUSDc`, `XAUUSDm` or another suffix); never assume that the display name alone establishes contract economics.
+
+This section records new gold-specific candidates at pinned revisions. The review is still source inspection only: no code was installed or run, no demo account was connected and no performance claim was independently reproduced.
+
+### 9.1 Gold candidate register
+
+| Repository | Pinned revision | Licence evidence at that revision | Fit for Jolla |
+|---|---|---|---|
+| [GifariKemal/xaubot-ai](https://github.com/GifariKemal/xaubot-ai/commit/10301c8665443d2b83569840df65de49b6890cbe) | `10301c8665443d2b83569840df65de49b6890cbe` | MIT root `LICENSE` present | Gold-specific SMC/features/backtest research only; not the AI decision architecture |
+| [andyluu98/midas-agent](https://github.com/andyluu98/midas-agent/commit/289ac184bee091ce7e80fbb89aeaaf856b21f2cd) | `289ac184bee091ce7e80fbb89aeaaf856b21f2cd` | Apache-2.0 root `LICENSE` present. Its README incorrectly labels the upstream licence MIT | Gold research/report workflow reference only; multiple hard gates and context wiring defects |
+| [MSam-data/XAUUSD-SMC-AI-Agent](https://github.com/MSam-data/XAUUSD-SMC-AI-Agent/commit/6ca2f0557539a4968e3e9af8ecff7984d2ad638f) | `6ca2f0557539a4968e3e9af8ecff7984d2ad638f` | No root `LICENSE` found; GitHub reports no detected licence | Do not copy; deterministic M5 order-block signal with an LLM approval step and aggressive fixed risk |
+| [triqbit/mt5-ai-xauusd-trader](https://github.com/triqbit/mt5-ai-xauusd-trader/commit/133921f35fc6970ae05e82ce116e431ade4c9b6b) | `133921f35fc6970ae05e82ce116e431ade4c9b6b` | No root `LICENSE` found and GitHub reports no detected licence, despite MIT declarations in project metadata/docs | No reuse; large conventional ML/DRL platform and no LLM-led discretionary decision contract |
+| [MT5-Automation-Labs/mt5-xauusd-bot](https://github.com/MT5-Automation-Labs/mt5-xauusd-bot/commit/93a9dacf7fd6c976b22dbf7f3785729cc9817de6) | `93a9dacf7fd6c976b22dbf7f3785729cc9817de6` | No root `LICENSE` found; GitHub reports no detected licence | Low-priority reference only; fixed EMA, MACD, RSI, momentum and scalping strategies |
+
+A repository description, README badge, `pyproject.toml` licence field or source-file copyright comment is not a substitute for a licence grant. The triqbit repository says MIT in its project metadata and code/docs, but its inspected tree has no root licence file and GitHub detects none; its source is not approved for copying. The MSam and MT5-Automation-Labs repositories likewise remain off-limits for reuse unless a licence or written permission is established.
+
+### 9.2 GifariKemal/xaubot-ai — strong gold feature research, wrong product architecture
+
+Pinned files:
+
+- [`README.md`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/README.md), blob `78451a3e3ab0a6145b37f3dbe85a23964fc03a85`
+- [MIT `LICENSE`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/LICENSE), blob `b84941509624ca142baa704c75332184ec227ac3`
+- [`src/config.py`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/src/config.py), blob `a428d1a7931897351adcf36ae6395e9bb357ce37`
+- [`src/risk_engine.py`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/src/risk_engine.py), blob `fde88d17ed7fa62637be598a955cdb937b1aa6d1`
+- [`src/mt5_connector.py`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/src/mt5_connector.py), blob `773e6efbcafc12a0ecb507dbc7ca4c658f4035fd`
+- [`src/ml_model.py`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/src/ml_model.py), blob `461cbf5cbabf0bff808bfeff2f1026f211f9e642`
+- [`src/auto_trainer.py`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/src/auto_trainer.py), blob `e2eb4acf66ddd981651187cfe40e685e5a594fcf`
+- [`main_live.py`](https://github.com/GifariKemal/xaubot-ai/blob/10301c8665443d2b83569840df65de49b6890cbe/main_live.py), blob `4edc1949c28b4fd80c14d8745ea6e350c986916e`
+
+The repository is explicitly XAUUSD/M15-oriented and combines XGBoost, Smart Money Concepts, an HMM regime detector and a large deterministic filter/risk stack. It is useful to study gold-specific feature engineering and its collection of backtest experiments. It is **not** an LLM discretionary trader: the actual live orchestrator selects `TradingModelV2`, computes SMC and regime data, and produces a conventional BUY/SELL/HOLD prediction.
+
+Important incompatibilities and source defects:
+
+1. **Pyramiding is active in the live position-check path.** `main_live.py` calls `_check_pyramid_opportunity()` when positions are open. The method can submit a second same-direction trade at the same lot size after a profit threshold and indicator agreement. This directly conflicts with Jolla V1's no-addition rule and one AI-managed exposure per symbol.
+
+2. **Broker-side stop protection can be deliberately removed after rejection.** `_execute_trade_safe()` retries an order rejected with retcode 10016 by submitting it again with `sl=0`, relying on software-managed stop logic. Jolla's demo execution gate requires verified broker-side protection; this fallback is unacceptable.
+
+3. **The order retry path does not classify all broker outcomes.** `send_order()` treats 10009 (DONE) as success and a small set of invalid requests as non-retryable. Other results flow into a generic retry branch. In particular, PLACED (10008), DONE_PARTIAL (10010) and TIMEOUT (10012) are not given explicit reconciliation states there. With IOC filling enabled, a partial fill or ambiguous request must not be blindly repeated. The close path also retries non-DONE results without reconciling the live remaining volume before the next request. Compare the code with [MQL5 trade-server return codes](https://www.mql5.com/en/docs/constants/errorswarnings/enum_trade_return_codes) and [Python `order_send`](https://www.mql5.com/en/docs/python_metatrader5/mt5ordersend_py).
+
+4. **Gold contract economics are hard-coded.** Both the config sizing helper and risk engine assume a fixed XAU pip size/value instead of resolving the broker's contract size, tick size, tick value, profit currency and account currency. The code floors risk sizing to the broker minimum lot after calculation; this can turn a calculated size below the minimum (including a zero/negative Kelly budget) into a minimum-lot trade instead of rejecting it. The subsequent risk calculation can therefore exceed the intended cap. Jolla must size through broker-specific calculations using the verified symbol specification and stop geometry, then reject unrepresentable risk.
+
+5. **Risk parameters and README claims disagree.** The inspected config defaults include 1.5% per trade, 3% daily loss and three concurrent positions. The README describes a different set of limits. Neither is an approved risk policy for Jolla.
+
+6. **Automatic model replacement is built into the live process.** The orchestrator periodically retrains on recent bars, writes new model artifacts and reloads the models into the running bot, with an AUC-based rollback check. This is not the separated, versioned, offline model-release process required by Jolla. No frozen holdout or experiment registry equivalent to Jolla's benchmark was established in this review.
+
+7. **News is not actually part of the inspected live pipeline.** `main_live.py` leaves `news_agent` disabled. The README's wider feature list must not be read as evidence that the running entry decision consumes a point-in-time macro/news snapshot.
+
+8. **Performance claims are not accepted.** The README publishes a backtest summary, including 654 trades and a 2.64 profit factor, but this source review did not reproduce the data, execution-cost assumptions, chronological split or test protocol. Those headline figures are not evidence of an edge and are not imported into Jolla's benchmark.
+
+**Verdict:** RESEARCH ONLY. MIT allows reuse subject to notice retention, but no component is selected. Retain the ideas of gold-specific feature engineering, regime labels and test-case inspiration only. Do not adopt the live strategy, pyramiding, auto-retraining path, risk defaults or execution connector.
+
+### 9.3 andyluu98/midas-agent — closest gold-oriented LLM research, but not an executable Jolla design
+
+Pinned files:
+
+- [`README.md`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/README.md), blob `2ac47116af27e1a6ca0a68e641f4357e59380d53`
+- [Root `LICENSE`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/LICENSE), blob `261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64`
+- [`ultimate_gold_hunter.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/ultimate_gold_hunter.py), blob `bf54c838fa2cd6b200dd1dd71b2d39722f1236f2`
+- [`super_watcher.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/super_watcher.py), blob `6cd1e236526e739b8f7b101517fd946cf5601b39`
+- [`mt5_provider.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/tradingagents/dataflows/mt5_provider.py), blob `62deb750ede287769a224b6c968d695f16a59cf5`
+- [`kronos_provider.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/tradingagents/dataflows/kronos_provider.py), blob `fd59aecc83022a47a44ab36b5842e9241e224fc8`
+- [`position_sizer.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/tradingagents/dataflows/position_sizer.py), blob `2321b82e16e65084319828cb6a05984bad83f918`
+- [`brief_renderer.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/tradingagents/dataflows/brief_renderer.py), blob `904bae94295fcdaef7dfadcc37c16bba291a0c26`
+- [`schemas.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/tradingagents/agents/schemas.py), blob `55f0e3cfb12bc49e055ee508fce829fc81566b7b`
+- [`structured.py`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/tradingagents/agents/utils/structured.py), blob `400e1a82b7cde4cf2d331c70d8914c05f2071fa8`
+- [`pyproject.toml`](https://github.com/andyluu98/midas-agent/blob/289ac184bee091ce7e80fbb89aeaaf856b21f2cd/pyproject.toml), blob `3fd941a885573f96552c5e859fc70024145350d8`
+
+Licence correction: the README says the project is a fork of TradingAgents under the MIT licence, but the pinned root `LICENSE` is Apache-2.0 (the same licence text as the pinned canonical upstream inspected in §8.4). Use the actual root licence, not the README's incorrect label, when evaluating any future reuse. Third-party dependencies, Kronos code/weights and data feeds have their own terms and still need separate review.
+
+The gold hunter is a **human-reviewed research and decision-support script**, not an MT5 auto-executor. The README says to visually confirm and not place orders directly from its output. A search of the pinned repository for `mt5.order_send(`, `TRADE_ACTION_DEAL` and `order_send(` returned no matches. This is useful for studying a gold market-research report, not for copying an execution engine.
+
+Confirmed issues:
+
+1. **The advertised market context does not reach the council.** `ultimate_gold_hunter.py` fetches the live Exness MT5 price, balance, Kronos forecasts and TradingView report, and constructs a detailed `context_msg` containing these facts. It then calls `ta.propagate(ticker, trade_date)` without passing `context_msg`. The custom MT5/Kronos/TradingView context is therefore not supplied to the TradingAgents graph through that call. The graph's configured data vendors remain primarily yfinance/Alpha Vantage. The printed report can look grounded in the broker snapshot while the council itself did not consume it.
+
+2. **The deterministic pipeline pre-selects the direction before the LLM.** The script returns before calling the council when Kronos M15 is neutral. The separate `super_watcher.py` only calls the gold hunter when its TradingView technical score reaches a threshold and Kronos consensus matches its direction. This is a signal-gated analyst, not an AI that independently decides whether any opportunity exists. It conflicts with Jolla's rule that a deterministic strategy must not be the only source of a trade thesis.
+
+3. **The displayed lot direction is sourced from Kronos, not the council decision.** `brief_renderer._render_lot()` calls `calculate_position()` using `kronos.direction` and the Kronos M15 range. It does not first verify that the Portfolio Manager's final decision is BUY, SELL or HOLD in the same direction. The report can therefore show a sized direction even when the council's own final decision differs. The sizing/report layer must be subordinate to the actual approved AI proposal, never a competing decision-maker.
+
+4. **The sizing assumptions are broker/account-specific and hard-coded.** `position_sizer.py` assumes an Exness Cent account, fixed Cent-to-standard conversion, fixed XAU pip convention and fixed USD-per-pip values. It does not derive the actual broker contract and account-currency economics from the connected symbol. This is unsuitable as a reusable sizing component. A pip convention chosen for chart discussion is not a broker risk calculation.
+
+5. **Account identity checking is weak.** The gold hunter identifies a real account by checking whether the server-name string contains `"real"`; it does not bind the decision to exact server/login plus `ACCOUNT_TRADE_MODE` and `ACCOUNT_MARGIN_MODE`. The MT5 data helper initialises the terminal and returns a balance snapshot but does not provide Jolla's required immutable account binding or position ownership/reconciliation contract.
+
+6. **The model contract and fallback do not match Jolla.** The inherited Trader schema remains BUY/HOLD/SELL with optional numeric entry/stop and free-text position sizing. It has no snapshot ID, dependency versions, expiry, opaque account/position references or separate position-management contract. Its structured helper falls back to free text on structured-output failure; Jolla must reject such output rather than treating it as a proposal.
+
+7. **The workflow is paid and multi-agent.** The README describes an eight-agent council using DeepSeek APIs at an estimated per-session cost, plus external data services and a Kronos model. This conflicts with the current local-first, single-account AI decision-maker and zero-cost-first constraints. Its report organization and market-evidence checklist may be studied; its full council should not be adopted.
+
+**Verdict:** RESEARCH ONLY. This is the most directly relevant gold-oriented LLM research reference in this batch, but the current implementation does not establish that the council reasons over the advertised MT5/Kronos/TradingView packet, and its sizing/report direction is not bound to the council's final action. Study the gold research brief and source-selection ideas only. Do not import its graph, prompts, gates, lot calculations or external-provider stack.
+
+### 9.4 MSam-data/XAUUSD-SMC-AI-Agent — LLM as an approval filter, not the trader
+
+Pinned sources:
+
+- [`README.md`](https://github.com/MSam-data/XAUUSD-SMC-AI-Agent/blob/6ca2f0557539a4968e3e9af8ecff7984d2ad638f/README.md), blob `926cf42f87c850170da9de9190f1f0105b330c16`
+- [`XAUUSD_ai_m5_strategy_agent.py`](https://github.com/MSam-data/XAUUSD-SMC-AI-Agent/blob/6ca2f0557539a4968e3e9af8ecff7984d2ad638f/XAUUSD_ai_m5_strategy_agent.py), blob `b1993e4e469f9a532e7fcc0a19d45017c31e656c`
+
+The source tails a third-party MQL5 Market indicator's log for a pre-generated M5 Order Block signal, applies an M15 EMA50 trend filter and M5 candle-body filter, and only then asks Gemini to return EXECUTE/REJECT plus SL/TP. The direction and candidate opportunity are already chosen by the deterministic indicator. This is precisely the architecture Jolla rejected: an LLM used as a final approval gate rather than the primary discretionary decision-maker.
+
+Additional concerns:
+
+- `RISK_PERCENT = 5.0` is hardcoded.
+- Lot sizing uses a simplified `risk_amt / (sl_dist * 100)` formula, then clamps to symbol minimum and a hard maximum of 10 lots. It does not establish actual tick-value, contract-size, account-currency or margin economics.
+- The dependency on an external MQL5 Market indicator introduces a proprietary paid component that is not covered by this repository's files.
+- The loop tails a log file as its signal source; it does not create an immutable multi-source snapshot or a durable account-scoped decision record.
+- `OrderSend` success is accepted only when retcode is 10009, but the code has no durable intent/receipt reconciliation, duplicate protection across restart, stable position-management contract or partial-fill state machine.
+- No root licence was found. Do not copy this code.
+
+**Verdict:** RESEARCH ONLY / NO CODE REUSE. It is a concrete gold-specific example of the deterministic-signal-plus-LLM-approval design that Jolla must avoid.
+
+### 9.5 Remaining gold candidates — screening disposition
+
+- **triqbit/mt5-ai-xauusd-trader:** The inspected project is a large XAUUSD ML/DRL/ensemble platform rather than an LLM discretionary trader. Its `pyproject.toml` declares Python `>=3.11,<3.12`, and a broad CPU PyTorch, Stable-Baselines3, Gymnasium, scientific and service stack. No root licence file was found at the pinned commit despite MIT declarations in metadata/docs. Do not install, copy or treat its headline benchmark targets as evidence.
+- **MT5-Automation-Labs/mt5-xauusd-bot:** The pinned tree is a multi-strategy indicator/scalping bot (EMA crossover, Bollinger, MACD, RSI divergence, momentum breakout and HFT-style EMA) with no root licence file found. It is not an AI-led discretionary system and offers no demonstrated gap over our own research.
+ 
+### 9.6 Gold-first conclusion
+
+The gold-specific audit does **not** identify a ready-made system to adopt:
+
+- `XAUBot AI` is the best source in this group for studying XAUUSD feature engineering, regime labels and backtest organization, but its actual decision-maker is conventional ML/SMC and its live safety model conflicts with our no-pyramiding, broker-protection and offline-release requirements.
+- `Midas Agent` is the closest gold-oriented LLM analysis workflow, but its advertised MT5/Kronos/TradingView context is not passed into the council, it pre-gates direction and computes the displayed lot from Kronos rather than the council's final decision. Its execution scope is intentionally human-reviewed, not broker automation.
+- `MSam-data` demonstrates the exact LLM-as-signal-approver design we do not want.
+
+No gold candidate is approved for code reuse. The best next step is not to add another indicator strategy. It is to define and benchmark the XAUUSD market-evidence packet against the current two AI contracts, using the broker's actual XAUUSD symbol, tick/contract specification, server time and point-in-time event/news evidence. Deterministic gold-specific indicators may be exposed as labelled measurements; they must not veto every thesis that does not match their preset direction.
