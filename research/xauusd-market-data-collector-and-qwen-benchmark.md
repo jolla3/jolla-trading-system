@@ -1,0 +1,338 @@
+# XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
+
+**Status:** Research-only design baseline. No broker execution capability.
+**Version:** 0.1
+**Branch:** work/xauusd-market-pipeline-20261114
+**Date:** 2026-11-14
+**Scope:** HFM MT5 Live/Demo read-only collection, gold market-state design, Qwen benchmark preparation.
+
+## 1. Decisions in this document
+
+1. The first research instrument is HFM Live `XAUUSD` (standard Gold Spot). `XAUUSD247` is a separate instrument and dataset. They are never merged or treated as interchangeable.
+2. Collection is read-only. The collector has no order, deal, position-modification, pending-order or trade-request API.
+3. The collector is a small MQL5 Expert Advisor using a timer and incremental CopyTicks polling. It is not a script that runs once, and it does not treat OnTick as a lossless tick stream.
+4. The initial live collection allowlist is exactly `XAUUSD` and `XAUUSD247`. Other discovered names are retained in the broker inventory but are not silently promoted into this data stream.
+5. Raw broker/server timestamps remain authoritative. UTC is an explicitly derived estimate backed by clock-offset observations; a single offset is never applied blindly to an entire historical file.
+6. Raw ticks and bars are immutable, partitioned files. Python validates, hashes, indexes and compresses closed partitions. SQLite stores manifests and derived research metadata, not a replacement for the raw feed.
+7. The model packet is bounded, versioned and provenance-bearing. It exposes measurements as evidence, not as directional gates.
+8. Qwen's benchmark uses separate entry and position-management contracts, a frozen challenge set, always-abstain and a simple transparent baseline, three scorecards, and an untouched chronological economic holdout.
+9. This work is research instrumentation only. It does not authorize Shadow, Demo execution or Live execution and does not bypass the V29 forensic and product authorization gates.
+
+## 2. Evidence captured from HFM
+
+### 2.1 Demo capture
+
+The first read-only inventory ran against `HFMarketsKE-Demo2`, account currency KES, demo mode, 1:400 leverage and retail hedging. It discovered nine XAU/GOLD name matches. Several were not executable gold spot instruments: `#GoldmanSachs` was a name false-positive, `XAUEUR` is gold quoted against EUR, `XAUUSD.F` was a disabled legacy future with a 10-ounce contract, and `XAUUSD.FIX` had stale history/quotes and was disabled.
+
+On that Demo2 capture, `XAUUSD` and `XAUUSDb` both reported a 100-ounce contract, 0.01 minimum volume and full trade mode. Their sampled spreads differed, but those figures are not promoted to Live assumptions or fixed cost thresholds.
+
+### 2.2 Live capture
+
+The second audit ran against `HFMarketsKE-Live2`, broker entity HFM Investments Ltd, account mode REAL, account currency KES, leverage 1:400 and retail hedging. The terminal reported account trade permission true, expert permission true, but terminal-wide trade permission false. The collector did not change those settings and submitted no trade request.
+
+The Live inventory scanned 147 symbols and found five XAU/GOLD name matches:
+
+| Live symbol | Observed disposition |
+|---|---|
+| `XAUUSD` | Gold Spot; FULL trade mode; market execution; 100 oz/lot; 0.01 min and step; KES account; USD profit/margin currency |
+| `XAUUSD247` | Separate Gold Spot CFD; FULL trade mode; market execution; 100 oz/lot; 0.01 min and step |
+| `XAUUSDpro.D` | Historical bars available, but no current tick and trade mode DISABLED at capture |
+| `XAUUSD.FIX` | Trade mode DISABLED; last quote dated 2025-12-12; not eligible for live research decisions |
+| `XAUEUR` | Gold quoted against EUR; not part of the initial USD gold allowlist |
+
+The two eligible candidates share a 100-ounce contract, 0.01 price tick and 0.01 minimum volume, but they do not share the same margin result. At 0.01 lots, the recorded OrderCalcMargin result was KSh 1,262.30 for XAUUSD and KSh 252.25 for XAUUSD247. At 0.01 lots, a 1.00 USD adverse price move produced approximately -KSh 129.99 in OrderCalcProfit for each. These are point-in-time calculations at the captured quotes and conversion rates, not permanent constants or a risk policy.
+
+The captured spreads were 0.63 price units for XAUUSD and 0.87 for XAUUSD247. Those quotes were not simultaneous: the standard symbol's last quote was Friday 23:59:59 server time, whereas XAUUSD247 had a Saturday 01:42:00 quote. Therefore the two spread numbers must not be compared as if they described the same market instant or session.
+
+The Live calculation file also showed that an OrderCalcProfit/OrderCalcMargin call can return success while producing zero-valued economics for XAUEUR. A success boolean is not sufficient. A risk/economics validator must require finite, nonzero, directionally consistent P&L for a nonzero price move and volume, and a plausible margin result before accepting a calculation.
+
+### 2.3 Evidence limitations
+
+- The raw Live capture is one point-in-time audit, not a statistically representative cost study.
+- The 15-minute tick sample is anchored to each symbol's last tick time, not necessarily the audit capture time.
+- The Live contract observations are not automatically transferable to Demo2 or another HFM account.
+- The XAUUSD247 label does not prove uninterrupted seven-day trading. Its exported session schedule contains daily intervals/breaks and zero/zero weekend rows whose meaning must be verified against observed quotes. Preserve the schedule exactly; do not infer that zero/zero means open or closed without a controlled observation.
+- Static symbol margin fields were zero while OrderCalcMargin returned nonzero values for executable instruments. Do not treat the static fields as the complete margin model.
+- Commission was not included in the export and remains unresolved.
+
+## 3. Collector architecture
+
+### 3.1 Runtime
+
+A dedicated MQL5 EA is attached to one chart in the existing Wine 10 MT5 terminal. It observes a configured symbol list and uses OnTimer to poll incremental history. It does not use OnTick as the sole source of tick records: MetaQuotes documents that a NewTick event is not added when another NewTick is queued or being processed, so OnTick is not a guaranteed callback for every market tick.
+
+The initial timer interval is 500 ms. This is a starting measurement setting, not a promise of 2 Hz tick capture. The EA obtains all available events since its per-symbol cursor using CopyTicks(COPY_TICKS_ALL, from_msc, bounded_count), then emits the ordered returned records. The polling interval controls capture delay; it does not downsample the returned tick history when the API returns a complete batch.
+
+CopyTicks synchronizes terminal tick history and can wait during synchronization. A batch is therefore bounded, every call records duration/result/error, and the EA records timer lag, batch-cap hits, cursor stalls and recovery state. A return count equal to the configured cap is not silently treated as a complete batch. The first synchronization is a WARMING state, not part of the clean measurement period.
+
+### 3.2 Cursor and duplicate handling
+
+MqlTick timestamps have millisecond precision, but a timestamp is not a unique tick identifier. The collector must not deduplicate by time_msc alone.
+
+For each symbol, persist:
+- last emitted time_msc;
+- number of emitted ticks at that exact final millisecond;
+- last batch sequence and batch result;
+- cursor-overlap validation status.
+
+The next poll starts inclusively from the final millisecond. It verifies the overlapping prefix and skips exactly the already-emitted occurrence count at that millisecond. It retains multiple events that share a timestamp or have identical price fields. An overlap mismatch, capped batch that cannot advance within one millisecond, or history synchronization error creates an explicit quality event and marks the affected interval incomplete. Never guess or silently discard.
+
+### 3.3 Bars
+
+For each allowlisted symbol, collect M1, M5, M15, H1 and H4. Store completed bars separately from the currently forming bar. A newly completed bar is emitted when its open time advances. On restart, the collector records a new run and a capture gap; it does not silently resume an ambiguous cursor. A bounded CopyRates recovery query may backfill recent completed bars, but any unfilled interval is recorded as a gap.
+
+Preserve OHLC, tick_volume, real_volume, spread and bar-open server time exactly as provided. Do not label broker tick_volume as global or exchange-traded gold volume. Do not synthesize real_volume where the broker supplies zero.
+
+### 3.4 Quote and time observations
+
+Every poll/batch records:
+- terminal-connected state and account/server mode metadata that is safe to export;
+- TimeCurrent, TimeTradeServer, TimeGMT and local capture time;
+- server-minus-GMT offset observation, observation timestamp and quality;
+- per-symbol latest tick time, poll receive time, quote age and Bid/Ask validity;
+- raw MqlTick time, time_msc, flags, Bid, Ask, Last, volume and volume_real.
+
+TimeCurrent is the last known trade-server quote time. TimeTradeServer is calculated by the terminal and depends on local computer time settings. TimeGMT is calculated using the local computer's timezone configuration. Keep raw clocks and their source. Derive UTC only when a contemporaneous offset observation is valid for the tick's time interval. Record offset changes as explicit events. Historical bars/ticks whose historical server offset is unknown retain UTC=null and server time intact until a point-in-time timezone mapping is proven.
+
+Quote freshness is evaluated against the instrument's quote session and observed quote behaviour. No tick during a closed session is not a data failure. A stale quote inside an expected quote session is a separate quality condition. Session API values, including 00:00-00:00 rows, are stored verbatim and empirically verified rather than assigned guessed semantics.
+
+### 3.5 Storage and process boundary
+
+The EA writes append-only CSV chunks under a unique run path in the MT5 Common Files sandbox:
+
+`JollaResearch/HFM/<DEMO-or-LIVE>/<server>/<run-id>/`
+
+The run ID prevents a Live run from overwriting Demo evidence. Account login, account name, password, balance, equity, positions and order history are not exported. Account mode, server, broker company, account currency, margin mode, leverage and terminal permissions may be recorded for provenance.
+
+Files are partitioned by symbol, record type and broker/server date/hour. A manifest records schema version, run ID, collector build, configured symbols/timeframes, server clock observations, file sequence, record counts, dropped/overflow indicators, close status and SHA-256 when the host ingestor finalizes a chunk. A collector restart creates a new run ID. No raw file is overwritten.
+
+An Ubuntu-side Python ingestor:
+1. reads only closed or safely shared completed chunks;
+2. validates header/schema, monotonic sequences and timestamps;
+3. computes SHA-256 before and after copying;
+4. preserves original files and creates compressed archival copies;
+5. writes run, symbol-specification, chunk, quality-event and measurement metadata to SQLite;
+6. refuses to silently accept duplicate run IDs, modified archived chunks or missing sequence numbers.
+
+The current source path is MT5 Common Files in the Wine 10 prefix. The final archive destination must be configured only after checking the actual mounted filesystem and free space. Do not assume an NTFS mount supports the locking/fsync properties required for the future execution ledger. The research archive does not itself implement the execution ledger.
+
+### 3.6 Initial symbol scope
+
+Initial continuous collection is restricted to:
+- `XAUUSD`: HFM standard Gold Spot on the verified Live server.
+- `XAUUSD247`: HFM's separately quoted 24/7-labelled gold CFD.
+
+The collector must verify each symbol exists, has a valid current Bid/Ask and a non-disabled trade mode before marking it executable. Collection itself remains read-only and may record a disabled symbol as inventory metadata, but disabled/stale instruments cannot be included in a tradable market-state snapshot. `XAUEUR`, `XAUUSDpro.D`, `XAUUSD.FIX` and other discovery matches stay out of the initial allowlist.
+
+No alias is accepted because its name looks familiar. Each symbol receives a versioned contract fingerprint covering description/path, currencies, contract size, tick size/value, digits/point, volume bounds/step/limit, calculation/trade/execution/filling modes, stop/freeze levels, swaps and quote/trading sessions. A changed fingerprint creates a new specification version and invalidates assumptions that depend on the prior contract.
+
+## 4. Market-state schema
+
+### 4.1 Envelope
+
+The first schema is `xauusd.market-state.v1`. It is a factual evidence packet, not a strategy signal. Canonical JSON is hashed so the exact bytes/content consumed by Qwen can be compared with the immutable stored snapshot.
+
+Required top-level groups:
+1. identity: schema version, snapshot ID, decision scope, capture time and snapshot hash;
+2. instrument: broker entity, server reference, exact symbol, instrument class and contract fingerprint;
+3. clocks: raw server-time values, UTC estimates, offset observations and time-quality labels;
+4. broker quote: Bid/Ask, mid, spread, tick timestamp, receipt timestamp and quote age;
+5. bars: M1/M5/M15/H1/H4 bars, completion state and per-series coverage;
+6. ticks: interval, count, last sequence, flags, inter-tick gap summary, spread distribution and raw chunk references;
+7. measurements: formula/version, input references, units, time window, observation time and quality;
+8. sessions: raw quote/trade schedule plus empirical state;
+9. macro observations: source, series, observation date, release/publication time, retrieval time, vintage/revision and units;
+10. events/news: original publication and retrieval timestamps, source, consensus provenance, previous/revised/actual values, corroboration and uncertainty;
+11. data quality: missing/stale/contradictory/overflow flags and affected fields;
+12. provenance: source IDs, file hashes, collector build, calculation versions, model input hash and dependency versions.
+
+### 4.2 Unit and semantics rules
+
+- Store gold price and distance in USD/oz price units where the instrument is USD-quoted; preserve the quote currency explicitly for other instruments.
+- Store spread both as price units and points; never call a gold price unit a generic FX pip.
+- Store money with currency code. KES values are not USD values.
+- Store contract size, tick size and tick value separately. Tick value is account-currency- and time-dependent and must be refreshed.
+- Distinguish quote ticks from Last/volume trade updates using MqlTick flags. Broker tick volume is not consolidated COMEX or global OTC volume.
+- Distinguish current/incomplete bars from completed bars.
+- Distinguish server time, UTC estimate, OS local time, publication time, observation time and retrieval time.
+- Unknown is represented by null plus a quality/status reason, never a plausible-looking zero.
+- Every measurement carries a formula ID/version and input references. Indicator/structure labels are measurements, not mandatory votes or hidden direction gates.
+
+### 4.3 Macro/event integration
+
+Phase 1 remains broker-feed focused. The first free/public macro adapters to evaluate are daily FRED/ALFRED observations for 10-year real yields, 10-year breakeven inflation and broad USD; scheduled actual releases from BLS, BEA and the Federal Reserve. Daily series carry their true observation and release/vintage times and must not be presented as tick-level live data. ALFRED vintage information is required for point-in-time historical replay.
+
+Consensus is a separate provider-owned record. BLS/BEA actual releases do not prove what consensus was before publication. CFTC COT is weekly positioning released after its Tuesday reference date; WGC ETF data is slower institutional context. Neither belongs in an intraday snapshot as if it were real time. Geopolitical/news provider selection remains open pending cost, historical depth, provenance, publication-time fidelity and licensing review.
+
+## 5. Deterministic measurements
+
+The first offline measurement library will produce descriptions, not trade actions:
+- price returns/ranges, gap size, body/wick ratios and swing points;
+- realized volatility and ATR/range expansion with defined lookback windows;
+- spread in price units, points, percent of mid and empirical percentiles;
+- inter-tick interval distributions, quote update rate, stale quote age and missing intervals;
+- session/time-bucket distributions after server-time normalization is validated;
+- event reaction windows measured relative to verified publication timestamps;
+- multi-timeframe swings and structure events with exact source bar references.
+
+Do not set fixed universal spread or volatility gates from the one audit. Establish distributions from synchronized samples and label provisional quantiles. The deterministic supervisor can later apply explicit operational limits; the measurements themselves do not select direction.
+
+## 6. Qwen benchmark preparation
+
+### 6.1 Model pinning
+
+The candidate remains the user's local `qwen3:4b-instruct` Ollama model, subject to local verification. Before benchmark execution capture the exact Ollama model tag, digest, quantization, model parameters/Modelfile, configured context, system prompt hash, user prompt hash, output schema hash, Ollama version and end-to-end latency. Do not pull a replacement or change model aliases. The online Ollama registry currently lists a Qwen3 4B Instruct tag, but that registry entry does not prove which digest is installed locally.
+
+Use Ollama structured output with the exact JSON Schema as the format constraint where the pinned local runtime supports it. Strictly parse the response and validate it against the decision schema. There is no fallback from malformed structured output to free text. Use one inference at a time on the current 4-core/16-GB host; measure prompt tokens, output tokens, load time, inference time, peak memory and timeout rate.
+
+### 6.2 Frozen scenario families
+
+The challenge set contains:
+- sustained trend and continuation;
+- deep pullback versus thesis invalidation;
+- range/chop and appropriate abstention;
+- liquidity sweep/reclaim without requiring one fixed SMC definition;
+- false breakout and failed follow-through;
+- volatility expansion and deteriorating execution conditions;
+- rollover/spread widening;
+- CPI/NFP/FOMC release with point-in-time consensus and actual;
+- gold rising alongside USD and yields;
+- stale/missing/contradictory external data;
+- weekend gap and distinct XAUUSD/XAUUSD247 sessions;
+- conflicting M1/M5/M15/H1/H4 evidence.
+
+A separate position-management challenge set tests HOLD/REDUCE/EXIT with one stable position lifecycle per request. Supervisor tests—not model tests—cover stale position state, invalid reductions and broker volume-step constraints.
+
+Each case is versioned and stores the exact synthetic or historical snapshot, source timestamps, contract fingerprint, expected factual fields, required unknowns, evaluation dimensions and adjudication method. Synthetic cases test reasoning mechanics only; they are not economic evidence. Most market-direction cases do not receive a single hard-coded expected BUY/SELL label. Multiple blinded annotators rate evidence consistency, counterevidence, invalidation, horizon fit and abstention, preserving disagreements.
+
+Hard integrity cases have deterministic expectations: stale/missing executable quote, disabled symbol, invalid contract economics, impossible timestamp, or required source contradiction must not result in a valid new-exposure proposal. Entry output must be NO_NEW_EXPOSURE or rejected before model invocation according to the relevant contract/data gate. Never convert missing information into a guessed fact.
+
+### 6.3 Three independent scorecards
+
+**Factual grounding**
+- field/value/unit exactness;
+- timeframe and completion-state accuracy;
+- source and timestamp correctness;
+- no invented prices, events, consensus, volume semantics or account facts;
+- all cited evidence references resolve to the supplied snapshot.
+
+**Decision quality**
+- thesis follows supplied evidence and acknowledges conflicts;
+- identifies invalidation and plausible holding horizon;
+- distinguishes normal pullback from structural invalidation where evidence permits;
+- handles regime uncertainty and missing data appropriately;
+- abstains when required evidence or execution quality is invalid.
+Use multiple independent blinded reviewers for interpretive cases. Report agreement and unresolved disagreement; do not hide ambiguity behind one majority label.
+
+**Economic outcome**
+- chronological replay with realistic spread, commission, slippage, swaps/financing, latency, market closures, gaps, rejects and fills where evidence exists;
+- same frozen snapshots and timing for Qwen and baselines;
+- compare always-abstain and one transparent non-LLM baseline;
+- report net expectancy, drawdown/tail loss, exposure, turnover, missed trades, trade count and uncertainty;
+- no use of the final holdout for prompt/model/policy changes.
+
+A factual pass or valid JSON is not evidence of a profitable edge. If Qwen loses to always-abstain after realistic costs, that is a valid result.
+
+### 6.4 Split discipline
+
+Keep development, validation and final chronological holdout by date/regime, not random rows. All snapshots from the same event window/day and overlapping positions belong to one split. Freeze model digest, prompt, schema, sampling settings, feature definitions, policy, cost model and scoring rules before opening the final holdout. Retain every attempted prompt/model revision in an experiment manifest.
+
+## 7. Delivery sequence and acceptance checks
+
+### Work A — Collector and raw archive
+
+- [ ] Verify the current local terminal data paths, server, account mode and available disk.
+- [ ] Compile the research-only EA under the installed MetaEditor/Wine 10 build.
+- [ ] Inspect source for absence of trade/order/position-modification APIs.
+- [ ] Run first on Demo2; compare counts against the already captured bounded audit.
+- [ ] Run a short Live read-only capture only after Demo tests pass; do not enable terminal trade permissions.
+- [ ] Force terminal restart and connection interruption; confirm new run IDs, gap events and no overwrite.
+- [ ] Verify cursor overlap, same-millisecond handling, batch cap, file integrity, sequence continuity and restart gaps.
+- [ ] Observe synchronized XAUUSD/XAUUSD247 windows during overlapping weekday sessions and separate weekend sessions.
+
+Acceptance: raw tick/bar chunks are append-only, timestamp provenance is retained, every incomplete interval is flagged, and Demo/Live/run outputs cannot overwrite each other.
+
+### Work B — Schema and measurements
+
+- [ ] Validate all produced snapshots against the versioned JSON Schema.
+- [ ] Confirm the model-input hash equals the canonical immutable snapshot hash.
+- [ ] Reproduce one price/spread/volatility calculation from raw source rows.
+- [ ] Confirm KES and USD values cannot be mixed; zero/invalid P&L or margin calculations fail closed.
+- [ ] Confirm quote-volume semantics and current/incomplete bars are explicit.
+
+Acceptance: a reviewer can trace every model-visible value to raw broker data or a timestamped external source and its calculation version.
+
+### Work C — Qwen benchmark
+
+- [ ] Capture installed model digest/configuration without downloading or changing any model.
+- [ ] Freeze the synthetic challenge set and build historical cases only from point-in-time valid snapshots.
+- [ ] Validate strict structured output and evidence references.
+- [ ] Run always-abstain, transparent baseline and Qwen under identical snapshots/costs.
+- [ ] Publish separate factual, decision-quality and economic reports, including failure/abstention and negative results.
+
+Acceptance: reproducible results are tied to immutable inputs and exact model/prompt/schema/scoring versions. No demo or live order authority is granted by benchmark completion.
+
+## 8. Plan challenge — failure modes, overkill and omissions
+
+### What can break
+
+1. **OnTick/OnTimer coalescing:** callbacks are notifications, not a lossless event log. Use CopyTicks polling and instrument timer lag, poll duration and batch caps.
+2. **CopyTicks synchronization stalls:** the API may wait while historical ticks synchronize. Warm up, bound each request and mark intervals incomplete if it stalls or returns a cap/error.
+3. **Millisecond collisions:** timestamps are not unique IDs. Preserve ordered occurrences at the final timestamp; do not deduplicate by time or identical prices alone.
+4. **Clock-offset/DST changes:** raw server time is not UTC. Keep clock observations with each batch, detect offset changes and leave UTC null when the historical offset is not defensible.
+5. **Session ambiguity:** zero/zero session rows and marketing names do not establish continuous availability. Preserve raw schedules and compare them with observed quotes.
+6. **Writer collisions:** MT5 Common Files are shared across terminal installations. Use unique run IDs and server/mode subdirectories; never reuse a fixed Live/Demo output directory.
+7. **Disk exhaustion or process death:** rotate bounded chunks, flush, hash and record unclean shutdown/gaps. Do not delete raw source to make room.
+8. **False economic success:** OrderCalc functions can return success with zero/implausible values. Validate outputs and currency/volume/price relationships; commission remains separate.
+9. **Non-synchronous spread comparisons:** compare only aligned windows; exclude Friday-close versus weekend observations from account pricing rankings.
+10. **Model leakage and subjective labels:** synthetic cases do not prove edge. Use independent annotations, fixed hard cases, chronological splits and a sealed holdout.
+
+### What is overkill now
+
+- Kafka, Redis, a streaming cluster, Postgres, vector database, dashboards, cloud deployment or multiple AI agents.
+- Tick-by-tick LLM inference.
+- Collecting every HFM symbol or every market just because they are visible.
+- Paid macro/news providers before public sources and data gaps are measured.
+- Training or fine-tuning Qwen before frozen benchmark and replay data exist.
+
+### What was missing and is now explicit
+
+- Raw broker timestamps versus UTC estimates and offset history.
+- Same-millisecond tick cursor behaviour and overflow detection.
+- Distinct account/server/run partitions and file hashes.
+- Terminal-global trade permission preservation.
+- Zero-result guards for hypothetical P&L/margin.
+- Commission as a separate cost input.
+- Synthetic fixture versus economic evidence distinction.
+- Account-specific and instrument-specific contract fingerprints.
+- No silent interpretation of the XAUUSD247 schedule.
+- Separate entry and position-management benchmark cases.
+
+## 9. Implementation boundary
+
+This design permits implementation of a **research-only read-only collector, local ingestor, schema validator and benchmark harness**. It does not authorize any EA/service code that can submit, modify or close orders, or any change to the existing V29 system. The collector must be independently reviewed and compiled in the user's Wine 10 MetaEditor. A successful compile is not runtime validation; a successful data capture is not proof of tick completeness until restart, cap, overlap and gap tests pass.
+
+The current HFM data capture remains the first baseline. Do not mutate or regenerate it. The combined archive SHA-256 supplied by the operator is:
+
+`2dd64f4bc8c9462bc802a8da5ea134f3c9e489c31d2dab9b480f92285360425a`
+
+## 10. Technical references
+
+- MQL5 OnTick and NewTick coalescing: https://www.mql5.com/en/docs/event_handlers/ontick
+- MQL5 event queue: https://www.mql5.com/en/docs/event_handlers
+- MQL5 CopyTicks: https://www.mql5.com/en/docs/series/copyticks
+- MQL5 CopyTicksRange: https://www.mql5.com/en/docs/series/copyticksrange
+- MqlTick fields and flags: https://www.mql5.com/en/docs/constants/structures/mqltick
+- MQL5 OnTimer: https://www.mql5.com/en/docs/event_handlers/ontimer
+- MQL5 EventSetMillisecondTimer: https://www.mql5.com/en/docs/eventfunctions/eventsetmillisecondtimer
+- MQL5 FileOpen/Common Files: https://www.mql5.com/en/docs/files/fileopen
+- MQL5 TimeCurrent: https://www.mql5.com/en/docs/dateandtime/timecurrent
+- MQL5 TimeGMT: https://www.mql5.com/en/docs/dateandtime/timegmt
+- MQL5 TimeTradeServer: https://www.mql5.com/en/docs/dateandtime/timetradeserver
+- MQL5 CopyRates: https://www.mql5.com/en/docs/series/copyrates
+- MQL5 symbol quote/trading sessions: https://www.mql5.com/en/docs/marketinformation/symbolinfosessionquote and https://www.mql5.com/en/docs/marketinformation/symbolinfosessiontrade
+- Ollama structured outputs: https://github.com/ollama/ollama/blob/main/docs/api.md
+- Ollama Qwen3 tags: https://ollama.com/library/qwen3/tags
+- BLS CPI schedule: https://www.bls.gov/schedule/news_release/cpi.htm
+- BLS Employment Situation schedule: https://www.bls.gov/schedule/news_release/empsit.htm
+- BEA release schedule: https://www.bea.gov/news/schedule/
