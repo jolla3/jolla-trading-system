@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://jolla3.github.io/jolla-trading-system/schemas/xauusd-market-state-v1.schema.json",
+  "$id": "urn:jolla-trading-system:xauusd:market-state:v1",
   "title": "Jolla XAUUSD Market State v1",
   "description": "Factual, timestamped, provenance-bearing market snapshot. It describes observations and measurements; it does not prescribe BUY or SELL.",
   "type": "object",
@@ -105,7 +105,7 @@
         "mid": { "type": ["number", "null"], "exclusiveMinimum": 0 },
         "spread_price": { "type": ["number", "null"], "minimum": 0 },
         "spread_points": { "type": ["number", "null"], "minimum": 0 },
-        "tick_time_server": { "type": ["string", "null"], "format": "date-time" },
+        "tick_time_server": { "type": ["string", "null"] },
         "tick_time_msc_server": { "type": ["integer", "null"], "minimum": 0 },
         "tick_time_utc_estimate": { "type": ["string", "null"], "format": "date-time" },
         "received_at": { "$ref": "#/$defs/timePoint" },
@@ -130,8 +130,8 @@
       "additionalProperties": false,
       "required": ["from_server", "to_server", "count", "last_sequence", "batch_cap_hit", "cursor_status", "summary", "raw_chunk_refs"],
       "properties": {
-        "from_server": { "type": ["string", "null"], "format": "date-time" },
-        "to_server": { "type": ["string", "null"], "format": "date-time" },
+        "from_server": { "type": ["string", "null"] },
+        "to_server": { "type": ["string", "null"] },
         "count": { "type": "integer", "minimum": 0 },
         "last_sequence": { "type": ["integer", "null"], "minimum": 0 },
         "batch_cap_hit": { "type": "boolean" },
@@ -234,7 +234,7 @@
       "additionalProperties": false,
       "required": ["value", "clock", "quality"],
       "properties": {
-        "value": { "type": "string", "format": "date-time" },
+        "value": { "type": "string", "minLength": 1 },
         "clock": { "enum": ["broker_server", "utc", "system_local"] },
         "quality": { "enum": ["observed", "estimated", "unknown"] },
         "source": { "type": ["string", "null"] }
@@ -253,7 +253,7 @@
             "additionalProperties": false,
             "required": ["bar_open_server_time", "open", "high", "low", "close", "tick_volume", "real_volume", "spread_points"],
             "properties": {
-              "bar_open_server_time": { "type": "string", "format": "date-time" },
+              "bar_open_server_time": { "type": "string", "minLength": 1 },
               "bar_open_utc_estimate": { "type": ["string", "null"], "format": "date-time" },
               "open": { "type": "number", "exclusiveMinimum": 0 },
               "high": { "type": "number", "exclusiveMinimum": 0 },
