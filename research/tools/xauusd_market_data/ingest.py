@@ -12,6 +12,7 @@ import csv
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -99,6 +100,7 @@ def inspect_csv(path: Path) -> CsvInspection:
     row_count = 0
     previous_tick_msc: int | None = None
     previous_tick_sequence: int | None = None
+    previous_bar_time = None
 
     for line_number, row in enumerate(rows, start=2):
         row_count += 1
@@ -120,15 +122,45 @@ def inspect_csv(path: Path) -> CsvInspection:
                 tick_msc = int(row["tick_time_msc_server"])
                 tick_sequence = int(row["tick_sequence"])
                 int(row["batch_sequence"])
+                bid = float(row["bid"])
+                ask = float(row["ask"])
             except (KeyError, ValueError):
-                issues.append(f"invalid_tick_sequence_or_time:{line_number}")
+                issues.append(f"invalid_tick_sequence_time_or_quote:{line_number}")
                 continue
+            if not math.isfinite(bid) or not math.isfinite(ask) or bid < 0 or ask < 0:
+                issues.append(f"invalid_tick_quote_values:{line_number}")
+            if bid > 0 and ask > 0 and ask < bid:
+                issues.append(f"crossed_tick_quote:{line_number}")
             if previous_tick_sequence is not None and tick_sequence <= previous_tick_sequence:
                 issues.append(f"non_increasing_tick_sequence:{line_number}")
             if previous_tick_msc is not None and tick_msc < previous_tick_msc:
                 issues.append(f"tick_time_went_backwards:{line_number}")
             previous_tick_sequence = tick_sequence
             previous_tick_msc = tick_msc
+
+        if path.name.startswith("bars_"):
+            try:
+                bar_time = time.strptime(row["bar_open_server_time"], "%Y.%m.%d %H:%M:%S")
+                opening = float(row["open"])
+                high = float(row["high"])
+                low = float(row["low"])
+                close = float(row["close"])
+                tick_volume = int(row["tick_volume"])
+                real_volume = int(row["real_volume"])
+                spread_points = int(row["spread_points"])
+            except (KeyError, ValueError):
+                issues.append(f"invalid_bar_fields:{line_number}")
+                continue
+            if previous_bar_time is not None and bar_time <= previous_bar_time:
+                issues.append(f"bar_time_not_strictly_increasing:{line_number}")
+            previous_bar_time = bar_time
+            prices = (opening, high, low, close)
+            if any(not math.isfinite(value) or value <= 0 for value in prices):
+                issues.append(f"invalid_bar_price:{line_number}")
+            elif high < max(opening, low, close) or low > min(opening, high, close):
+                issues.append(f"inconsistent_ohlc:{line_number}")
+            if tick_volume < 0 or real_volume < 0 or spread_points < 0:
+                issues.append(f"negative_bar_volume_or_spread:{line_number}")
 
     return CsvInspection(
         tuple(headers), row_count, tuple(issues), tuple(sorted(symbols)), manifest
