@@ -636,6 +636,14 @@ void CollectTicks(const int index)
       return;
    }
 
+   if(copy_error!=0)
+   {
+      g_symbols[index].cursor_stalled=true;
+      AppendEvent("TICK_CURSOR_PAUSED_COPY_ERROR",symbol,
+                  "Rows were preserved, but CopyTicks reported an error; continuity is unproven so cursor will not advance");
+      return;
+   }
+
    if(overlap_mismatch && fresh_count==0)
    {
       g_symbols[index].cursor_stalled=true;
