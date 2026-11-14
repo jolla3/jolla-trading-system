@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -33,8 +32,6 @@ REQUIRED_HEADERS: dict[str, set[str]] = {
     "forming_bars.csv": {"symbol", "timeframe", "bar_open_server_time", "sampled_server_time", "open", "high", "low", "close", "status"},
 }
 
-TICK_RE = re.compile(r"^ticks_(?P<symbol>.+)_(?P<date>\d{8})_(?P<hour>\d{2})\.csv$")
-BAR_RE = re.compile(r"^bars_(?P<symbol>.+)_(?P<tf>M1|M5|M15|H1|H4)_(?P<date>\d{8})\.csv$")
 
 
 @dataclass(frozen=True)
@@ -238,12 +235,13 @@ def connect_database(path: Path) -> sqlite3.Connection:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             run_id TEXT NOT NULL REFERENCES runs(run_id),
             source_sha256 TEXT NOT NULL,
+            row_fingerprint TEXT NOT NULL,
             row_number INTEGER NOT NULL,
             capture_server_time TEXT,
             code TEXT,
             symbol TEXT,
             detail TEXT,
-            UNIQUE(run_id, source_sha256, row_number)
+            UNIQUE(run_id, row_fingerprint)
         );
 
         CREATE TABLE IF NOT EXISTS ingest_issues (
@@ -251,7 +249,8 @@ def connect_database(path: Path) -> sqlite3.Connection:
             run_id TEXT NOT NULL,
             relative_path TEXT NOT NULL,
             issue TEXT NOT NULL,
-            observed_utc TEXT NOT NULL
+            observed_utc TEXT NOT NULL,
+            UNIQUE(run_id, relative_path, issue)
         );
         """
     )
@@ -275,9 +274,14 @@ def parse_run_metadata(run_dir: Path) -> tuple[str, dict[str, str]]:
     return run_id, manifest
 
 
-def relative_archive_path(run_dir: Path, relative: Path, digest: str) -> Path:
+def relative_archive_path(
+    mode: str, server: str, run_id: str, relative: Path, digest: str
+) -> Path:
     filename = relative.name + "." + digest[:16] + ".gz"
-    return Path("runs") / safe_component(run_dir.name) / relative.parent / filename
+    return (
+        Path("runs") / safe_component(mode) / safe_component(server)
+        / safe_component(run_id) / relative.parent / filename
+    )
 
 
 def insert_symbol_specs(
@@ -311,11 +315,13 @@ def insert_quality_events(
         db.execute(
             """
             INSERT OR IGNORE INTO quality_events
-            (run_id, source_sha256, row_number, capture_server_time, code, symbol, detail)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            (run_id, source_sha256, row_fingerprint, row_number, capture_server_time, code, symbol, detail)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                run_id, source_hash, row_number, row.get("capture_server_time"),
+                run_id, source_hash,
+                hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest(),
+                row_number, row.get("capture_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
             ),
         )
@@ -335,9 +341,10 @@ def process_run(
     db: sqlite3.Connection,
     settle_seconds: float,
 ) -> tuple[int, int, int]:
-    run_id, metadata = parse_run_metadata(run_dir)
+    source_run_id, metadata = parse_run_metadata(run_dir)
     mode = metadata.get("account_mode", "UNKNOWN")
     server = metadata.get("server", "UNKNOWN")
+    run_id = f"{mode}|{server}|{source_run_id}"
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     if mode not in {"DEMO", "LIVE"}:
@@ -375,13 +382,13 @@ def process_run(
             issues = list(inspection.issues)
             for issue in issues:
                 db.execute(
-                    "INSERT INTO ingest_issues(run_id, relative_path, issue, observed_utc) VALUES (?, ?, ?, ?)",
+                    "INSERT OR IGNORE INTO ingest_issues(run_id, relative_path, issue, observed_utc) VALUES (?, ?, ?, ?)",
                     (run_id, str(relative), issue, now),
                 )
                 issues_count += 1
 
             digest = sha256_file(source)
-            archive_rel = relative_archive_path(run_dir, relative, digest)
+            archive_rel = relative_archive_path(mode, server, source_run_id, relative, digest)
             destination = archive_root / archive_rel
 
             existing = db.execute(
@@ -464,7 +471,7 @@ def main() -> int:
                         1 for p in run_dir.rglob("*.csv")
                         if stable_stat(p, args.settle_seconds) is not None
                     )
-                    print(f"RUN {run_id} mode={metadata.get('account_mode')} server={metadata.get('server')} stable_files={stable_count}")
+                    print(f"RUN {metadata.get('account_mode')}|{metadata.get('server')}|{run_id} stable_files={stable_count}")
                     continue
 
                 assert db is not None
