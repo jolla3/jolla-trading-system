@@ -1,0 +1,49 @@
+# HFM XAUUSD research tools
+
+These tools are for **Research authorization only**. They collect and archive market evidence. They do not send, modify or close orders.
+
+## MQL5 collector
+
+Source: \`mt5/JollaGoldReadOnlyCollector.mq5\`
+
+Initial allowlist: \`XAUUSD,XAUUSD247\`.
+
+Inputs default to:
+- 500 ms timer poll interval (not a lossless callback guarantee);
+- 15-minute first-run tick history lookback;
+- 20,000 tick rows maximum per CopyTicks call;
+- 500 completed-bar recovery rows;
+- 5-second clock/quote/forming-bar snapshots.
+
+The EA writes unique runs under:
+
+\`\`\`text
+Common Files/JollaResearch/HFM/<DEMO-or-LIVE>/<server>/<run-id>/
+\`\`\`
+
+It has no order/position API. It records gaps, timer lag, CopyTicks errors, cap hits, cursor-overlap boundary mismatches, quote timestamps and server/GMT observations. A cursor that cannot progress safely after a capped same-millisecond batch is paused and marked, rather than silently duplicating or skipping ticks.
+
+Attach it to one chart in the intended Wine 10 MT5 terminal. Compile with that terminal's MetaEditor. **Do not enable terminal trade permissions for this collector.** Compile success is not runtime completeness proof. First run a short Demo test, inspect all files and events, then test Live only while terminal trade permission remains disabled. The code has not been compiled in this repository environment.
+
+## Python ingestor
+
+Source: \`xauusd_market_data/ingest.py\`
+
+It is standard-library-only and reads from the MT5 Common Files folder. It never deletes/edits source files. It skips files that changed recently or while a copy is being made, hashes source bytes, creates immutable gzip copies, and indexes run/chunk/symbol-spec/quality-event metadata in SQLite. Changed append-only CSVs receive a new content-addressed archive object. Duplicate quality-event rows are deduplicated.
+
+Example dry run:
+
+\`\`\`bash
+python3 research/tools/xauusd_market_data/ingest.py \\
+  --source "$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files/JollaResearch/HFM" \\
+  --archive "$HOME/jolla-market-research/archive" \\
+  --dry-run
+\`\`\`
+
+After checking destination disk capacity, remove \`--dry-run\` to archive stable files. Keep the archive on a local Linux filesystem if possible; do not assume that an NTFS mount provides the locking/fsync behaviour needed by a future execution ledger. The archive is independent of the trading execution ledger.
+
+Run unit tests:
+
+\`\`\`bash
+python3 -m unittest discover -s research/tools/xauusd_market_data/tests -v
+\`\`\`
