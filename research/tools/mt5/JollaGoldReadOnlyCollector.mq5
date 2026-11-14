@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.00"
+#property version   "1.02"
 #property description "Jolla HFM Gold Research Collector - READ ONLY. No trade or position APIs."
 
 input string InpSymbols                   = "XAUUSD,XAUUSD247";
@@ -784,7 +784,7 @@ int OnInit()
               SafeName(g_server)+"\\"+g_run_id;
 
    AppendManifest("collector_name","JollaGoldReadOnlyCollector");
-   AppendManifest("collector_version","1.01");
+   AppendManifest("collector_version","1.02");
    AppendManifest("run_id",g_run_id);
    AppendManifest("account_mode",g_account_mode);
    AppendManifest("broker_company",g_company);
