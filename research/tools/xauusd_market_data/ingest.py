@@ -231,7 +231,7 @@ def connect_database(path: Path) -> sqlite3.Connection:
             symbol TEXT,
             spec_fingerprint TEXT,
             row_json TEXT NOT NULL,
-            UNIQUE(run_id, source_sha256, symbol, observed_server_time, spec_fingerprint)
+            UNIQUE(run_id, symbol, observed_server_time_calculated, reason, spec_fingerprint)
         );
 
         CREATE TABLE IF NOT EXISTS quality_events (
