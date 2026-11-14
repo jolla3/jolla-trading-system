@@ -693,16 +693,31 @@ void WriteCompletedBars(const int bar_index)
       int h=OpenAppendCsv(file);
       if(h==INVALID_HANDLE) continue;
       if(IsNewFile(h))
-         FileWrite(h,"symbol","timeframe","bar_open_server_time","open","high","low","close",
+      {
+         uint header_bytes=FileWrite(h,"symbol","timeframe","bar_open_server_time","open","high","low","close",
                       "tick_volume","real_volume","spread_points","is_completed","is_historical_seed");
+         if(header_bytes==0)
+         {
+            FileClose(h);
+            AppendEvent("BAR_HEADER_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
+                        "Cannot write completed-bar CSV header: "+file);
+            continue;
+         }
+      }
       int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
-      FileWrite(h,symbol,TimeframeName(timeframe),ServerDateTime(bar_time),
+      uint row_bytes=FileWrite(h,symbol,TimeframeName(timeframe),ServerDateTime(bar_time),
                 DoubleToString(rates[i].open,digits),DoubleToString(rates[i].high,digits),
                 DoubleToString(rates[i].low,digits),DoubleToString(rates[i].close,digits),
                 (long)rates[i].tick_volume,(long)rates[i].real_volume,
                 (long)rates[i].spread,true,seed);
       FileFlush(h);
       FileClose(h);
+      if(row_bytes==0)
+      {
+         AppendEvent("BAR_ROW_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
+                     "Could not persist completed bar: "+ServerDateTime(bar_time));
+         continue;
+      }
       g_bars[bar_index].last_completed_bar_open=bar_time;
       written++;
    }
