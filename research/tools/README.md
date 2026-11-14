@@ -4,7 +4,9 @@ These tools are for **Research authorization only**. They collect and archive ma
 
 ## MQL5 collector
 
-Source: \`mt5/JollaGoldReadOnlyCollector.mq5\`
+Source: \`mt5/JollaGoldReadOnlyCollector.mq5\` (EA version 1.04).
+
+Copy it into the active terminal's \`MQL5/Experts/\` directory, not \`MQL5/Scripts/\`, because it uses EA event handlers \`OnInit\`, \`OnTimer\` and \`OnDeinit\`. Compile the copied source in that terminal's MetaEditor.
 
 Initial allowlist: \`XAUUSD,XAUUSD247\`.
 
