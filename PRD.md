@@ -85,6 +85,7 @@ The operator needs to:
 - Shadow evaluation may cover multiple approved symbols. The first demo execution pilot is restricted to one verified instrument on one dedicated MT5 demo account; other allow-listed symbols may remain in shadow mode.
 - A narrow instrument allowlist selected only after broker symbol specifications and V29 evidence are audited. Existing journal names include XAUUSD, XAUUSD247 and US100.F; current broker availability and equivalence are not assumed.
 - A factual market-state pipeline: timestamped quotes, bars, spread, volatility, structure, liquidity, session, instrument specifications, active positions and account state.
+- Raw broker evidence is append-only, schema-versioned and validated at ingestion; malformed or headerless records are explicit data-quality failures and are never silently reinterpreted.
 - A news/event pipeline that distinguishes scheduled economic calendar events from unscheduled breaking news.
 - One version-pinned local model release serving separate entry and position-management decision contracts.
 - A deterministic portfolio/account supervisor and one controlled account execution coordinator.
