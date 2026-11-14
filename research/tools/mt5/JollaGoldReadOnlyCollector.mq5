@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.04"
+#property version   "1.05"
 #property description "Jolla HFM Gold Research Collector - READ ONLY. No trade or position APIs."
 
 input string InpSymbols                   = "XAUUSD,XAUUSD247";
@@ -7,6 +7,7 @@ input int    InpTimerMilliseconds          = 500;
 input int    InpInitialTickLookbackMinutes= 15;
 input int    InpMaxTicksPerPoll            = 20000;
 input int    InpBarRecoveryCount           = 500;
+input int    InpBarRetrySeconds            = 5;
 input int    InpClockSampleSeconds         = 5;
 input bool   InpRequireHFMCompany          = true;
 
@@ -30,6 +31,8 @@ struct BarState
    datetime        current_bar_open;
    datetime        last_completed_bar_open;
    bool            initialized;
+   bool            history_ready;
+   uint            last_history_attempt_ms;
    string          forming_signature;
 };
 
@@ -120,7 +123,9 @@ bool IsNewFile(const int handle)
    return (FileSize(handle)==0);
 }
 
-void AppendEvent(const string code,const string symbol,const string detail)
+void AppendEventRow(const string code,const string symbol,const string detail,
+                    const long batch_sequence,const long interval_start_msc,
+                    const long interval_end_msc)
 {
    string path=g_root_dir+"\\events.csv";
    int h=OpenAppendCsv(path);
@@ -128,7 +133,8 @@ void AppendEvent(const string code,const string symbol,const string detail)
    if(IsNewFile(h))
       FileWrite(h,"capture_server_time_calculated","last_quote_server_time",
                   "capture_gmt_time","capture_local_time","calculated_server_minus_gmt_seconds",
-                  "last_quote_lag_ms","clock_quality","poll_sequence","code","symbol","detail");
+                  "last_quote_lag_ms","clock_quality","poll_sequence","code","symbol","detail",
+                  "run_id","batch_sequence","interval_start_msc","interval_end_msc");
    datetime server_calculated=TimeTradeServer();
    datetime last_quote_server=TimeCurrent();
    datetime capture_gmt=TimeGMT();
@@ -138,10 +144,70 @@ void AppendEvent(const string code,const string symbol,const string detail)
    string clock_quality=(MathAbs(quote_lag_ms)<=5000?"fresh_quote_crosscheck":"calculated_only");
    FileWrite(h,ServerDateTime(server_calculated),ServerDateTime(last_quote_server),
              ServerDateTime(capture_gmt),ServerDateTime(capture_local),offset_calculated,
-             quote_lag_ms,clock_quality,(long)g_poll_count,code,symbol,detail);
+             quote_lag_ms,clock_quality,(long)g_poll_count,code,symbol,detail,
+             g_run_id,batch_sequence,interval_start_msc,interval_end_msc);
    FileFlush(h);
    FileClose(h);
    PrintFormat("COLLECTOR_EVENT code=%s symbol=%s detail=%s",code,symbol,detail);
+}
+
+void AppendEvent(const string code,const string symbol,const string detail)
+{
+   AppendEventRow(code,symbol,detail,0,0,0);
+}
+
+void AppendBatchEvent(const string code,const string symbol,const string detail,
+                      const long batch_sequence,const long interval_start_msc,
+                      const long interval_end_msc)
+{
+   AppendEventRow(code,symbol,detail,batch_sequence,interval_start_msc,interval_end_msc);
+}
+
+void AppendTickPollMetric(const string symbol,const ulong requested_from_msc,
+                          const int requested_count,const bool cursor_initialized_before,
+                          const long cursor_msc_before,const int cursor_occurrences_before,
+                          const datetime call_started_server,const datetime call_finished_server,
+                          const datetime call_started_gmt,const datetime call_finished_gmt,
+                          const ulong call_started_us,const ulong call_finished_us,
+                          const int returned_count,const int copy_error,const int batch_sequence,
+                          const string api_status,const string boundary_status,
+                          const bool batch_capped,const long cursor_msc_after,
+                          const int cursor_occurrences_after,const int rows_persisted,
+                          const string outcome)
+{
+   string path=g_root_dir+"\\tick_poll_metrics.csv";
+   int h=OpenAppendCsv(path);
+   if(h==INVALID_HANDLE) return;
+   if(IsNewFile(h))
+   {
+      uint header_bytes=FileWrite(h,"run_id","poll_sequence","symbol","batch_sequence",
+          "requested_from_msc","requested_count","cursor_initialized_before",
+          "cursor_msc_before","cursor_occurrences_before",
+          "call_started_server_time_calculated","call_finished_server_time_calculated",
+          "call_started_gmt_time","call_finished_gmt_time",
+          "started_monotonic_us","finished_monotonic_us","duration_us",
+          "returned_count","copy_error","api_status","boundary_status","batch_capped",
+          "cursor_msc_after","cursor_occurrences_after","rows_persisted","outcome");
+      if(header_bytes==0)
+      {
+         FileClose(h);
+         AppendEvent("TICK_POLL_METRIC_HEADER_FAILED",symbol,"Cannot write tick_poll_metrics.csv header");
+         return;
+      }
+   }
+   long duration_us=(long)(call_finished_us-call_started_us);
+   uint row_bytes=FileWrite(h,g_run_id,(long)g_poll_count,symbol,batch_sequence,
+       (long)requested_from_msc,requested_count,cursor_initialized_before,
+       cursor_msc_before,cursor_occurrences_before,
+       ServerDateTime(call_started_server),ServerDateTime(call_finished_server),
+       ServerDateTime(call_started_gmt),ServerDateTime(call_finished_gmt),
+       (long)call_started_us,(long)call_finished_us,duration_us,
+       returned_count,copy_error,api_status,boundary_status,batch_capped,
+       cursor_msc_after,cursor_occurrences_after,rows_persisted,outcome);
+   FileFlush(h);
+   FileClose(h);
+   if(row_bytes==0)
+      PrintFormat("COLLECTOR_METRIC_WRITE_FAILED symbol=%s poll=%d",symbol,g_poll_count);
 }
 
 void AppendManifest(const string key,const string value)
@@ -376,8 +442,11 @@ void WriteQuoteSnapshot(const int index)
 }
 
 bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
-                    const int copy_error,const int batch_sequence)
+                    const int copy_error,const int batch_sequence,
+                    const string boundary_status,const int batch_returned_count,
+                    const bool batch_capped,int &written_out)
 {
+   written_out=0;
    if(count<=0) return true;
 
    string symbol=g_symbols[index].symbol;
@@ -399,7 +468,9 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
       MqlTick tick=ticks[i];
       if(tick.time_msc<=0)
       {
-         AppendEvent("INVALID_TICK_TIME",symbol,"time_msc is zero or negative");
+         AppendBatchEvent("INVALID_TICK_TIME",symbol,"time_msc is zero or negative",
+                          batch_sequence,0,0);
+         write_ok=false;
          continue;
       }
 
@@ -418,7 +489,8 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
          if(handle==INVALID_HANDLE)
          {
             write_ok=false;
-            AppendEvent("TICK_CHUNK_OPEN_FAILED",symbol,"Cannot open tick chunk: "+file);
+            AppendBatchEvent("TICK_CHUNK_OPEN_FAILED",symbol,"Cannot open tick chunk: "+file,
+                             batch_sequence,0,0);
          }
          else if(IsNewFile(handle))
          {
@@ -428,11 +500,15 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
                       "receive_gmt_time","receive_local_time",
                       "calculated_server_minus_gmt_seconds","last_quote_lag_ms","clock_quality",
                       "tick_age_calculated_server_ms","flags","bid","ask","last",
-                      "volume","volume_real");
+                      "volume","volume_real","boundary_status","copy_error",
+                      "batch_returned_count","batch_fresh_count","batch_capped");
             if(header_bytes==0)
             {
                write_ok=false;
-               AppendEvent("TICK_HEADER_WRITE_FAILED",symbol,"Cannot write tick chunk header: "+file);
+               AppendBatchEvent("TICK_HEADER_WRITE_FAILED",symbol,
+                                "Cannot write tick chunk header: "+file,batch_sequence,0,0);
+               FileClose(handle);
+               handle=INVALID_HANDLE;
             }
          }
       }
@@ -448,12 +524,14 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
                 offset_calculated,quote_lag_ms,clock_quality,age_ms,(long)tick.flags,
                 DoubleToString(tick.bid,digits),DoubleToString(tick.ask,digits),
                 DoubleToString(tick.last,digits),(long)tick.volume,
-                DoubleToString(tick.volume_real,8));
+                DoubleToString(tick.volume_real,8),boundary_status,copy_error,
+                batch_returned_count,count,batch_capped);
       if(row_bytes==0)
       {
          write_ok=false;
-         AppendEvent("TICK_ROW_WRITE_FAILED",symbol,
-                     "FileWrite failed for tick sequence "+IntegerToString((int)next_sequence));
+         AppendBatchEvent("TICK_ROW_WRITE_FAILED",symbol,
+                          "FileWrite failed for tick sequence "+IntegerToString((int)next_sequence),
+                          batch_sequence,0,0);
       }
       else
       {
@@ -467,8 +545,10 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
       FileFlush(handle);
       FileClose(handle);
    }
-   PrintFormat("TICK_BATCH symbol=%s batch=%d returned=%d written_new=%d error=%d write_ok=%s",
-               symbol,batch_sequence,count,written,copy_error,write_ok?"true":"false");
+   written_out=written;
+   PrintFormat("TICK_BATCH symbol=%s batch=%d returned=%d fresh=%d written_new=%d error=%d boundary=%s capped=%s write_ok=%s",
+               symbol,batch_sequence,batch_returned_count,count,written,copy_error,
+               boundary_status,batch_capped?"true":"false",write_ok?"true":"false");
    return (write_ok && written==count);
 }
 
@@ -487,6 +567,9 @@ void CollectTicks(const int index)
 
    ulong from_msc=0;
    bool initializing_cursor=!g_symbols[index].cursor_initialized;
+   bool cursor_initialized_before=g_symbols[index].cursor_initialized;
+   long cursor_msc_before=g_symbols[index].last_tick_msc;
+   int cursor_occurrences_before=g_symbols[index].last_tick_msc_occurrences;
    if(initializing_cursor)
    {
       long anchor=(current.time_msc>0?current.time_msc:((long)current.time*1000));
@@ -509,25 +592,45 @@ void CollectTicks(const int index)
 
    MqlTick ticks[];
    ArrayResize(ticks,InpMaxTicksPerPoll);
+   datetime call_started_server=TimeTradeServer();
+   datetime call_started_gmt=TimeGMT();
+   ulong call_started_us=GetMicrosecondCount();
    ResetLastError();
    int copied=CopyTicks(symbol,ticks,COPY_TICKS_ALL,from_msc,(uint)InpMaxTicksPerPoll);
    int copy_error=GetLastError();
+   ulong call_finished_us=GetMicrosecondCount();
+   datetime call_finished_server=TimeTradeServer();
+   datetime call_finished_gmt=TimeGMT();
+
    if(copied<0)
    {
       AppendEvent("COPY_TICKS_ERROR",symbol,
                   "CopyTicks returned -1; error="+IntegerToString(copy_error));
+      AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
+          cursor_msc_before,cursor_occurrences_before,call_started_server,call_finished_server,
+          call_started_gmt,call_finished_gmt,call_started_us,call_finished_us,copied,copy_error,
+          (int)g_symbols[index].batch_sequence,"ERROR","NOT_APPLICABLE",false,
+          g_symbols[index].last_tick_msc,g_symbols[index].last_tick_msc_occurrences,0,"API_ERROR");
       return;
    }
    if(copied==0)
    {
+      string api_status=(copy_error==0?"EMPTY":"EMPTY_ERROR");
+      string outcome=(copy_error==0?"NO_NEW_TICKS":"EMPTY_WITH_ERROR");
       if(copy_error!=0)
          AppendEvent("COPY_TICKS_EMPTY_WITH_ERROR",symbol,
                      "CopyTicks returned zero; error="+IntegerToString(copy_error));
       else if(initializing_cursor)
          AppendEvent("TICK_CURSOR_WARMING",symbol,
                      "Initial lookback returned no rows; retrying the same bounded window");
+      AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
+          cursor_msc_before,cursor_occurrences_before,call_started_server,call_finished_server,
+          call_started_gmt,call_finished_gmt,call_started_us,call_finished_us,copied,copy_error,
+          (int)g_symbols[index].batch_sequence,api_status,"NOT_APPLICABLE",false,
+          g_symbols[index].last_tick_msc,g_symbols[index].last_tick_msc_occurrences,0,outcome);
       return;
    }
+
    if(initializing_cursor)
    {
       g_symbols[index].cursor_initialized=true;
@@ -535,6 +638,11 @@ void CollectTicks(const int index)
       g_symbols[index].last_tick_msc_occurrences=0;
       g_symbols[index].last_tick_signature="";
    }
+
+   int batch_sequence=(int)++g_symbols[index].batch_sequence;
+   bool batch_capped=(copied>=InpMaxTicksPerPoll);
+   string boundary_status=(initializing_cursor?"INITIAL_WINDOW":"VERIFIED");
+   string api_status=(copy_error==0?"OK":"PARTIAL_ERROR");
    if(copy_error!=0)
       AppendEvent("COPY_TICKS_PARTIAL_ERROR",symbol,
                   StringFormat("copied=%d error=%d; returned data may be incomplete",copied,copy_error));
@@ -551,22 +659,23 @@ void CollectTicks(const int index)
    MqlTick fresh_ticks[];
    ArrayResize(fresh_ticks,copied);
    int fresh_count=0;
-   int batch_sequence=(int)++g_symbols[index].batch_sequence;
 
    for(int i=0;i<copied;i++)
    {
       long event_msc=ticks[i].time_msc;
       if(event_msc<=0)
       {
-         AppendEvent("INVALID_TICK_TIME",symbol,"Returned tick has zero/negative time_msc");
+         AppendBatchEvent("INVALID_TICK_TIME",symbol,"Returned tick has zero/negative time_msc",
+                          batch_sequence,from_msc,0);
          overlap_mismatch=true;
          continue;
       }
 
       if(old_msc>0 && event_msc<old_msc)
       {
-         AppendEvent("OUT_OF_ORDER_TICK",symbol,
-                     "Returned tick precedes persisted cursor");
+         AppendBatchEvent("OUT_OF_ORDER_TICK",symbol,
+                          "Returned tick precedes persisted cursor",
+                          batch_sequence,from_msc,event_msc);
          overlap_mismatch=true;
          continue;
       }
@@ -581,17 +690,16 @@ void CollectTicks(const int index)
             if(!boundary_verified)
             {
                overlap_mismatch=true;
-               AppendEvent("CURSOR_BOUNDARY_MISMATCH",symbol,
-                           "Last previously emitted tick at cursor timestamp differs on overlap");
+               AppendBatchEvent("CURSOR_BOUNDARY_MISMATCH",symbol,
+                                "Last previously emitted tick at cursor timestamp differs on overlap",
+                                batch_sequence,from_msc,event_msc);
             }
          }
          continue;
       }
 
       if(old_msc>0 && event_msc>old_msc && !boundary_verified)
-      {
          overlap_mismatch=true;
-      }
 
       if(event_msc>next_msc)
       {
@@ -604,8 +712,9 @@ void CollectTicks(const int index)
       }
       else
       {
-         AppendEvent("NON_MONOTONIC_TICK_BATCH",symbol,
-                     "Tick order moved backwards inside CopyTicks result");
+         AppendBatchEvent("NON_MONOTONIC_TICK_BATCH",symbol,
+                          "Tick order moved backwards inside CopyTicks result",
+                          batch_sequence,from_msc,event_msc);
          overlap_mismatch=true;
          continue;
       }
@@ -618,37 +727,65 @@ void CollectTicks(const int index)
    if(old_msc>0 && seen_old!=old_count)
    {
       overlap_mismatch=true;
-      AppendEvent("CURSOR_OVERLAP_MISMATCH",symbol,
-                  StringFormat("expected_old_occurrences=%d observed=%d; interval marked incomplete",
-                               old_count,seen_old));
+      AppendBatchEvent("CURSOR_OVERLAP_MISMATCH",symbol,
+          StringFormat("expected_old_occurrences=%d observed=%d; interval marked incomplete",
+                       old_count,seen_old),
+          batch_sequence,from_msc,next_msc);
    }
 
    if(overlap_mismatch)
-      AppendEvent("TICK_INTERVAL_QUALITY_DEGRADED",symbol,
-                  "Cursor overlap/order could not be fully verified; retain raw data with a gap/quality flag");
+   {
+      boundary_status="UNVERIFIED";
+      AppendBatchEvent("TICK_INTERVAL_QUALITY_DEGRADED",symbol,
+          "Cursor overlap/order could not be fully verified; fresh raw rows are retained but not trusted",
+          batch_sequence,from_msc,next_msc);
+   }
 
-   bool persisted=WriteTickBatch(index,fresh_ticks,fresh_count,copy_error,batch_sequence);
+   int written_count=0;
+   bool persisted=WriteTickBatch(index,fresh_ticks,fresh_count,copy_error,batch_sequence,
+                                 boundary_status,copied,batch_capped,written_count);
    if(!persisted)
    {
       g_symbols[index].cursor_stalled=true;
-      AppendEvent("TICK_BATCH_PERSISTENCE_FAILED",symbol,
-                  "One or more rows could not be persisted; cursor paused and raw interval marked incomplete");
+      AppendBatchEvent("TICK_BATCH_PERSISTENCE_FAILED",symbol,
+          "One or more rows could not be persisted; cursor paused and interval marked incomplete",
+          batch_sequence,from_msc,next_msc);
+      AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
+          cursor_msc_before,cursor_occurrences_before,call_started_server,call_finished_server,
+          call_started_gmt,call_finished_gmt,call_started_us,call_finished_us,copied,copy_error,
+          batch_sequence,api_status,boundary_status,batch_capped,
+          g_symbols[index].last_tick_msc,g_symbols[index].last_tick_msc_occurrences,
+          written_count,"PERSISTENCE_FAILED");
       return;
    }
 
    if(copy_error!=0)
    {
       g_symbols[index].cursor_stalled=true;
-      AppendEvent("TICK_CURSOR_PAUSED_COPY_ERROR",symbol,
-                  "Rows were preserved, but CopyTicks reported an error; continuity is unproven so cursor will not advance");
+      AppendBatchEvent("TICK_CURSOR_PAUSED_COPY_ERROR",symbol,
+          "Rows were preserved, but CopyTicks reported an error; continuity is unproven so cursor will not advance",
+          batch_sequence,from_msc,next_msc);
+      AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
+          cursor_msc_before,cursor_occurrences_before,call_started_server,call_finished_server,
+          call_started_gmt,call_finished_gmt,call_started_us,call_finished_us,copied,copy_error,
+          batch_sequence,api_status,boundary_status,batch_capped,
+          g_symbols[index].last_tick_msc,g_symbols[index].last_tick_msc_occurrences,
+          written_count,"PARTIAL_API_ERROR_PAUSED");
       return;
    }
 
-   if(overlap_mismatch && fresh_count==0)
+   if(overlap_mismatch)
    {
       g_symbols[index].cursor_stalled=true;
-      AppendEvent("TICK_CURSOR_PAUSED",symbol,
-                  "Cursor overlap was unverifiable and no fresh tick advanced the cursor");
+      AppendBatchEvent("TICK_CURSOR_PAUSED_UNVERIFIED",symbol,
+          "Unverifiable overlap persisted as raw evidence; cursor remains at its previous verified boundary",
+          batch_sequence,from_msc,next_msc);
+      AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
+          cursor_msc_before,cursor_occurrences_before,call_started_server,call_finished_server,
+          call_started_gmt,call_finished_gmt,call_started_us,call_finished_us,copied,copy_error,
+          batch_sequence,api_status,boundary_status,batch_capped,
+          g_symbols[index].last_tick_msc,g_symbols[index].last_tick_msc_occurrences,
+          written_count,"UNVERIFIED_PAUSED");
       return;
    }
 
@@ -659,17 +796,31 @@ void CollectTicks(const int index)
       g_symbols[index].last_tick_signature=next_signature;
    }
 
-   if(copied>=InpMaxTicksPerPoll)
+   string outcome="OK";
+   if(batch_capped)
    {
-      AppendEvent("TICK_BATCH_CAP_HIT",symbol,
-                  StringFormat("returned=%d cap=%d; interval may be incomplete",copied,InpMaxTicksPerPoll));
+      AppendBatchEvent("TICK_BATCH_CAP_HIT",symbol,
+          StringFormat("returned=%d cap=%d; inclusive cursor will continue from the persisted occurrence boundary",
+                       copied,InpMaxTicksPerPoll),
+          batch_sequence,from_msc,next_msc);
       if(next_msc==old_msc && next_count==old_count)
       {
          g_symbols[index].cursor_stalled=true;
-         AppendEvent("TICK_CURSOR_STALLED",symbol,
-                     "Batch cap produced no cursor progress; symbol polling is paused to avoid duplicates or silent loss");
+         outcome="CAP_NO_PROGRESS_PAUSED";
+         AppendBatchEvent("TICK_CURSOR_STALLED",symbol,
+             "Batch cap produced no cursor progress; symbol polling is paused to avoid duplicates or silent loss",
+             batch_sequence,from_msc,next_msc);
       }
+      else
+         outcome="CAP_CONTINUE";
    }
+
+   AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
+       cursor_msc_before,cursor_occurrences_before,call_started_server,call_finished_server,
+       call_started_gmt,call_finished_gmt,call_started_us,call_finished_us,copied,copy_error,
+       batch_sequence,api_status,boundary_status,batch_capped,
+       g_symbols[index].last_tick_msc,g_symbols[index].last_tick_msc_occurrences,
+       written_count,outcome);
 }
 
 string TimeframeName(const ENUM_TIMEFRAMES timeframe)
@@ -677,7 +828,7 @@ string TimeframeName(const ENUM_TIMEFRAMES timeframe)
    return EnumToString(timeframe);
 }
 
-void WriteCompletedBars(const int bar_index)
+bool WriteCompletedBars(const int bar_index)
 {
    string symbol=g_bars[bar_index].symbol;
    ENUM_TIMEFRAMES timeframe=g_bars[bar_index].timeframe;
@@ -688,20 +839,31 @@ void WriteCompletedBars(const int bar_index)
    ResetLastError();
    int copied=CopyRates(symbol,timeframe,1,InpBarRecoveryCount,rates);
    int error=GetLastError();
+   long synchronized=0;
+   bool synchronization_known=SeriesInfoInteger(symbol,timeframe,SERIES_SYNCHRONIZED,synchronized);
+   if(!synchronization_known || synchronized==0)
+   {
+      AppendEvent("BAR_SERIES_SYNC_PENDING",symbol+"_"+TimeframeName(timeframe),
+          StringFormat("CopyRates copied=%d error=%d; SERIES_SYNCHRONIZED is not true; retry remains pending",
+                       copied,error));
+      return false;
+   }
    if(copied<0)
    {
       AppendEvent("COPY_RATES_ERROR",symbol+"_"+TimeframeName(timeframe),
                   "CopyRates returned -1; error="+IntegerToString(error));
-      return;
+      return false;
    }
-   if(copied==0) return;
+   if(copied==0)
+   {
+      AppendEvent("COPY_RATES_EMPTY",symbol+"_"+TimeframeName(timeframe),
+                  "Synchronized series returned zero completed bars; retry remains pending");
+      return false;
+   }
 
    bool seed=(g_bars[bar_index].last_completed_bar_open==0);
-   if(seed && copied<InpBarRecoveryCount)
-      AppendEvent("BAR_HISTORY_PARTIAL",symbol+"_"+TimeframeName(timeframe),
-                  StringFormat("requested=%d copied=%d; initial available history may be shorter or synchronization incomplete",
-                               InpBarRecoveryCount,copied));
    int written=0;
+   bool write_ok=true;
    for(int i=0;i<copied;i++)
    {
       if(rates[i].time<=g_bars[bar_index].last_completed_bar_open) continue;
@@ -714,6 +876,7 @@ void WriteCompletedBars(const int bar_index)
       {
          AppendEvent("BAR_CHUNK_OPEN_FAILED",symbol+"_"+TimeframeName(timeframe),
                      "Cannot open completed-bar chunk: "+file);
+         write_ok=false;
          break;
       }
       if(IsNewFile(h))
@@ -725,6 +888,7 @@ void WriteCompletedBars(const int bar_index)
             FileClose(h);
             AppendEvent("BAR_HEADER_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
                         "Cannot write completed-bar CSV header: "+file);
+            write_ok=false;
             break;
          }
       }
@@ -739,19 +903,27 @@ void WriteCompletedBars(const int bar_index)
       if(row_bytes==0)
       {
          AppendEvent("BAR_ROW_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
-                     "Could not persist completed bar: "+ServerDateTime(bar_time)+"; later bars will be retried on next pass");
+                     "Could not persist completed bar: "+ServerDateTime(bar_time)+"; later bars will be retried");
+         write_ok=false;
          break;
       }
       g_bars[bar_index].last_completed_bar_open=bar_time;
       written++;
    }
 
+   if(!write_ok) return false;
+
+   if(seed && copied<InpBarRecoveryCount)
+      AppendEvent("BAR_HISTORY_AVAILABLE_SHORTER_THAN_REQUEST",symbol+"_"+TimeframeName(timeframe),
+          StringFormat("series synchronized; requested=%d available=%d; current available-history limit accepted",
+                       InpBarRecoveryCount,copied));
    if(copied>=InpBarRecoveryCount && written==InpBarRecoveryCount)
       AppendEvent("BAR_RECOVERY_LIMIT_REACHED",symbol+"_"+TimeframeName(timeframe),
                   "Recovery buffer filled; older missing bars may remain");
    if(written>0)
-      PrintFormat("BAR_UPDATE symbol=%s timeframe=%s copied=%d newly_written=%d",
+      PrintFormat("BAR_UPDATE symbol=%s timeframe=%s copied=%d newly_written=%d synchronized=true",
                   symbol,TimeframeName(timeframe),copied,written);
+   return true;
 }
 
 void WriteFormingBarSnapshots()
@@ -825,28 +997,47 @@ void WriteFormingBarSnapshots()
 
 void CollectBars()
 {
+   uint now_ms=GetTickCount();
    for(int i=0;i<ArraySize(g_bars);i++)
    {
       datetime current_open=iTime(g_bars[i].symbol,g_bars[i].timeframe,0);
       if(current_open<=0)
       {
          if(!g_bars[i].initialized)
+         {
             AppendEvent("BAR_SERIES_NOT_READY",g_bars[i].symbol+"_"+TimeframeName(g_bars[i].timeframe),
                         "iTime returned zero");
-         continue;
+            continue;
+         }
       }
-
-      if(!g_bars[i].initialized)
+      else if(!g_bars[i].initialized)
       {
          g_bars[i].initialized=true;
          g_bars[i].current_bar_open=current_open;
          g_bars[i].last_completed_bar_open=0;
-         WriteCompletedBars(i);
+         g_bars[i].history_ready=false;
+         g_bars[i].last_history_attempt_ms=0;
       }
       else if(current_open!=g_bars[i].current_bar_open)
       {
          g_bars[i].current_bar_open=current_open;
-         WriteCompletedBars(i);
+         g_bars[i].history_ready=false;
+         g_bars[i].last_history_attempt_ms=0;
+      }
+
+      if(!g_bars[i].history_ready)
+      {
+         uint retry_ms=(uint)(InpBarRetrySeconds*1000);
+         bool retry_due=(g_bars[i].last_history_attempt_ms==0 ||
+                         (uint)(now_ms-g_bars[i].last_history_attempt_ms)>=retry_ms);
+         if(retry_due)
+         {
+            g_bars[i].last_history_attempt_ms=now_ms;
+            g_bars[i].history_ready=WriteCompletedBars(i);
+            if(!g_bars[i].history_ready)
+               AppendEvent("BAR_HISTORY_RETRY_PENDING",g_bars[i].symbol+"_"+TimeframeName(g_bars[i].timeframe),
+                           StringFormat("Next CopyRates retry in %d seconds",InpBarRetrySeconds));
+         }
       }
    }
 }
@@ -892,6 +1083,11 @@ int OnInit()
       Print("Invalid bar recovery count. Use 10..5000.");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(InpBarRetrySeconds<1 || InpBarRetrySeconds>60)
+   {
+      Print("Invalid bar retry interval. Use 1..60 seconds.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
 
    g_company=AccountInfoString(ACCOUNT_COMPANY);
    g_server=AccountInfoString(ACCOUNT_SERVER);
@@ -920,7 +1116,7 @@ int OnInit()
               SafeName(g_server)+"\\"+g_run_id;
 
    AppendManifest("collector_name","JollaGoldReadOnlyCollector");
-   AppendManifest("collector_version","1.04");
+   AppendManifest("collector_version","1.05");
    AppendManifest("run_id",g_run_id);
    AppendManifest("account_mode",g_account_mode);
    AppendManifest("broker_company",g_company);
@@ -935,6 +1131,7 @@ int OnInit()
    AppendManifest("configured_symbols",InpSymbols);
    AppendManifest("timer_milliseconds",IntegerToString(InpTimerMilliseconds));
    AppendManifest("max_ticks_per_poll",IntegerToString(InpMaxTicksPerPoll));
+   AppendManifest("bar_retry_seconds",IntegerToString(InpBarRetrySeconds));
    AppendManifest("initial_tick_lookback_minutes",IntegerToString(InpInitialTickLookbackMinutes));
    AppendManifest("run_status","STARTING");
 
@@ -993,6 +1190,8 @@ int OnInit()
          g_bars[b].current_bar_open=0;
          g_bars[b].last_completed_bar_open=0;
          g_bars[b].initialized=false;
+         g_bars[b].history_ready=false;
+         g_bars[b].last_history_attempt_ms=0;
          g_bars[b].forming_signature="";
       }
       active++;

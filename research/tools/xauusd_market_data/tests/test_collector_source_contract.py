@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[4]
+COLLECTOR = ROOT / "research" / "tools" / "mt5" / "JollaGoldReadOnlyCollector.mq5"
+
+
+class CollectorSourceContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.source = COLLECTOR.read_text(encoding="utf-8")
+
+    def test_unverified_overlap_with_fresh_rows_pauses_without_cursor_advance(self) -> None:
+        body = self.source.split("void CollectTicks(", 1)[1].split("string TimeframeName(", 1)[0]
+        self.assertIn("if(overlap_mismatch)", body)
+        self.assertIn('boundary_status="UNVERIFIED"', body)
+        pause = 'if(overlap_mismatch)\n   {\n      g_symbols[index].cursor_stalled=true;'
+        self.assertIn(pause, body)
+        self.assertNotIn("overlap_mismatch && fresh_count==0", body)
+        self.assertLess(body.index(pause), body.index("g_symbols[index].last_tick_msc=next_msc;"))
+
+    def test_copyticks_metrics_cover_error_empty_and_data_paths(self) -> None:
+        body = self.source.split("void CollectTicks(", 1)[1].split("string TimeframeName(", 1)[0]
+        self.assertGreaterEqual(body.count("AppendTickPollMetric("), 5)
+        self.assertIn("GetMicrosecondCount()", body)
+        self.assertIn("tick_poll_metrics.csv", self.source)
+
+    def test_bar_history_failure_remains_retryable_without_candle_transition(self) -> None:
+        body = self.source.split("void CollectBars(", 1)[1].split("void CheckSpecificationChanges(", 1)[0]
+        self.assertIn("!g_bars[i].history_ready", body)
+        self.assertIn("InpBarRetrySeconds*1000", body)
+        self.assertIn("g_bars[i].history_ready=WriteCompletedBars(i);", body)
+        writer = self.source.split("bool WriteCompletedBars(", 1)[1].split("void WriteFormingBarSnapshots(", 1)[0]
+        self.assertIn("SERIES_SYNCHRONIZED", writer)
+        self.assertIn("return false;", writer)
+
+
+if __name__ == "__main__":
+    unittest.main()

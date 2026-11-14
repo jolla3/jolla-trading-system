@@ -31,6 +31,7 @@ REQUIRED_HEADERS: dict[str, set[str]] = {
     "clock_samples.csv": {"poll_sequence", "server_time_calculated", "last_quote_server_time", "gmt_time", "calculated_server_minus_gmt_seconds", "clock_quality"},
     "quote_snapshots.csv": {"poll_sequence", "symbol", "capture_server_time_calculated", "last_quote_server_time", "tick_time_msc_server", "quote_age_calculated_ms", "bid", "ask", "clock_quality", "status"},
     "forming_bars.csv": {"symbol", "timeframe", "bar_open_server_time", "sampled_server_time_calculated", "last_quote_server_time", "open", "high", "low", "close", "status"},
+    "tick_poll_metrics.csv": {"run_id", "poll_sequence", "symbol", "requested_from_msc", "requested_count", "started_monotonic_us", "finished_monotonic_us", "duration_us", "returned_count", "copy_error", "api_status", "boundary_status", "outcome"},
 }
 
 
@@ -42,6 +43,15 @@ class CsvInspection:
     issues: tuple[str, ...]
     symbols: tuple[str, ...]
     manifest: dict[str, str]
+
+
+@dataclass(frozen=True)
+class TickRunIssue:
+    symbol: str
+    relative_path: str
+    issue_code: str
+    detail: str
+    tick_sequence: int | None = None
 
 
 def sha256_file(path: Path) -> str:
@@ -121,7 +131,7 @@ def inspect_csv(path: Path) -> CsvInspection:
             try:
                 tick_msc = int(row["tick_time_msc_server"])
                 tick_sequence = int(row["tick_sequence"])
-                int(row["batch_sequence"])
+                batch_sequence = int(row["batch_sequence"])
                 bid = float(row["bid"])
                 ask = float(row["ask"])
             except (KeyError, ValueError):
@@ -137,6 +147,57 @@ def inspect_csv(path: Path) -> CsvInspection:
                 issues.append(f"tick_time_went_backwards:{line_number}")
             previous_tick_sequence = tick_sequence
             previous_tick_msc = tick_msc
+
+            quality_fields = {
+                "boundary_status", "copy_error", "batch_returned_count",
+                "batch_fresh_count", "batch_capped",
+            }
+            quality_present = quality_fields.intersection(headers)
+            if quality_present and quality_present != quality_fields:
+                issues.append("partial_tick_quality_schema")
+            elif quality_present:
+                boundary_status = row.get("boundary_status", "")
+                if boundary_status not in {"INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"}:
+                    issues.append(f"invalid_tick_boundary_status:{line_number}")
+                try:
+                    copy_error = int(row["copy_error"])
+                    returned_count = int(row["batch_returned_count"])
+                    fresh_count = int(row["batch_fresh_count"])
+                except (KeyError, ValueError):
+                    issues.append(f"invalid_tick_batch_metadata:{line_number}")
+                    continue
+                if returned_count < 0 or fresh_count < 0 or fresh_count > returned_count:
+                    issues.append(f"invalid_tick_batch_counts:{line_number}")
+                if row.get("batch_capped", "").lower() not in {"true", "false"}:
+                    issues.append(f"invalid_tick_batch_cap_flag:{line_number}")
+                if boundary_status == "UNVERIFIED":
+                    issues.append(f"unverified_tick_batch:{batch_sequence}")
+                if copy_error != 0:
+                    issues.append(f"tick_batch_copy_error:{batch_sequence}:{copy_error}")
+
+        if path.name == "tick_poll_metrics.csv":
+            try:
+                started_us = int(row["started_monotonic_us"])
+                finished_us = int(row["finished_monotonic_us"])
+                duration_us = int(row["duration_us"])
+                returned_count = int(row["returned_count"])
+                copy_error = int(row["copy_error"])
+                int(row["requested_from_msc"])
+                int(row["requested_count"])
+                int(row["poll_sequence"])
+            except (KeyError, ValueError):
+                issues.append(f"invalid_tick_poll_metric_fields:{line_number}")
+                continue
+            if finished_us < started_us or duration_us != finished_us - started_us:
+                issues.append(f"invalid_tick_poll_duration:{line_number}")
+            if returned_count < -1 or duration_us < 0:
+                issues.append(f"invalid_tick_poll_counts:{line_number}")
+            if row.get("api_status") not in {"OK", "PARTIAL_ERROR", "ERROR", "EMPTY", "EMPTY_ERROR"}:
+                issues.append(f"invalid_tick_poll_api_status:{line_number}")
+            if row.get("boundary_status") not in {
+                "NOT_APPLICABLE", "INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"
+            }:
+                issues.append(f"invalid_tick_poll_boundary_status:{line_number}")
 
         if path.name.startswith("bars_"):
             try:
@@ -277,7 +338,22 @@ def connect_database(path: Path) -> sqlite3.Connection:
             code TEXT,
             symbol TEXT,
             detail TEXT,
+            batch_sequence INTEGER,
+            interval_start_msc INTEGER,
+            interval_end_msc INTEGER,
             UNIQUE(run_id, row_fingerprint)
+        );
+
+        CREATE TABLE IF NOT EXISTS run_quality_issues (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            symbol TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            issue_code TEXT NOT NULL,
+            detail TEXT NOT NULL,
+            tick_sequence INTEGER,
+            observed_utc TEXT NOT NULL,
+            UNIQUE(run_id, symbol, relative_path, issue_code, detail)
         );
 
         CREATE TABLE IF NOT EXISTS ingest_issues (
@@ -290,6 +366,14 @@ def connect_database(path: Path) -> sqlite3.Connection:
         );
         """
     )
+    quality_columns = {row[1] for row in connection.execute("PRAGMA table_info(quality_events)")}
+    for name, declaration in (
+        ("batch_sequence", "INTEGER"),
+        ("interval_start_msc", "INTEGER"),
+        ("interval_end_msc", "INTEGER"),
+    ):
+        if name not in quality_columns:
+            connection.execute(f"ALTER TABLE quality_events ADD COLUMN {name} {declaration}")
     return connection
 
 
@@ -351,16 +435,130 @@ def insert_quality_events(
         db.execute(
             """
             INSERT OR IGNORE INTO quality_events
-            (run_id, source_sha256, row_fingerprint, row_number, capture_server_time_calculated, last_quote_server_time, code, symbol, detail)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (run_id, source_sha256, row_fingerprint, row_number, capture_server_time_calculated,
+             last_quote_server_time, code, symbol, detail, batch_sequence, interval_start_msc, interval_end_msc)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id, source_hash,
                 hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest(),
                 row_number, row.get("capture_server_time_calculated"), row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
+                int(row["batch_sequence"]) if row.get("batch_sequence") else None,
+                int(row["interval_start_msc"]) if row.get("interval_start_msc") else None,
+                int(row["interval_end_msc"]) if row.get("interval_end_msc") else None,
             ),
         )
+
+
+def inspect_tick_run(
+    run_dir: Path, tick_paths: list[Path]
+) -> tuple[list[TickRunIssue], dict[str, set[str]]]:
+    """Validate tick sequence and batch metadata across stable hourly files."""
+    issues: list[TickRunIssue] = []
+    paths_by_symbol: dict[str, set[str]] = {}
+    previous: dict[str, tuple[int, int, str]] = {}
+    batch_metadata: dict[tuple[str, int], tuple[str, int, int, int, str]] = {}
+    seen_issue_keys: set[tuple[str, str, str, str]] = set()
+
+    def add_issue(symbol: str, path: Path, code: str, detail: str,
+                  tick_sequence: int | None = None) -> None:
+        relative = str(path.relative_to(run_dir))
+        key = (symbol, relative, code, detail)
+        if key in seen_issue_keys:
+            return
+        seen_issue_keys.add(key)
+        issues.append(TickRunIssue(symbol, relative, code, detail, tick_sequence))
+
+    for path in sorted(tick_paths, key=lambda item: str(item.relative_to(run_dir))):
+        headers, rows = read_csv_rows(path)
+        if not headers:
+            continue
+        for row_number, row in enumerate(rows, start=2):
+            if None in row or any(value is None for value in row.values()):
+                continue
+            symbol = row.get("symbol", "")
+            if not symbol:
+                continue
+            relative = str(path.relative_to(run_dir))
+            paths_by_symbol.setdefault(symbol, set()).add(relative)
+            try:
+                sequence = int(row["tick_sequence"])
+                tick_msc = int(row["tick_time_msc_server"])
+                batch_sequence = int(row["batch_sequence"])
+            except (KeyError, ValueError):
+                continue
+
+            prior = previous.get(symbol)
+            if prior is None:
+                if sequence != 1:
+                    add_issue(symbol, path, "tick_sequence_initial_gap",
+                              f"expected first tick_sequence=1 observed={sequence} row={row_number}",
+                              sequence)
+            else:
+                previous_sequence, previous_msc, previous_path = prior
+                expected = previous_sequence + 1
+                if sequence != expected:
+                    code = "tick_sequence_gap" if sequence > expected else "tick_sequence_duplicate_or_reset"
+                    add_issue(symbol, path, code,
+                              f"previous={previous_sequence} expected={expected} observed={sequence} "
+                              f"previous_path={previous_path} row={row_number}", sequence)
+                if tick_msc < previous_msc:
+                    add_issue(symbol, path, "tick_time_went_backwards_across_chunks",
+                              f"previous_tick_msc={previous_msc} observed={tick_msc} "
+                              f"previous_path={previous_path} row={row_number}", sequence)
+            previous[symbol] = (sequence, tick_msc, relative)
+
+            if "boundary_status" in headers:
+                try:
+                    copy_error = int(row.get("copy_error", "0"))
+                    returned_count = int(row.get("batch_returned_count", "0"))
+                    fresh_count = int(row.get("batch_fresh_count", "0"))
+                except ValueError:
+                    continue
+                metadata = (
+                    row.get("boundary_status", ""),
+                    copy_error,
+                    returned_count,
+                    fresh_count,
+                    row.get("batch_capped", ""),
+                )
+                batch_key = (symbol, batch_sequence)
+                prior_metadata = batch_metadata.get(batch_key)
+                if prior_metadata is not None and prior_metadata != metadata:
+                    add_issue(symbol, path, "tick_batch_metadata_inconsistent",
+                              f"batch_sequence={batch_sequence} first={prior_metadata} observed={metadata}",
+                              sequence)
+                else:
+                    batch_metadata[batch_key] = metadata
+                if metadata[0] == "UNVERIFIED":
+                    add_issue(symbol, path, "unverified_tick_batch",
+                              f"batch_sequence={batch_sequence} boundary_status=UNVERIFIED",
+                              sequence)
+                if copy_error != 0:
+                    add_issue(symbol, path, "tick_batch_copy_error",
+                              f"batch_sequence={batch_sequence} copy_error={copy_error}",
+                              sequence)
+
+    return issues, paths_by_symbol
+
+
+def insert_run_quality_issues(
+    db: sqlite3.Connection, run_id: str, issues: list[TickRunIssue], observed_utc: str
+) -> int:
+    inserted = 0
+    for issue in issues:
+        cursor = db.execute(
+            """
+            INSERT OR IGNORE INTO run_quality_issues
+            (run_id, symbol, relative_path, issue_code, detail, tick_sequence, observed_utc)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (run_id, issue.symbol, issue.relative_path, issue.issue_code,
+             issue.detail, issue.tick_sequence, observed_utc),
+        )
+        inserted += max(cursor.rowcount, 0)
+    return inserted
 
 
 def find_run_directories(source_root: Path) -> list[Path]:
@@ -386,6 +584,18 @@ def process_run(
         raise ValueError(f"refusing unexpected account_mode={mode!r} in {run_dir}")
 
     files = sorted(path for path in run_dir.rglob("*.csv") if path.is_file())
+    stable_files = {path: stable_stat(path, settle_seconds) for path in files}
+    tick_files = [path for path in files if path.name.startswith("ticks_")]
+    tick_set_complete = all(stable_files[path] is not None for path in tick_files)
+    run_tick_issues: list[TickRunIssue] = []
+    tick_paths_by_symbol: dict[str, set[str]] = {}
+    if tick_files and tick_set_complete:
+        run_tick_issues, tick_paths_by_symbol = inspect_tick_run(run_dir, tick_files)
+    run_issues_by_path: dict[str, list[str]] = {}
+    for issue in run_tick_issues:
+        run_issues_by_path.setdefault(issue.relative_path, []).append(
+            f"{issue.issue_code}:{issue.detail}"
+        )
     archived = skipped = issues_count = 0
 
     with db:
@@ -407,7 +617,7 @@ def process_run(
         )
 
         for source in files:
-            stat = stable_stat(source, settle_seconds)
+            stat = stable_files[source]
             if stat is None:
                 skipped += 1
                 continue
@@ -415,6 +625,8 @@ def process_run(
             relative = source.relative_to(run_dir)
             inspection = inspect_csv(source)
             issues = list(inspection.issues)
+            issues.extend(run_issues_by_path.get(str(relative), []))
+            issues = sorted(set(issues))
             for issue in issues:
                 db.execute(
                     "INSERT OR IGNORE INTO ingest_issues(run_id, relative_path, issue, observed_utc) VALUES (?, ?, ?, ?)",
@@ -459,6 +671,15 @@ def process_run(
             insert_symbol_specs(db, run_id, source, digest)
             insert_quality_events(db, run_id, source, digest)
             archived += 1
+
+        issues_count += insert_run_quality_issues(db, run_id, run_tick_issues, now)
+        affected_symbols = {issue.symbol for issue in run_tick_issues}
+        for symbol in affected_symbols:
+            for relative_tick_path in tick_paths_by_symbol.get(symbol, set()):
+                db.execute(
+                    "UPDATE chunks SET validation_status='degraded' WHERE run_id=? AND relative_path=?",
+                    (run_id, relative_tick_path),
+                )
 
     return archived, skipped, issues_count
 

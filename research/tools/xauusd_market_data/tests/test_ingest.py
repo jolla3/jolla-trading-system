@@ -177,6 +177,116 @@ class IngestTests(unittest.TestCase):
         for path, original in original_files.items():
             self.assertEqual(path.read_bytes(), original, "source files must remain untouched")
 
+    def test_tick_inspector_flags_unverified_and_partial_error_batches(self) -> None:
+        path = self.root / "ticks_XAUUSD_20261116_0800.csv"
+        self.write_csv(
+            path,
+            ["symbol", "run_id", "batch_sequence", "tick_sequence",
+             "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask",
+             "boundary_status", "copy_error", "batch_returned_count",
+             "batch_fresh_count", "batch_capped"],
+            [
+                ["XAUUSD", "r1", "1", "1", "2026.11.16 08:00:00", "1794816000000",
+                 "3", "4000.00", "4000.10", "UNVERIFIED", "0", "2", "2", "false"],
+                ["XAUUSD", "r1", "2", "2", "2026.11.16 08:00:01", "1794816001000",
+                 "3", "4000.01", "4000.11", "VERIFIED", "4806", "1", "1", "false"],
+            ],
+        )
+        result = ingest.inspect_csv(path)
+        self.assertIn("unverified_tick_batch:1", result.issues)
+        self.assertIn("tick_batch_copy_error:2:4806", result.issues)
+
+    def test_run_tick_inspection_detects_missing_sequence_across_hour_files(self) -> None:
+        first = self.root / "ticks_XAUUSD_20261116_0800.csv"
+        second = self.root / "ticks_XAUUSD_20261116_0900.csv"
+        headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
+                   "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"]
+        self.write_csv(first, headers, [
+            ["XAUUSD", "r1", "1", "1", "2026.11.16 08:00:00", "1794816000000", "3", "4000", "4000.1"],
+            ["XAUUSD", "r1", "1", "2", "2026.11.16 08:00:01", "1794816001000", "3", "4000", "4000.1"],
+        ])
+        self.write_csv(second, headers, [
+            ["XAUUSD", "r1", "2", "4", "2026.11.16 09:00:00", "1794819600000", "3", "4001", "4001.1"],
+        ])
+        issues, paths_by_symbol = ingest.inspect_tick_run(self.root, [first, second])
+        self.assertTrue(any(issue.issue_code == "tick_sequence_gap" for issue in issues))
+        self.assertEqual(paths_by_symbol["XAUUSD"], {first.name, second.name})
+
+    def test_run_tick_inspection_allows_same_batch_to_span_hour_files(self) -> None:
+        first = self.root / "ticks_XAUUSD_20261116_0800.csv"
+        second = self.root / "ticks_XAUUSD_20261116_0900.csv"
+        headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
+                   "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask",
+                   "boundary_status", "copy_error", "batch_returned_count",
+                   "batch_fresh_count", "batch_capped"]
+        metadata = ["INITIAL_WINDOW", "0", "2", "2", "false"]
+        self.write_csv(first, headers, [[
+            "XAUUSD", "r1", "1", "1", "2026.11.16 08:59:59", "1794819599000",
+            "3", "4000", "4000.1", *metadata
+        ]])
+        self.write_csv(second, headers, [[
+            "XAUUSD", "r1", "1", "2", "2026.11.16 09:00:00", "1794819600000",
+            "3", "4000.1", "4000.2", *metadata
+        ]])
+        issues, _ = ingest.inspect_tick_run(self.root, [first, second])
+        self.assertEqual(issues, [])
+
+    def test_process_run_persists_run_level_tick_gap_and_degrades_symbol_chunks(self) -> None:
+        source_root = self.root / "mt5-common" / "JollaResearch" / "HFM"
+        run_dir = source_root / "DEMO" / "HFMarketsKE-Demo2" / "run-gap"
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", "run-gap"], ["account_mode", "DEMO"],
+            ["server", "HFMarketsKE-Demo2"], ["collector_version", "1.05"],
+        ])
+        headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
+                   "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"]
+        self.write_csv(run_dir / "ticks_XAUUSD_20261116_0800.csv", headers, [[
+            "XAUUSD", "run-gap", "1", "1", "2026.11.16 08:00:00",
+            "1794816000000", "3", "4000", "4000.1"
+        ]])
+        self.write_csv(run_dir / "ticks_XAUUSD_20261116_0900.csv", headers, [[
+            "XAUUSD", "run-gap", "2", "3", "2026.11.16 09:00:00",
+            "1794819600000", "3", "4001", "4001.1"
+        ]])
+        db = ingest.connect_database(self.root / "archive" / "index.sqlite3")
+        try:
+            archived, _, issue_count = ingest.process_run(run_dir, self.root / "archive", db, 0)
+            self.assertEqual(archived, 3)
+            self.assertGreaterEqual(issue_count, 1)
+            run_issue_count = db.execute(
+                "SELECT COUNT(*) FROM run_quality_issues WHERE run_id=? AND issue_code='tick_sequence_gap'",
+                ("DEMO|HFMarketsKE-Demo2|run-gap",),
+            ).fetchone()[0]
+            self.assertEqual(run_issue_count, 1)
+            statuses = db.execute(
+                "SELECT validation_status FROM chunks WHERE run_id=? AND relative_path LIKE 'ticks_%' ORDER BY relative_path",
+                ("DEMO|HFMarketsKE-Demo2|run-gap",),
+            ).fetchall()
+            self.assertEqual(statuses, [("degraded",), ("degraded",)])
+        finally:
+            db.close()
+
+    def test_tick_poll_metrics_accept_measured_call(self) -> None:
+        path = self.root / "tick_poll_metrics.csv"
+        headers = ["run_id", "poll_sequence", "symbol", "batch_sequence",
+                   "requested_from_msc", "requested_count", "cursor_initialized_before",
+                   "cursor_msc_before", "cursor_occurrences_before",
+                   "call_started_server_time_calculated", "call_finished_server_time_calculated",
+                   "call_started_gmt_time", "call_finished_gmt_time",
+                   "started_monotonic_us", "finished_monotonic_us", "duration_us",
+                   "returned_count", "copy_error", "api_status", "boundary_status",
+                   "batch_capped", "cursor_msc_after", "cursor_occurrences_after",
+                   "rows_persisted", "outcome"]
+        self.write_csv(path, headers, [[
+            "r1", "1", "XAUUSD", "1", "1794816000000", "20000", "false",
+            "0", "0", "2026.11.16 08:00:00", "2026.11.16 08:00:00",
+            "2026.11.16 06:00:00", "2026.11.16 06:00:00",
+            "1000", "2500", "1500", "20", "0", "OK", "INITIAL_WINDOW",
+            "false", "1794816001000", "1", "20", "OK",
+        ]])
+        result = ingest.inspect_csv(path)
+        self.assertEqual(result.issues, ())
+
     def test_manifest_without_header_is_rejected(self) -> None:
         path = self.root / "manifest.csv"
         path.write_text("", encoding="utf-8")
