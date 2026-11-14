@@ -344,6 +344,44 @@ class IngestTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_process_run_persists_copyticks_error_even_without_tick_rows(self) -> None:
+        source_root = self.root / "mt5-common" / "JollaResearch" / "HFM"
+        run_dir = source_root / "DEMO" / "HFMarketsKE-Demo2" / "run-api-error"
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", "run-api-error"], ["account_mode", "DEMO"],
+            ["server", "HFMarketsKE-Demo2"], ["collector_version", "1.05"],
+        ])
+        metric_headers = [
+            "run_id", "poll_sequence", "symbol", "batch_sequence",
+            "requested_from_msc", "requested_count", "cursor_initialized_before",
+            "cursor_msc_before", "cursor_occurrences_before",
+            "call_started_server_time_calculated", "call_finished_server_time_calculated",
+            "call_started_gmt_time", "call_finished_gmt_time",
+            "started_monotonic_us", "finished_monotonic_us", "duration_us",
+            "returned_count", "copy_error", "api_status", "boundary_status",
+            "batch_capped", "cursor_msc_after", "cursor_occurrences_after",
+            "rows_persisted", "outcome",
+        ]
+        self.write_csv(run_dir / "tick_poll_metrics.csv", metric_headers, [[
+            "run-api-error", "1", "XAUUSD", "0", "1794816000000", "20000",
+            "false", "0", "0", "2026.11.16 08:00:00", "2026.11.16 08:00:00",
+            "2026.11.16 06:00:00", "2026.11.16 06:00:00",
+            "1000", "2000", "1000", "-1", "4806", "ERROR",
+            "NOT_APPLICABLE", "false", "0", "0", "0", "API_ERROR",
+        ]])
+        db = ingest.connect_database(self.root / "archive" / "index.sqlite3")
+        try:
+            archived, _, issues = ingest.process_run(run_dir, self.root / "archive", db, 0)
+            self.assertEqual(archived, 2)
+            self.assertGreaterEqual(issues, 1)
+            count = db.execute(
+                "SELECT COUNT(*) FROM run_quality_issues WHERE run_id=? AND issue_code='copyticks_api_error'",
+                ("DEMO|HFMarketsKE-Demo2|run-api-error",),
+            ).fetchone()[0]
+            self.assertEqual(count, 1)
+        finally:
+            db.close()
+
     def test_manifest_without_header_is_rejected(self) -> None:
         path = self.root / "manifest.csv"
         path.write_text("", encoding="utf-8")

@@ -639,7 +639,7 @@ def process_run(
     tick_set_complete = all(stable_files[path] is not None for path in tick_files)
     run_tick_issues: list[TickRunIssue] = []
     tick_paths_by_symbol: dict[str, set[str]] = {}
-    if tick_files and tick_set_complete:
+    if tick_set_complete:
         run_tick_issues, tick_paths_by_symbol = inspect_tick_run(
             run_dir, tick_files, stable_metric_files
         )
