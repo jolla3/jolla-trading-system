@@ -16,6 +16,7 @@ struct SymbolState
    string symbol;
    bool   selected;
    bool   cursor_initialized;
+   bool   cursor_stalled;
    long   last_tick_msc;
    int    last_tick_msc_occurrences;
    long   tick_sequence;
@@ -400,6 +401,8 @@ void CollectTicks(const int index)
 {
    string symbol=g_symbols[index].symbol;
    MqlTick current;
+   if(g_symbols[index].cursor_stalled) return;
+
    if(!SymbolInfoTick(symbol,current))
    {
       AppendEvent("SYMBOL_INFO_TICK_FAILED",symbol,
@@ -556,8 +559,11 @@ void CollectTicks(const int index)
       AppendEvent("TICK_BATCH_CAP_HIT",symbol,
                   StringFormat("returned=%d cap=%d; interval may be incomplete",copied,InpMaxTicksPerPoll));
       if(next_msc==old_msc && next_count==old_count)
+      {
+         g_symbols[index].cursor_stalled=true;
          AppendEvent("TICK_CURSOR_STALLED",symbol,
-                     "Batch cap produced no cursor progress; same-millisecond overflow cannot be paged safely");
+                     "Batch cap produced no cursor progress; symbol polling is paused to avoid duplicates or silent loss");
+      }
    }
 }
 
@@ -804,6 +810,7 @@ int OnInit()
       g_symbols[n].symbol=raw_symbols[i];
       g_symbols[n].selected=true;
       g_symbols[n].cursor_initialized=false;
+      g_symbols[n].cursor_stalled=false;
       g_symbols[n].last_tick_msc=0;
       g_symbols[n].last_tick_msc_occurrences=0;
       g_symbols[n].tick_sequence=0;
