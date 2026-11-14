@@ -21,9 +21,9 @@ The EA writes unique runs under:
 Common Files/JollaResearch/HFM/<DEMO-or-LIVE>/<server>/<run-id>/
 \`\`\`
 
-It has no order/position API. It records gaps, timer lag, CopyTicks errors, cap hits, cursor-overlap boundary mismatches, quote timestamps and server/GMT observations. A cursor that cannot progress safely after a capped same-millisecond batch is paused and marked, rather than silently duplicating or skipping ticks.
+It has no order/position API. It records gaps, timer lag, CopyTicks errors, cap hits, cursor-boundary mismatches, quote timestamps and server/GMT observations. TimeCurrent is recorded only as the last quote clock; TimeTradeServer is recorded separately as a calculated estimate, with its lag against the last quote. UTC must not be inferred from TimeCurrent during a closed session. A cursor that cannot progress safely after a capped same-millisecond batch is paused and marked, rather than silently duplicating or skipping ticks.
 
-Attach it to one chart in the intended Wine 10 MT5 terminal. Compile with that terminal's MetaEditor. **Do not enable terminal trade permissions for this collector.** Compile success is not runtime completeness proof. First run a short Demo test, inspect all files and events, then test Live only while terminal trade permission remains disabled. The code has not been compiled in this repository environment.
+Attach it to one chart in the intended Wine 10 MT5 terminal. The two configured symbols must already be selected in Market Watch; the EA does not call SymbolSelect or alter the user's Market Watch state. Compile with that terminal's MetaEditor. **Do not enable terminal trade permissions for this collector.** Compile success is not runtime completeness proof. First run a short Demo test, inspect all files and events, then test Live only while terminal trade permission remains disabled. The code has not been compiled in this repository environment.
 
 ## Python ingestor
 
