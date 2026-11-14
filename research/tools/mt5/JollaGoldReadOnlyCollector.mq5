@@ -14,7 +14,6 @@ input bool   InpRequireHFMCompany          = true;
 struct SymbolState
 {
    string symbol;
-   bool   selected;
    bool   cursor_initialized;
    bool   cursor_stalled;
    long   last_tick_msc;
@@ -213,7 +212,7 @@ void WriteSymbolSpecification(const string symbol,const string reason)
    if(h==INVALID_HANDLE) return;
 
    if(IsNewFile(h))
-      FileWrite(h,"observed_server_time","reason","symbol","description","path",
+      FileWrite(h,"observed_server_time_calculated","last_quote_server_time","reason","symbol","description","path",
                    "base_currency","profit_currency","margin_currency",
                    "digits","point","contract_size","tick_size","tick_value",
                    "tick_value_profit","tick_value_loss","volume_min","volume_max",
@@ -225,7 +224,7 @@ void WriteSymbolSpecification(const string symbol,const string reason)
 
    MqlTick tick;
    bool has_tick=SymbolInfoTick(symbol,tick);
-   FileWrite(h,ServerDateTime(TimeCurrent()),reason,symbol,
+   FileWrite(h,ServerDateTime(TimeTradeServer()),ServerDateTime(TimeCurrent()),reason,symbol,
              SymbolInfoString(symbol,SYMBOL_DESCRIPTION),
              SymbolInfoString(symbol,SYMBOL_PATH),
              SymbolInfoString(symbol,SYMBOL_CURRENCY_BASE),
@@ -682,12 +681,12 @@ void WriteFormingBarSnapshots()
          if(handle==INVALID_HANDLE) break;
          if(IsNewFile(handle))
             FileWrite(handle,"symbol","timeframe","bar_open_server_time",
-                      "sampled_server_time","open","high","low","close",
+                      "sampled_server_time_calculated","last_quote_server_time","open","high","low","close",
                       "tick_volume","real_volume","spread_points","status");
       }
 
       FileWrite(handle,g_bars[i].symbol,TimeframeName(g_bars[i].timeframe),
-                ServerDateTime(bar.time),ServerDateTime(TimeCurrent()),
+                ServerDateTime(bar.time),ServerDateTime(TimeTradeServer()),ServerDateTime(TimeCurrent()),
                 DoubleToString(bar.open,digits),DoubleToString(bar.high,digits),
                 DoubleToString(bar.low,digits),DoubleToString(bar.close,digits),
                 (long)bar.tick_volume,(long)bar.real_volume,(long)bar.spread,"forming_sample");
@@ -820,17 +819,16 @@ int OnInit()
       StringTrimRight(raw_symbols[i]);
       if(raw_symbols[i]=="") continue;
 
-      if(!SymbolSelect(raw_symbols[i],true))
+      if(!SymbolInfoInteger(raw_symbols[i],SYMBOL_SELECT))
       {
-         AppendEvent("SYMBOL_SELECT_FAILED",raw_symbols[i],
-                     "SymbolSelect failed: "+IntegerToString(GetLastError()));
+         AppendEvent("SYMBOL_NOT_IN_MARKET_WATCH",raw_symbols[i],
+                     "Collector will not change Market Watch selection; add the symbol manually, then restart.");
          continue;
       }
 
       int n=ArraySize(g_symbols);
       ArrayResize(g_symbols,n+1);
       g_symbols[n].symbol=raw_symbols[i];
-      g_symbols[n].selected=true;
       g_symbols[n].cursor_initialized=false;
       g_symbols[n].cursor_stalled=false;
       g_symbols[n].last_tick_msc=0;
@@ -926,8 +924,8 @@ void OnTimer()
    }
 
    if(g_poll_count%100==0)
-      PrintFormat("COLLECTOR_HEARTBEAT run=%s polls=%d server=%s",
-                  g_run_id,g_poll_count,ServerDateTime(TimeCurrent()));
+      PrintFormat("COLLECTOR_HEARTBEAT run=%s polls=%d server_calculated=%s",
+                  g_run_id,g_poll_count,ServerDateTime(TimeTradeServer()));
 }
 
 void OnDeinit(const int reason)
