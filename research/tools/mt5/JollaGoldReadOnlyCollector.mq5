@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.02"
+#property version   "1.03"
 #property description "Jolla HFM Gold Research Collector - READ ONLY. No trade or position APIs."
 
 input string InpSymbols                   = "XAUUSD,XAUUSD247";
@@ -7,7 +7,6 @@ input int    InpTimerMilliseconds          = 500;
 input int    InpInitialTickLookbackMinutes= 15;
 input int    InpMaxTicksPerPoll            = 20000;
 input int    InpBarRecoveryCount           = 500;
-input int    InpQuoteSnapshotSeconds       = 5;
 input int    InpClockSampleSeconds         = 5;
 input bool   InpRequireHFMCompany          = true;
 
@@ -751,6 +750,11 @@ int OnInit()
       Print("Invalid tick batch cap. Use 100..100000.");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(InpInitialTickLookbackMinutes<1 || InpInitialTickLookbackMinutes>240)
+   {
+      Print("Invalid initial tick lookback. Use 1..240 minutes.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
    if(InpBarRecoveryCount<10 || InpBarRecoveryCount>5000)
    {
       Print("Invalid bar recovery count. Use 10..5000.");
@@ -784,7 +788,7 @@ int OnInit()
               SafeName(g_server)+"\\"+g_run_id;
 
    AppendManifest("collector_name","JollaGoldReadOnlyCollector");
-   AppendManifest("collector_version","1.02");
+   AppendManifest("collector_version","1.03");
    AppendManifest("run_id",g_run_id);
    AppendManifest("account_mode",g_account_mode);
    AppendManifest("broker_company",g_company);
