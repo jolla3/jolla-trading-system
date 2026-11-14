@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Product Requirements Document
 
 **Status:** Proposed product baseline; implementation is blocked on the V29 forensic audit and architecture review.  
-**Version:** 0.3  
+**Version:** 0.4  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
@@ -396,6 +396,27 @@ A research-only collector may be built as a read-only MQL5 EA plus a local Pytho
 Raw files are append-only, partitioned by symbol/run and written under unique account-mode/server/run directories in MT5 Common Files. The ingestor validates schema/sequence, hashes and compresses closed chunks, and indexes manifests/quality events in SQLite. Login, account name, password, balance, equity, positions and order history are excluded. Server time is stored as broker time; UTC is derived only from contemporaneous verified offset observations. The collector records quote age, poll lag, copy errors, cursor-boundary mismatches, cap hits, gaps, session state and symbol-specification changes. It does not alter Market Watch selection: configured symbols must already be selected. TimeCurrent (last quote time) is distinct from TimeTradeServer (a terminal-calculated server-clock estimate); UTC remains unknown unless offset provenance is defensible.
 
 This tooling is Research authorization only. It does not grant Shadow, Demo execution or Live order authority, does not change terminal trade permissions, and does not bypass Gate 0 or the separate execution gates.
+
+
+#### Tick quality and recovery contract (collector v1.05)
+
+The raw CSV contract is append-only and backwards-compatible:
+
+- Existing tick columns remain unchanged. Collector v1.05 appends `boundary_status`, `copy_error`, `batch_returned_count`, `batch_fresh_count`, and `batch_capped` to each tick row. Values are repeated consistently for every row belonging to a `batch_sequence), including when that batch crosses an hourly file boundary.
+- `boundary_status` is one of `INITIAL_WINDOW`, `VERIFIED`, or `UNVERIFIED`. `INITIAL_WINDOW` means there was no earlier cursor to compare; `VERIFIED` means the previous millisecond/occurrence/signature boundary matched; `UNVERIFIED` means the boundary or returned ordering could not be established. It is not a claim that every historical row before the boundary was independently proven.
+- `copy_error` preserves the immediate `GetLastError()` result for the call. A non-zero value makes the batch incomplete even if some rows were returned and persisted. Such a batch is persisted as raw evidence, then its symbol cursor is paused without advancing.
+- `batch_returned_count` is the count returned by `CopyTicks()`; `batch_fresh_count` is the number of post-overlap observations selected for persistence; `batch_capped` is true when the returned count reaches the configured request cap. A cap is a pagination condition, not by itself proof of data loss: the next inclusive poll must resume from the persisted millisecond and occurrence count. A cap with no cursor progress pauses the symbol.
+- Collector v1.04 tick files without these appended columns remain readable. Their boundary quality is **legacy/unclassified**, not retroactively asserted to be verified.
+
+The existing `events.csv` columns remain and collector v1.05 appends `run_id`, `batch_sequence`, `interval_start_msc`, and `interval_end_msc`. Batch-specific events populate these fields; unrelated events leave them empty/zero. This makes an event linkable to the raw batch without relying on a prose-only detail string.
+
+Every `CopyTicks()` invocation, including empty and error returns, produces one row in `tick_poll_metrics.csv`. Its columns are: `run_id`, `poll_sequence`, `symbol`, `batch_sequence`, `requested_from_msc`, `requested_count`, `cursor_initialized_before`, `cursor_msc_before`, `cursor_occurrences_before`, `call_started_server_time_calculated`, `call_finished_server_time_calculated`, `call_started_gmt_time`, `call_finished_gmt_time`, `started_monotonic_us`, `finished_monotonic_us`, `duration_us`, `returned_count`, `copy_error`, `api_status`, `boundary_status`, `batch_capped`, `cursor_msc_after`, `cursor_occurrences_after`, `rows_persisted`, and `outcome`. Monotonic values measure the call duration; wall-clock fields retain their existing calculated/server/GMT semantics and are not UTC proof.
+
+Python run-level validation groups all tick chunks by run and symbol, in chronological filename/row order, and checks sequence continuity across hourly boundaries. It also checks that repeated batch metadata is consistent and that a batch marked `UNVERIFIED` or with a non-zero copy error is not promoted to valid market input. Run-level findings are persisted in SQLite separately from per-file findings. While any tick file in a run is still changing, cross-file continuity is pending rather than prematurely declared complete.
+
+Bar history recovery is retryable independently of candle transitions. A failed/empty/unsynchronized initial `CopyRates()` attempt remains pending and is retried after a five-second backoff. A partial response while `SERIES_SYNCHRONIZED` is false is recorded as a quality event and is not promoted as completed-bar history. Once synchronized, fewer than the requested 500 bars is recorded as the available-history limit rather than retried forever.
+
+These fields are raw-ingestion provenance. The market-state schema remains `xauusd.market-state.v1`: its `data_quality` and tick-summary quality must prevent unverified/partial observations from being represented as fully valid. No snapshot builder or Qwen input may silently ignore run-level quality issues.
 
 ### Market-state schema
 

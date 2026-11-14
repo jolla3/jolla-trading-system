@@ -725,6 +725,18 @@ Key failure cases are timer/NewTick coalescing, CopyTicks synchronization stalls
 
 Kafka, Redis, Postgres, vector databases, cloud feeds, dashboards, multi-agent debate, tick-level LLM inference, collecting every matching symbol and paid data providers are overkill until a measured gap exists. No live execution, account permission changes, strategy direction rules, risk limits or changes to V29 are part of this collector.
 
+### 14.10 Collector raw-data quality contract
+
+Collector v1.05 keeps the v1.04 tick columns and appends `boundary_status`, `copy_error`, `batch_returned_count`, `batch_fresh_count` and `batch_capped`. Boundary status is `INITIAL_WINDOW`, `VERIFIED` or `UNVERIFIED`; nonzero CopyTicks errors are separately retained and make the batch incomplete. Unverified/partial batches are preserved as raw observations but the per-symbol cursor is paused without advancing. A batch cap is pagination, not automatic proof of loss; the inclusive cursor and same-millisecond occurrence count must resume the next request. Legacy v1.04 files remain ingestible as legacy/unclassified.
+
+Every CopyTicks call writes one `tick_poll_metrics.csv` row with request/cursor context, calculated server and GMT call boundaries, monotonic duration, return count, error, boundary/API status, cap flag, cursor before/after and persistence outcome. Batch-related `events.csv` rows append run ID, batch sequence and affected interval timestamps so they can be joined to raw ticks and metrics.
+
+The Python ingestor waits until all tick files in the run are stable before cross-file validation. It validates strict run/symbol tick-sequence continuity across chronological hourly chunks, monotonic timestamps and consistent metadata when one batch spans multiple files. Unverified batches, CopyTicks errors and run-level sequence defects are stored in SQLite quality records; all archived tick chunks for an affected symbol are degraded. No affected data may be admitted as fully valid model input.
+
+Completed-bar recovery has independent pending state and a five-second retry backoff. CopyRates partial data while the timeseries is not synchronized is not promoted as completed bars; it creates an explicit quality event and is retried. A synchronized response shorter than the configured recovery count is recorded as the available-history limit.
+
+The JSON market-state schema remains v1. The ingestion contract is deliberately more detailed than the model packet: raw provenance and run-level findings must be resolved into explicit data-quality state before any snapshot is built. Collector compile success remains separate from runtime completeness and Demo acceptance.
+
 ### 14.9 Research implementation boundary
 
 A research-only MQL5 EA, local Python ingestor, schema validator and offline benchmark harness may be implemented under the research tree. Their code must be source-reviewed, compiled by the user's Wine 10 MetaEditor and tested for restart/gap/batch/overlap behaviour. Compilation alone is not proof of completeness. This work does not advance Demo execution or Live authorization gates and cannot submit, modify or close a trade.

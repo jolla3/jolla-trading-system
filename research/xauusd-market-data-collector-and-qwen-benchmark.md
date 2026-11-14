@@ -1,7 +1,7 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
 **Status:** Research-only design baseline. No broker execution capability.
-**Version:** 0.1
+**Version:** 0.2
 **Branch:** work/xauusd-market-pipeline-20261114
 **Date:** 2026-11-14
 **Scope:** HFM MT5 Live/Demo read-only collection, gold market-state design, Qwen benchmark preparation.
@@ -126,6 +126,20 @@ The collector must verify each symbol exists, has a valid current Bid/Ask and a 
 
 No alias is accepted because its name looks familiar. Each symbol receives a versioned contract fingerprint covering description/path, currencies, contract size, tick size/value, digits/point, volume bounds/step/limit, calculation/trade/execution/filling modes, stop/freeze levels, swaps and quote/trading sessions. A changed fingerprint creates a new specification version and invalidates assumptions that depend on the prior contract.
 
+### 3.7 Raw tick-quality and poll-metrics contract
+
+Collector v1.05 retains all v1.04 tick columns and appends `boundary_status`, `copy_error`, `batch_returned_count`, `batch_fresh_count`, and `batch_capped`. `boundary_status` is `INITIAL_WINDOW`, `VERIFIED`, or `UNVERIFIED`. The first value means no prior cursor existed; it is not a retroactive continuity claim. `VERIFIED` requires the inclusive previous-millisecond occurrence count and final tick signature to match. `UNVERIFIED` means overlap, returned order, or tick timestamp could not be established. A non-zero `copy_error` independently means the call may have returned partial data. These fields are repeated on every fresh row from the batch, even if the batch writes into multiple hourly chunks.
+
+An unverified/partial batch is not discarded: every successfully persisted raw observation is retained and labelled. After persistence, the symbol cursor is paused without advancing. This avoids a subsequent poll writing the same unverified observations again. A capped batch is a pagination boundary; it may continue only when the returned prefix is persisted and the cursor advances safely using the final millisecond plus occurrence count. If the cap does not make cursor progress, the symbol pauses. A batch's metadata must be identical across all hourly files it spans.
+
+The existing `events.csv` fields remain; v1.05 appends `run_id`, `batch_sequence`, `interval_start_msc`, and `interval_end_msc`. Batch-related quality events populate those identifiers. Every invocation of `CopyTicks()`, including no-data and error returns, emits a `tick_poll_metrics.csv` row with request parameters, cursor-before/after, call start/end server-calculated and GMT times, monotonic microsecond start/end/duration, returned count, error, API status, boundary status, cap state, rows persisted, and outcome.
+
+The Python ingestor performs cross-file validation only after every tick chunk in the run is stable. It checks that tick sequence numbers are strictly consecutive across chronological hourly chunks for each symbol, timestamps never move backwards, and repeated batch metadata remains consistent when a batch crosses files. It persists run-level issues separately in SQLite and degrades archived tick chunks for an affected symbol. A batch marked `UNVERIFIED` or with a non-zero CopyTicks error cannot be admitted as fully valid input. v1.04 files without v1.05 fields remain ingestible as legacy/unclassified; absence of new fields is not silently rewritten into a verified status.
+
+For bar recovery, the EA keeps independent history-ready/retry state per symbol/timeframe. A failed, empty or unsynchronized `CopyRates()` call remains pending and is retried with a five-second backoff, even if no new candle has opened. A partial CopyRates response while `SERIES_SYNCHRONIZED` is false is recorded but not promoted as completed-bar history. Once synchronized, a result shorter than the requested recovery count is recorded as the currently available history limit.
+
+These are raw ingestion rules. The market-state packet stays `xauusd.market-state.v1`; any future snapshot builder must convert run/chunk quality findings into explicit incomplete/invalid quality state rather than passing unverified observations through as ordinary ticks.
+
 ## 4. Market-state schema
 
 ### 4.1 Envelope
@@ -247,7 +261,9 @@ Keep development, validation and final chronological holdout by date/regime, not
 - [ ] Run first on Demo2; compare counts against the already captured bounded audit.
 - [ ] Run a short Live read-only capture only after Demo tests pass; do not enable terminal trade permissions.
 - [ ] Force terminal restart and connection interruption; confirm new run IDs, gap events and no overwrite.
-- [ ] Verify cursor overlap, same-millisecond handling, batch cap, file integrity, sequence continuity and restart gaps.
+- [ ] Verify cursor overlap, same-millisecond handling, batch cap, per-call metrics, per-row boundary/error metadata, cross-hour sequence continuity and restart gaps.
+- [ ] Force overlap mismatch with fresh rows and a partial CopyTicks error; verify raw rows are retained, linked to batch/interval events, and the cursor does not advance.
+- [ ] Force failed/unsynchronized CopyRates on initial load and candle transition; verify five-second retry and no premature history-ready state.
 - [ ] Observe synchronized XAUUSD/XAUUSD247 windows during overlapping weekday sessions and separate weekend sessions.
 
 Acceptance: raw tick/bar chunks are append-only, timestamp provenance is retained, every incomplete interval is flagged, and Demo/Live/run outputs cannot overwrite each other.
