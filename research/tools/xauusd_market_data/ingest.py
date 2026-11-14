@@ -272,7 +272,8 @@ def connect_database(path: Path) -> sqlite3.Connection:
             source_sha256 TEXT NOT NULL,
             row_fingerprint TEXT NOT NULL,
             row_number INTEGER NOT NULL,
-            capture_server_time TEXT,
+            capture_server_time_calculated TEXT,
+            last_quote_server_time TEXT,
             code TEXT,
             symbol TEXT,
             detail TEXT,
@@ -350,13 +351,13 @@ def insert_quality_events(
         db.execute(
             """
             INSERT OR IGNORE INTO quality_events
-            (run_id, source_sha256, row_fingerprint, row_number, capture_server_time, code, symbol, detail)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (run_id, source_sha256, row_fingerprint, row_number, capture_server_time_calculated, last_quote_server_time, code, symbol, detail)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id, source_hash,
                 hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest(),
-                row_number, row.get("capture_server_time_calculated"),
+                row_number, row.get("capture_server_time_calculated"), row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
             ),
         )
