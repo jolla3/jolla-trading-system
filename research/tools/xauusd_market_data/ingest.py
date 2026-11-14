@@ -226,7 +226,7 @@ def connect_database(path: Path) -> sqlite3.Connection:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             run_id TEXT NOT NULL REFERENCES runs(run_id),
             source_sha256 TEXT NOT NULL,
-            observed_server_time TEXT,
+            observed_server_time_calculated TEXT,
             reason TEXT,
             symbol TEXT,
             spec_fingerprint TEXT,
@@ -297,7 +297,7 @@ def insert_symbol_specs(
         db.execute(
             """
             INSERT OR IGNORE INTO symbol_specs
-            (run_id, source_sha256, observed_server_time, reason, symbol, spec_fingerprint, row_json)
+            (run_id, source_sha256, observed_server_time_calculated, reason, symbol, spec_fingerprint, row_json)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
@@ -324,7 +324,7 @@ def insert_quality_events(
             (
                 run_id, source_hash,
                 hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest(),
-                row_number, row.get("capture_server_time"),
+                row_number, row.get("capture_server_time_calculated"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
             ),
         )
