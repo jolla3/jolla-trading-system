@@ -128,10 +128,19 @@ void AppendEvent(const string code,const string symbol,const string detail)
    int h=OpenAppendCsv(path);
    if(h==INVALID_HANDLE) return;
    if(IsNewFile(h))
-      FileWrite(h,"capture_server_time","capture_gmt_time","capture_local_time",
-                  "poll_sequence","code","symbol","detail");
-   FileWrite(h,ServerDateTime(TimeCurrent()),ServerDateTime(TimeGMT()),
-             ServerDateTime(TimeLocal()),(long)g_poll_count,code,symbol,detail);
+      FileWrite(h,"capture_server_time_calculated","last_quote_server_time",
+                  "capture_gmt_time","capture_local_time","calculated_server_minus_gmt_seconds",
+                  "last_quote_lag_ms","clock_quality","poll_sequence","code","symbol","detail");
+   datetime server_calculated=TimeTradeServer();
+   datetime last_quote_server=TimeCurrent();
+   datetime capture_gmt=TimeGMT();
+   datetime capture_local=TimeLocal();
+   long offset_calculated=(long)server_calculated-(long)capture_gmt;
+   long quote_lag_ms=((long)server_calculated-(long)last_quote_server)*1000;
+   string clock_quality=(MathAbs(quote_lag_ms)<=5000?"fresh_quote_crosscheck":"calculated_only");
+   FileWrite(h,ServerDateTime(server_calculated),ServerDateTime(last_quote_server),
+             ServerDateTime(capture_gmt),ServerDateTime(capture_local),offset_calculated,
+             quote_lag_ms,clock_quality,(long)g_poll_count,code,symbol,detail);
    FileFlush(h);
    FileClose(h);
    PrintFormat("COLLECTOR_EVENT code=%s symbol=%s detail=%s",code,symbol,detail);
@@ -151,23 +160,26 @@ void AppendManifest(const string key,const string value)
 
 void WriteClockSample()
 {
-   datetime server_time=TimeCurrent();
-   datetime trade_server_time=TimeTradeServer();
+   datetime last_quote_server=TimeCurrent();
+   datetime server_calculated=TimeTradeServer();
    datetime gmt_time=TimeGMT();
    datetime local_time=TimeLocal();
-   long offset=(long)server_time-(long)gmt_time;
+   long calculated_offset=(long)server_calculated-(long)gmt_time;
+   long quote_lag_ms=((long)server_calculated-(long)last_quote_server)*1000;
+   string clock_quality=(MathAbs(quote_lag_ms)<=5000?"fresh_quote_crosscheck":"calculated_only");
 
    string path=g_root_dir+"\\clock_samples.csv";
    int h=OpenAppendCsv(path);
    if(h!=INVALID_HANDLE)
    {
       if(IsNewFile(h))
-         FileWrite(h,"poll_sequence","server_time_current","server_time_calculated",
-                      "gmt_time","local_time","server_minus_gmt_seconds",
+         FileWrite(h,"poll_sequence","server_time_calculated","last_quote_server_time",
+                      "gmt_time","local_time","calculated_server_minus_gmt_seconds",
+                      "last_quote_lag_ms","clock_quality",
                       "terminal_connected","terminal_trade_allowed");
-      FileWrite(h,(long)g_poll_count,ServerDateTime(server_time),
-                ServerDateTime(trade_server_time),ServerDateTime(gmt_time),
-                ServerDateTime(local_time),offset,
+      FileWrite(h,(long)g_poll_count,ServerDateTime(server_calculated),
+                ServerDateTime(last_quote_server),ServerDateTime(gmt_time),
+                ServerDateTime(local_time),calculated_offset,quote_lag_ms,clock_quality,
                 (bool)TerminalInfoInteger(TERMINAL_CONNECTED),
                 (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED));
       FileFlush(h);
@@ -292,17 +304,20 @@ void WriteQuoteSnapshot(const int index)
    string symbol=g_symbols[index].symbol;
    MqlTick tick;
    bool ok=SymbolInfoTick(symbol,tick);
-   datetime server_now=TimeCurrent();
+   datetime server_calculated=TimeTradeServer();
+   datetime last_quote_server=TimeCurrent();
    datetime gmt_now=TimeGMT();
    datetime local_now=TimeLocal();
-   long offset=(long)server_now-(long)gmt_now;
+   long calculated_offset=(long)server_calculated-(long)gmt_now;
+   long quote_lag_ms=((long)server_calculated-(long)last_quote_server)*1000;
+   string clock_quality=(MathAbs(quote_lag_ms)<=5000?"fresh_quote_crosscheck":"calculated_only");
    long age_ms=-1;
    double spread=0.0;
    string status="missing";
 
    if(ok && tick.time>0 && tick.bid>0 && tick.ask>=tick.bid)
    {
-      age_ms=((long)server_now-(long)tick.time)*1000;
+      age_ms=((long)server_calculated-(long)tick.time)*1000;
       spread=tick.ask-tick.bid;
       status=(age_ms<0?"future_tick":"quote_observed");
    }
@@ -310,12 +325,14 @@ void WriteQuoteSnapshot(const int index)
    int h=OpenAppendCsv(path);
    if(h==INVALID_HANDLE) return;
    if(IsNewFile(h))
-      FileWrite(h,"poll_sequence","symbol","capture_server_time","capture_gmt_time",
-                   "capture_local_time","server_minus_gmt_seconds","tick_time_server",
-                   "tick_time_msc_server","quote_age_ms","bid","ask","spread_price",
-                   "last","volume","volume_real","tick_flags","status");
-   FileWrite(h,(long)g_poll_count,symbol,ServerDateTime(server_now),
-             ServerDateTime(gmt_now),ServerDateTime(local_now),offset,
+      FileWrite(h,"poll_sequence","symbol","capture_server_time_calculated",
+                   "last_quote_server_time","capture_gmt_time","capture_local_time",
+                   "calculated_server_minus_gmt_seconds","last_quote_lag_ms","clock_quality",
+                   "tick_time_server","tick_time_msc_server","quote_age_calculated_ms",
+                   "bid","ask","spread_price","last","volume","volume_real","tick_flags","status");
+   FileWrite(h,(long)g_poll_count,symbol,ServerDateTime(server_calculated),
+             ServerDateTime(last_quote_server),ServerDateTime(gmt_now),
+             ServerDateTime(local_now),calculated_offset,quote_lag_ms,clock_quality,
              ok?ServerDateTime(tick.time):"",
              ok?(long)tick.time_msc:0,age_ms,
              ok?DoubleToString(tick.bid,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"",
@@ -339,10 +356,13 @@ void WriteTickBatch(const int index,MqlTick &ticks[],const int count,
    int handle=INVALID_HANDLE;
    string active_key="";
    int written=0;
-   datetime receive_server=TimeCurrent();
+   datetime receive_server_calculated=TimeTradeServer();
+   datetime last_quote_server=TimeCurrent();
    datetime receive_gmt=TimeGMT();
    datetime receive_local=TimeLocal();
-   long offset=(long)receive_server-(long)receive_gmt;
+   long offset_calculated=(long)receive_server_calculated-(long)receive_gmt;
+   long quote_lag_ms=((long)receive_server_calculated-(long)last_quote_server)*1000;
+   string clock_quality=(MathAbs(quote_lag_ms)<=5000?"fresh_quote_crosscheck":"calculated_only");
 
    for(int i=0;i<count;i++)
    {
@@ -368,20 +388,22 @@ void WriteTickBatch(const int index,MqlTick &ticks[],const int count,
          if(handle!=INVALID_HANDLE && IsNewFile(handle))
             FileWrite(handle,"symbol","run_id","batch_sequence","tick_sequence",
                       "tick_time_server","tick_time_msc_server",
-                      "receive_server_time","receive_gmt_time","receive_local_time",
-                      "server_minus_gmt_seconds_at_receive",
-                      "tick_age_server_ms_at_receive","flags","bid","ask","last",
+                      "receive_server_time_calculated","last_quote_server_time",
+                      "receive_gmt_time","receive_local_time",
+                      "calculated_server_minus_gmt_seconds","last_quote_lag_ms","clock_quality",
+                      "tick_age_calculated_server_ms","flags","bid","ask","last",
                       "volume","volume_real");
       }
 
       if(handle==INVALID_HANDLE) continue;
-      long age_ms=((long)receive_server-(long)tick.time)*1000;
+      long age_ms=((long)receive_server_calculated-(long)tick.time)*1000;
       g_symbols[index].tick_sequence++;
       FileWrite(handle,symbol,g_run_id,(long)batch_sequence,
                 g_symbols[index].tick_sequence,
                 ServerDateTime(tick_time),(long)tick.time_msc,
-                ServerDateTime(receive_server),ServerDateTime(receive_gmt),
-                ServerDateTime(receive_local),offset,age_ms,(long)tick.flags,
+                ServerDateTime(receive_server_calculated),ServerDateTime(last_quote_server),
+                ServerDateTime(receive_gmt),ServerDateTime(receive_local),
+                offset_calculated,quote_lag_ms,clock_quality,age_ms,(long)tick.flags,
                 DoubleToString(tick.bid,digits),DoubleToString(tick.ask,digits),
                 DoubleToString(tick.last,digits),(long)tick.volume,
                 DoubleToString(tick.volume_real,8));
@@ -852,7 +874,8 @@ int OnInit()
    g_initialized=true;
    g_last_timer_ms=GetTickCount();
    AppendManifest("run_status","RUNNING");
-   AppendManifest("start_server_time",ServerDateTime(TimeCurrent()));
+   AppendManifest("start_server_time_calculated",ServerDateTime(TimeTradeServer()));
+   AppendManifest("start_last_quote_server_time",ServerDateTime(TimeCurrent()));
    AppendManifest("start_gmt_time",ServerDateTime(TimeGMT()));
    PrintFormat("READ-ONLY gold collector started. Run=%s Symbols=%d Timer=%dms. No trade APIs are used.",
                g_run_id,active,InpTimerMilliseconds);
@@ -914,7 +937,8 @@ void OnDeinit(const int reason)
       EventKillTimer();
       AppendManifest("run_status","STOPPED");
       AppendManifest("stop_reason",IntegerToString(reason));
-      AppendManifest("stop_server_time",ServerDateTime(TimeCurrent()));
+      AppendManifest("stop_server_time_calculated",ServerDateTime(TimeTradeServer()));
+      AppendManifest("stop_last_quote_server_time",ServerDateTime(TimeCurrent()));
       AppendManifest("stop_gmt_time",ServerDateTime(TimeGMT()));
       AppendManifest("poll_count",IntegerToString(g_poll_count));
       AppendManifest("deinit_local_time",ServerDateTime(TimeLocal()));
