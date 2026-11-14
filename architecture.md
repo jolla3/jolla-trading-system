@@ -672,6 +672,8 @@ The two spreads in the one-time capture were not synchronized: XAUUSD's last quo
 
 ### 14.2 Collection topology
 
+The EA requires the configured symbols to already be selected in Market Watch. It does not call SymbolSelect and therefore does not alter Market Watch state. Missing/unselected symbols are recorded and skipped; the operator may select them manually before restarting the collector.
+
 The intended research flow is:
 
 MT5 read-only EA  
@@ -689,13 +691,13 @@ Use a 500 ms initial OnTimer interval and per-symbol CopyTicks with COPY_TICKS_A
 
 CopyTicks may synchronize local tick history and wait. Record call duration, returned count, GetLastError, poll start/end, timer lag and synchronization status. A batch equal to the configured maximum is potentially incomplete. Warm-up/synchronization is a distinct state and is excluded from clean measurement windows.
 
-MqlTick.time_msc is not a unique identifier. Persist the last exported millisecond and occurrence count, query inclusively from that millisecond, validate the returned overlap prefix, and skip only the already-emitted occurrences at that exact timestamp. Do not deduplicate by timestamp or identical Bid/Ask. If the overlap does not match, the cursor stalls, or a same-millisecond batch cannot be paged past its cap, emit a quality event and mark the interval incomplete.
+MqlTick.time_msc is not a unique identifier. Persist the last exported millisecond, occurrence count and full-field signature of the final previously emitted occurrence at that millisecond. Query inclusively from that millisecond, skip only the already-emitted occurrence count and compare that final occurrence as a cursor-boundary check. This is not a cryptographic verification of every earlier overlap row. Do not deduplicate by timestamp or identical Bid/Ask. If the boundary is missing/mismatched, the cursor stalls, or a same-millisecond batch cannot be paged past its cap, emit a quality event and mark the interval incomplete. If a same-millisecond cap is unrecoverable, pause that symbol for the remainder of the run rather than repeatedly writing duplicates.
 
 ### 14.4 Bars and time alignment
 
 Collect M1/M5/M15/H1/H4. Keep completed bars and the current forming bar separate. Preserve OHLC, tick_volume, real_volume, spread and raw bar-open server time. A bounded recovery query after restart can backfill available completed bars; any remaining gap is explicit.
 
-Store TimeCurrent, TimeTradeServer, TimeGMT, local time and server-minus-GMT offset observations. TimeCurrent is the last known quote time from the Market Watch set; TimeTradeServer is calculated by the terminal and depends on local machine time; TimeGMT depends on the computer timezone configuration. Preserve their raw values and source semantics. Do not convert old bars/ticks with one current offset. Each UTC estimate references a contemporaneous offset observation; when historical offset/DST mapping is unavailable, UTC is null and broker/server time remains authoritative.
+Store TimeCurrent (last known Market Watch quote time), TimeTradeServer (terminal-calculated server-clock estimate), TimeGMT and local time. TimeTradeServer depends on local machine clock settings; TimeGMT depends on local timezone configuration. Preserve both raw values, the calculated TimeTradeServer-TimeGMT offset estimate, and the lag between the calculated server clock and TimeCurrent. Label the offset calculated_only unless a recent quote provides a close cross-check; that cross-check is not proof of the offset for historical data. Do not convert old bars/ticks with one current offset. Each UTC estimate references a contemporaneous defensible offset observation; when historical offset/DST mapping is unavailable, UTC is null and broker/server time remains authoritative.
 
 Quote age is evaluated in the context of quote sessions. A closed market with no new tick is not automatically stale. Preserve raw SymbolInfoSessionQuote/Trade results, including zero/zero rows, and empirically reconcile them against observed quotes. Do not infer continuous weekend trading from the string XAUUSD247.
 
