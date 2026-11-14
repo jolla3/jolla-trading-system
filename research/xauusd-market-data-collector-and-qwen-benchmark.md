@@ -102,6 +102,8 @@ The EA writes append-only CSV chunks under a unique run path in the MT5 Common F
 
 `JollaResearch/HFM/<DEMO-or-LIVE>/<server>/<run-id>/`
 
+Every CSV must be emitted as UTF-8 with an explicit schema header row. The MQL5 writer must request `FILE_ANSI` with `CP_UTF8`; relying on the default Unicode mode creates UTF-16 files that the current UTF-8 ingestor cannot read. Header detection must also recognize a new file that contains only an encoding BOM. Headerless or malformed files are quality failures; the ingestor must not consume the first data record as column names.
+
 The run ID prevents a Live run from overwriting Demo evidence. Account login, account name, password, balance, equity, positions and order history are not exported. Account mode, server, broker company, account currency, margin mode, leverage and terminal permissions may be recorded for provenance.
 
 Files are partitioned by symbol, record type and broker/server date/hour. A manifest records schema version, run ID, collector build, configured symbols/timeframes, server clock observations, file sequence, record counts, dropped/overflow indicators, close status and SHA-256 when the host ingestor finalizes a chunk. A collector restart creates a new run ID. No raw file is overwritten.
