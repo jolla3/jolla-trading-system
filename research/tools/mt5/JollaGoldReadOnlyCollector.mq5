@@ -486,7 +486,8 @@ void CollectTicks(const int index)
    }
 
    ulong from_msc=0;
-   if(!g_symbols[index].cursor_initialized)
+   bool initializing_cursor=!g_symbols[index].cursor_initialized;
+   if(initializing_cursor)
    {
       long anchor=(current.time_msc>0?current.time_msc:((long)current.time*1000));
       if(anchor<=0)
@@ -498,10 +499,6 @@ void CollectTicks(const int index)
       long start_msc=anchor-lookback;
       if(start_msc<1) start_msc=1;
       from_msc=(ulong)start_msc;
-      g_symbols[index].last_tick_msc=0;
-      g_symbols[index].last_tick_msc_occurrences=0;
-      g_symbols[index].last_tick_signature="";
-      g_symbols[index].cursor_initialized=true;
    }
    else
    {
@@ -526,7 +523,17 @@ void CollectTicks(const int index)
       if(copy_error!=0)
          AppendEvent("COPY_TICKS_EMPTY_WITH_ERROR",symbol,
                      "CopyTicks returned zero; error="+IntegerToString(copy_error));
+      else if(initializing_cursor)
+         AppendEvent("TICK_CURSOR_WARMING",symbol,
+                     "Initial lookback returned no rows; retrying the same bounded window");
       return;
+   }
+   if(initializing_cursor)
+   {
+      g_symbols[index].cursor_initialized=true;
+      g_symbols[index].last_tick_msc=0;
+      g_symbols[index].last_tick_msc_occurrences=0;
+      g_symbols[index].last_tick_signature="";
    }
    if(copy_error!=0)
       AppendEvent("COPY_TICKS_PARTIAL_ERROR",symbol,
