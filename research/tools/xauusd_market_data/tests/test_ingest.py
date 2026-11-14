@@ -93,7 +93,7 @@ class IngestTests(unittest.TestCase):
                 ["server", "HFMarketsKE-Live2"],
                 ["broker_company", "HFM Investments Ltd"],
                 ["account_currency", "KES"],
-                ["collector_version", "1.01"],
+                ["collector_version", "1.03"],
                 ["run_status", "STOPPED"],
             ],
         )
@@ -112,7 +112,7 @@ class IngestTests(unittest.TestCase):
             ["capture_server_time_calculated", "last_quote_server_time", "capture_gmt_time", "capture_local_time", "calculated_server_minus_gmt_seconds", "last_quote_lag_ms", "clock_quality", "poll_sequence", "code", "symbol", "detail"],
             [
                 ["2026.11.16 08:00:00", "2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "7200", "0", "fresh_quote_crosscheck", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
-                ["2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
+                ["2026.11.16 08:00:00", "2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "7200", "0", "fresh_quote_crosscheck", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
             ],
         )
         original_files = {p: p.read_bytes() for p in run_dir.rglob("*.csv")}
