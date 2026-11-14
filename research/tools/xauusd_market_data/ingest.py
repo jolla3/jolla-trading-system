@@ -478,7 +478,7 @@ def main() -> int:
 
                 assert db is not None
                 archived, skipped, issues = process_run(
-                    run_dir, source_root, archive_root, db, args.settle_seconds
+                    run_dir, archive_root, db, args.settle_seconds
                 )
                 total_archived += archived
                 total_skipped += skipped
