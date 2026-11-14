@@ -695,12 +695,12 @@ void WriteCompletedBars(const int bar_index)
       return;
    }
    if(copied==0) return;
-   if(copied<InpBarRecoveryCount)
-      AppendEvent("BAR_HISTORY_PARTIAL",symbol+"_"+TimeframeName(timeframe),
-                  StringFormat("requested=%d copied=%d; available history may be shorter or synchronization incomplete",
-                               InpBarRecoveryCount,copied));
 
    bool seed=(g_bars[bar_index].last_completed_bar_open==0);
+   if(seed && copied<InpBarRecoveryCount)
+      AppendEvent("BAR_HISTORY_PARTIAL",symbol+"_"+TimeframeName(timeframe),
+                  StringFormat("requested=%d copied=%d; initial available history may be shorter or synchronization incomplete",
+                               InpBarRecoveryCount,copied));
    int written=0;
    for(int i=0;i<copied;i++)
    {
