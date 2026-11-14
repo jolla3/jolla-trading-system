@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import csv
+import gzip
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import ingest
+
+
+class IngestTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def write_csv(self, path: Path, headers: list[str], rows: list[list[str]]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(headers)
+            writer.writerows(rows)
+
+    def test_tick_inspector_allows_same_millisecond_occurrences(self) -> None:
+        path = self.root / "ticks_XAUUSD_20261116_0800.csv"
+        self.write_csv(
+            path,
+            ["symbol", "run_id", "batch_sequence", "tick_sequence",
+             "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"],
+            [
+                ["XAUUSD", "r1", "1", "1", "2026.11.16 08:00:00", "1794816000000", "3", "4000.00", "4000.10"],
+                ["XAUUSD", "r1", "1", "2", "2026.11.16 08:00:00", "1794816000000", "2", "4000.01", "4000.10"],
+                ["XAUUSD", "r1", "2", "3", "2026.11.16 08:00:00", "1794816000001", "1", "4000.02", "4000.10"],
+            ],
+        )
+        result = ingest.inspect_csv(path)
+        self.assertEqual(result.row_count, 3)
+        self.assertEqual(result.issues, ())
+        self.assertEqual(result.symbols, ("XAUUSD",))
+
+    def test_tick_inspector_flags_backwards_time_and_sequence(self) -> None:
+        path = self.root / "ticks_XAUUSD_20261116_0800.csv"
+        self.write_csv(
+            path,
+            ["symbol", "run_id", "batch_sequence", "tick_sequence",
+             "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"],
+            [
+                ["XAUUSD", "r1", "1", "2", "2026.11.16 08:00:00", "1794816000001", "3", "4000.00", "4000.10"],
+                ["XAUUSD", "r1", "1", "1", "2026.11.16 08:00:00", "1794816000000", "2", "4000.01", "4000.10"],
+            ],
+        )
+        result = ingest.inspect_csv(path)
+        self.assertIn("non_increasing_tick_sequence:3", result.issues)
+        self.assertIn("tick_time_went_backwards:3", result.issues)
+
+    def test_gzip_copy_preserves_source_and_bytes(self) -> None:
+        source = self.root / "source.csv"
+        source.write_bytes(b"header,value\nx,1\n")
+        destination = self.root / "archive" / "source.csv.gz"
+        result = ingest.gzip_copy_immutable(source, destination)
+        self.assertIsNotNone(result)
+        digest, size = result
+        self.assertEqual(size, source.stat().st_size)
+        with gzip.open(destination, "rb") as stream:
+            self.assertEqual(stream.read(), source.read_bytes())
+        self.assertEqual(source.read_bytes(), b"header,value\nx,1\n")
+        self.assertEqual(digest, ingest.sha256_file(source))
+
+    def test_archive_path_isolated_by_mode_and_server(self) -> None:
+        relative = Path("ticks_XAUUSD_20261116_0800.csv")
+        a = ingest.relative_archive_path("DEMO", "HFMarketsKE-Demo2", "run-1", relative, "a" * 64)
+        b = ingest.relative_archive_path("LIVE", "HFMarketsKE-Live2", "run-1", relative, "a" * 64)
+        c = ingest.relative_archive_path("LIVE", "HFMarketsKE-Live2", "run-1", relative, "b" * 64)
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(b, c)
+        self.assertIn("DEMO", str(a))
+        self.assertIn("LIVE", str(b))
+
+    def test_process_run_indexes_live_files_without_mutating_source(self) -> None:
+        source_root = self.root / "mt5-common" / "JollaResearch" / "HFM"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "run-1"
+        self.write_csv(
+            run_dir / "manifest.csv",
+            ["field", "value"],
+            [
+                ["run_id", "run-1"],
+                ["account_mode", "LIVE"],
+                ["server", "HFMarketsKE-Live2"],
+                ["broker_company", "HFM Investments Ltd"],
+                ["account_currency", "KES"],
+                ["collector_version", "1.01"],
+                ["run_status", "STOPPED"],
+            ],
+        )
+        self.write_csv(
+            run_dir / "symbols.csv",
+            ["observed_server_time", "reason", "symbol", "trade_mode", "spec_fingerprint"],
+            [["2026.11.16 08:00:00", "RUN_START", "XAUUSD", "SYMBOL_TRADE_MODE_FULL", "f" * 64]],
+        )
+        self.write_csv(
+            run_dir / "sessions.csv",
+            ["symbol", "session_type", "day", "from_seconds_after_midnight", "to_seconds_after_midnight"],
+            [["XAUUSD", "QUOTE", "MONDAY", "3600", "86340"]],
+        )
+        self.write_csv(
+            run_dir / "events.csv",
+            ["capture_server_time", "capture_gmt_time", "capture_local_time", "poll_sequence", "code", "symbol", "detail"],
+            [
+                ["2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
+                ["2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
+            ],
+        )
+        original_files = {p: p.read_bytes() for p in run_dir.rglob("*.csv")}
+
+        archive_root = self.root / "archive"
+        db_path = archive_root / "index.sqlite3"
+        db = ingest.connect_database(db_path)
+        try:
+            archived, skipped, issues = ingest.process_run(
+                run_dir, source_root, archive_root, db, settle_seconds=0
+            )
+            self.assertGreaterEqual(archived, 4)
+            self.assertEqual(issues, 0)
+            self.assertGreaterEqual(skipped, 0)
+
+            run_ids = db.execute("SELECT run_id FROM runs").fetchall()
+            self.assertEqual(run_ids, [("LIVE|HFMarketsKE-Live2|run-1",)])
+
+            spec_count = db.execute("SELECT COUNT(*) FROM symbol_specs").fetchone()[0]
+            self.assertEqual(spec_count, 1)
+
+            event_count = db.execute("SELECT COUNT(*) FROM quality_events").fetchone()[0]
+            self.assertEqual(event_count, 1, "identical event rows should be de-duplicated")
+
+            chunk_count = db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            self.assertEqual(chunk_count, archived)
+        finally:
+            db.close()
+
+        for path, original in original_files.items():
+            self.assertEqual(path.read_bytes(), original, "source files must remain untouched")
+
+    def test_manifest_without_header_is_rejected(self) -> None:
+        path = self.root / "manifest.csv"
+        path.write_text("", encoding="utf-8")
+        result = ingest.inspect_csv(path)
+        self.assertIn("missing_header", result.issues)
+
+
+if __name__ == "__main__":
+    unittest.main()
