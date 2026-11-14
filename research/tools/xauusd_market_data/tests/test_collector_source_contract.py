@@ -13,6 +13,14 @@ class CollectorSourceContractTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.source = COLLECTOR.read_text(encoding="utf-8")
 
+    def test_csv_writer_uses_utf8_and_detects_bom_only_new_files(self) -> None:
+        writer = self.source.split("int OpenAppendCsv(", 1)[1].split("bool IsNewFile(", 1)[0]
+        self.assertIn("FILE_ANSI", writer)
+        self.assertIn("CP_UTF8", writer)
+
+        new_file_check = self.source.split("bool IsNewFile(", 1)[1].split("void AppendEventRow(", 1)[0]
+        self.assertIn("FileSize(handle)<=3", new_file_check)
+
     def test_unverified_overlap_with_fresh_rows_pauses_without_cursor_advance(self) -> None:
         body = self.source.split("void CollectTicks(", 1)[1].split("string TimeframeName(", 1)[0]
         self.assertIn("if(overlap_mismatch)", body)
