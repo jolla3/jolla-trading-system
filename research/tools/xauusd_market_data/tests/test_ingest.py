@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import csv
 import gzip
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -100,8 +99,8 @@ class IngestTests(unittest.TestCase):
         )
         self.write_csv(
             run_dir / "symbols.csv",
-            ["observed_server_time", "reason", "symbol", "trade_mode", "spec_fingerprint"],
-            [["2026.11.16 08:00:00", "RUN_START", "XAUUSD", "SYMBOL_TRADE_MODE_FULL", "f" * 64]],
+            ["observed_server_time_calculated", "last_quote_server_time", "reason", "symbol", "trade_mode", "spec_fingerprint"],
+            [["2026.11.16 08:00:00", "2026.11.16 08:00:00", "RUN_START", "XAUUSD", "SYMBOL_TRADE_MODE_FULL", "f" * 64]],
         )
         self.write_csv(
             run_dir / "sessions.csv",
@@ -110,9 +109,9 @@ class IngestTests(unittest.TestCase):
         )
         self.write_csv(
             run_dir / "events.csv",
-            ["capture_server_time", "capture_gmt_time", "capture_local_time", "poll_sequence", "code", "symbol", "detail"],
+            ["capture_server_time_calculated", "last_quote_server_time", "capture_gmt_time", "capture_local_time", "calculated_server_minus_gmt_seconds", "last_quote_lag_ms", "clock_quality", "poll_sequence", "code", "symbol", "detail"],
             [
-                ["2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
+                ["2026.11.16 08:00:00", "2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "7200", "0", "fresh_quote_crosscheck", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
                 ["2026.11.16 08:00:00", "2026.11.16 06:00:00", "2026.11.16 09:00:00", "1", "TICK_BATCH_CAP_HIT", "XAUUSD", "cap"],
             ],
         )
@@ -123,7 +122,7 @@ class IngestTests(unittest.TestCase):
         db = ingest.connect_database(db_path)
         try:
             archived, skipped, issues = ingest.process_run(
-                run_dir, source_root, archive_root, db, settle_seconds=0
+                run_dir, archive_root, db, settle_seconds=0
             )
             self.assertGreaterEqual(archived, 4)
             self.assertEqual(issues, 0)
