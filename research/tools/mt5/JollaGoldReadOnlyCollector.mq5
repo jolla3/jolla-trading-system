@@ -344,16 +344,17 @@ void WriteQuoteSnapshot(const int index)
    FileClose(h);
 }
 
-void WriteTickBatch(const int index,MqlTick &ticks[],const int count,
+bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
                     const int copy_error,const int batch_sequence)
 {
-   if(count<=0) return;
+   if(count<=0) return true;
 
    string symbol=g_symbols[index].symbol;
    int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
    int handle=INVALID_HANDLE;
    string active_key="";
    int written=0;
+   bool write_ok=true;
    datetime receive_server_calculated=TimeTradeServer();
    datetime last_quote_server=TimeCurrent();
    datetime receive_gmt=TimeGMT();
@@ -383,21 +384,33 @@ void WriteTickBatch(const int index,MqlTick &ticks[],const int count,
          active_key=chunk_key;
          string file=g_root_dir+"\\ticks_"+SafeName(symbol)+"_"+chunk_key+".csv";
          handle=OpenAppendCsv(file);
-         if(handle!=INVALID_HANDLE && IsNewFile(handle))
-            FileWrite(handle,"symbol","run_id","batch_sequence","tick_sequence",
+         if(handle==INVALID_HANDLE)
+         {
+            write_ok=false;
+            AppendEvent("TICK_CHUNK_OPEN_FAILED",symbol,"Cannot open tick chunk: "+file);
+         }
+         else if(IsNewFile(handle))
+         {
+            uint header_bytes=FileWrite(handle,"symbol","run_id","batch_sequence","tick_sequence",
                       "tick_time_server","tick_time_msc_server",
                       "receive_server_time_calculated","last_quote_server_time",
                       "receive_gmt_time","receive_local_time",
                       "calculated_server_minus_gmt_seconds","last_quote_lag_ms","clock_quality",
                       "tick_age_calculated_server_ms","flags","bid","ask","last",
                       "volume","volume_real");
+            if(header_bytes==0)
+            {
+               write_ok=false;
+               AppendEvent("TICK_HEADER_WRITE_FAILED",symbol,"Cannot write tick chunk header: "+file);
+            }
+         }
       }
 
       if(handle==INVALID_HANDLE) continue;
       long age_ms=((long)receive_server_calculated-(long)tick.time)*1000;
-      g_symbols[index].tick_sequence++;
-      FileWrite(handle,symbol,g_run_id,(long)batch_sequence,
-                g_symbols[index].tick_sequence,
+      long next_sequence=g_symbols[index].tick_sequence+1;
+      uint row_bytes=FileWrite(handle,symbol,g_run_id,(long)batch_sequence,
+                next_sequence,
                 ServerDateTime(tick_time),(long)tick.time_msc,
                 ServerDateTime(receive_server_calculated),ServerDateTime(last_quote_server),
                 ServerDateTime(receive_gmt),ServerDateTime(receive_local),
@@ -405,7 +418,17 @@ void WriteTickBatch(const int index,MqlTick &ticks[],const int count,
                 DoubleToString(tick.bid,digits),DoubleToString(tick.ask,digits),
                 DoubleToString(tick.last,digits),(long)tick.volume,
                 DoubleToString(tick.volume_real,8));
-      written++;
+      if(row_bytes==0)
+      {
+         write_ok=false;
+         AppendEvent("TICK_ROW_WRITE_FAILED",symbol,
+                     "FileWrite failed for tick sequence "+IntegerToString((int)next_sequence));
+      }
+      else
+      {
+         g_symbols[index].tick_sequence=next_sequence;
+         written++;
+      }
    }
 
    if(handle!=INVALID_HANDLE)
@@ -413,8 +436,9 @@ void WriteTickBatch(const int index,MqlTick &ticks[],const int count,
       FileFlush(handle);
       FileClose(handle);
    }
-   PrintFormat("TICK_BATCH symbol=%s batch=%d returned=%d written_new=%d error=%d",
-               symbol,batch_sequence,count,written,copy_error);
+   PrintFormat("TICK_BATCH symbol=%s batch=%d returned=%d written_new=%d error=%d write_ok=%s",
+               symbol,batch_sequence,count,written,copy_error,write_ok?"true":"false");
+   return (write_ok && written==count);
 }
 
 void CollectTicks(const int index)
@@ -565,7 +589,22 @@ void CollectTicks(const int index)
       AppendEvent("TICK_INTERVAL_QUALITY_DEGRADED",symbol,
                   "Cursor overlap/order could not be fully verified; retain raw data with a gap/quality flag");
 
-   WriteTickBatch(index,fresh_ticks,fresh_count,copy_error,batch_sequence);
+   bool persisted=WriteTickBatch(index,fresh_ticks,fresh_count,copy_error,batch_sequence);
+   if(!persisted)
+   {
+      g_symbols[index].cursor_stalled=true;
+      AppendEvent("TICK_BATCH_PERSISTENCE_FAILED",symbol,
+                  "One or more rows could not be persisted; cursor paused and raw interval marked incomplete");
+      return;
+   }
+
+   if(overlap_mismatch && fresh_count==0)
+   {
+      g_symbols[index].cursor_stalled=true;
+      AppendEvent("TICK_CURSOR_PAUSED",symbol,
+                  "Cursor overlap was unverifiable and no fresh tick advanced the cursor");
+      return;
+   }
 
    if(next_msc>old_msc || (next_msc==old_msc && next_count>old_count))
    {
