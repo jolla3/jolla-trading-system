@@ -287,6 +287,63 @@ class IngestTests(unittest.TestCase):
         result = ingest.inspect_csv(path)
         self.assertEqual(result.issues, ())
 
+    def test_run_tick_inspection_flags_partial_batch_persistence(self) -> None:
+        path = self.root / "ticks_XAUUSD_20261116_0800.csv"
+        headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
+                   "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask",
+                   "boundary_status", "copy_error", "batch_returned_count",
+                   "batch_fresh_count", "batch_capped"]
+        self.write_csv(path, headers, [[
+            "XAUUSD", "r1", "7", "1", "2026.11.16 08:00:00", "1794816000000",
+            "3", "4000", "4000.1", "VERIFIED", "0", "4", "3", "false"
+        ]])
+        issues, _ = ingest.inspect_tick_run(self.root, [path])
+        self.assertTrue(any(
+            issue.issue_code == "tick_batch_persisted_count_mismatch"
+            for issue in issues
+        ))
+
+    def test_process_run_defers_all_tick_chunks_while_one_chunk_is_unstable(self) -> None:
+        from unittest.mock import patch
+
+        source_root = self.root / "mt5-common" / "JollaResearch" / "HFM"
+        run_dir = source_root / "DEMO" / "HFMarketsKE-Demo2" / "run-pending"
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", "run-pending"], ["account_mode", "DEMO"],
+            ["server", "HFMarketsKE-Demo2"], ["collector_version", "1.05"],
+        ])
+        headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
+                   "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"]
+        first = run_dir / "ticks_XAUUSD_20261116_0800.csv"
+        second = run_dir / "ticks_XAUUSD_20261116_0900.csv"
+        self.write_csv(first, headers, [[
+            "XAUUSD", "run-pending", "1", "1", "2026.11.16 08:00:00",
+            "1794816000000", "3", "4000", "4000.1"
+        ]])
+        self.write_csv(second, headers, [[
+            "XAUUSD", "run-pending", "2", "2", "2026.11.16 09:00:00",
+            "1794819600000", "3", "4001", "4001.1"
+        ]])
+        original_stable_stat = ingest.stable_stat
+
+        def unstable_one(path: Path, settle_seconds: float):
+            if path == second:
+                return None
+            return original_stable_stat(path, settle_seconds)
+
+        db = ingest.connect_database(self.root / "archive" / "index.sqlite3")
+        try:
+            with patch.object(ingest, "stable_stat", side_effect=unstable_one):
+                _, skipped, _ = ingest.process_run(run_dir, self.root / "archive", db, 0)
+            self.assertGreaterEqual(skipped, 2)
+            tick_count = db.execute(
+                "SELECT COUNT(*) FROM chunks WHERE run_id=? AND relative_path LIKE 'ticks_%'",
+                ("DEMO|HFMarketsKE-Demo2|run-pending",),
+            ).fetchone()[0]
+            self.assertEqual(tick_count, 0)
+        finally:
+            db.close()
+
     def test_manifest_without_header_is_rejected(self) -> None:
         path = self.root / "manifest.csv"
         path.write_text("", encoding="utf-8")

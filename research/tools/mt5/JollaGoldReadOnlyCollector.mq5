@@ -490,7 +490,7 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
          {
             write_ok=false;
             AppendBatchEvent("TICK_CHUNK_OPEN_FAILED",symbol,"Cannot open tick chunk: "+file,
-                             batch_sequence,0,0);
+                             batch_sequence,(long)tick.time_msc,(long)tick.time_msc);
          }
          else if(IsNewFile(handle))
          {
@@ -531,7 +531,8 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
          write_ok=false;
          AppendBatchEvent("TICK_ROW_WRITE_FAILED",symbol,
                           "FileWrite failed for tick sequence "+IntegerToString((int)next_sequence),
-                          batch_sequence,0,0);
+                          batch_sequence,(long)tick.time_msc,(long)tick.time_msc);
+         break;
       }
       else
       {

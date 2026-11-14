@@ -198,6 +198,13 @@ def inspect_csv(path: Path) -> CsvInspection:
                 "NOT_APPLICABLE", "INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"
             }:
                 issues.append(f"invalid_tick_poll_boundary_status:{line_number}")
+            if copy_error != 0:
+                issues.append(f"tick_poll_copy_error:{row.get('poll_sequence', line_number)}:{copy_error}")
+            if row.get("outcome") in {
+                "PERSISTENCE_FAILED", "UNVERIFIED_PAUSED",
+                "PARTIAL_API_ERROR_PAUSED", "CAP_NO_PROGRESS_PAUSED",
+            }:
+                issues.append(f"tick_poll_degraded_outcome:{row.get('poll_sequence', line_number)}:{row.get('outcome')}")
 
         if path.name.startswith("bars_"):
             try:
@@ -452,13 +459,14 @@ def insert_quality_events(
 
 
 def inspect_tick_run(
-    run_dir: Path, tick_paths: list[Path]
+    run_dir: Path, tick_paths: list[Path], metric_paths: list[Path] | None = None
 ) -> tuple[list[TickRunIssue], dict[str, set[str]]]:
     """Validate tick sequence and batch metadata across stable hourly files."""
     issues: list[TickRunIssue] = []
     paths_by_symbol: dict[str, set[str]] = {}
     previous: dict[str, tuple[int, int, str]] = {}
     batch_metadata: dict[tuple[str, int], tuple[str, int, int, int, str]] = {}
+    batch_actual_rows: dict[tuple[str, int], int] = {}
     seen_issue_keys: set[tuple[str, str, str, str]] = set()
 
     def add_issue(symbol: str, path: Path, code: str, detail: str,
@@ -524,6 +532,7 @@ def inspect_tick_run(
                     row.get("batch_capped", ""),
                 )
                 batch_key = (symbol, batch_sequence)
+                batch_actual_rows[batch_key] = batch_actual_rows.get(batch_key, 0) + 1
                 prior_metadata = batch_metadata.get(batch_key)
                 if prior_metadata is not None and prior_metadata != metadata:
                     add_issue(symbol, path, "tick_batch_metadata_inconsistent",
@@ -539,6 +548,45 @@ def inspect_tick_run(
                     add_issue(symbol, path, "tick_batch_copy_error",
                               f"batch_sequence={batch_sequence} copy_error={copy_error}",
                               sequence)
+
+    for (symbol, batch_sequence), metadata in batch_metadata.items():
+        expected_fresh_rows = metadata[3]
+        actual_rows = batch_actual_rows.get((symbol, batch_sequence), 0)
+        if actual_rows != expected_fresh_rows:
+            matching_path = next(
+                (path for path in tick_paths
+                 if any(str(path.relative_to(run_dir)) == p for p in paths_by_symbol.get(symbol, set()))),
+                tick_paths[0] if tick_paths else run_dir,
+            )
+            add_issue(symbol, matching_path, "tick_batch_persisted_count_mismatch",
+                      f"batch_sequence={batch_sequence} expected_fresh_rows={expected_fresh_rows} "
+                      f"actual_persisted_rows={actual_rows}", None)
+
+    for metric_path in metric_paths or []:
+        headers, rows = read_csv_rows(metric_path)
+        if not headers:
+            continue
+        for row_number, row in enumerate(rows, start=2):
+            if None in row or any(value is None for value in row.values()):
+                continue
+            symbol = row.get("symbol", "")
+            if not symbol:
+                continue
+            try:
+                copy_error = int(row.get("copy_error", "0"))
+                poll_sequence = int(row.get("poll_sequence", "0"))
+            except ValueError:
+                continue
+            if copy_error != 0:
+                add_issue(symbol, metric_path, "copyticks_api_error",
+                          f"poll_sequence={poll_sequence} copy_error={copy_error}", None)
+            outcome = row.get("outcome", "")
+            if outcome in {
+                "PERSISTENCE_FAILED", "UNVERIFIED_PAUSED",
+                "PARTIAL_API_ERROR_PAUSED", "CAP_NO_PROGRESS_PAUSED",
+            }:
+                add_issue(symbol, metric_path, "copyticks_poll_degraded",
+                          f"poll_sequence={poll_sequence} outcome={outcome}", None)
 
     return issues, paths_by_symbol
 
@@ -586,11 +634,15 @@ def process_run(
     files = sorted(path for path in run_dir.rglob("*.csv") if path.is_file())
     stable_files = {path: stable_stat(path, settle_seconds) for path in files}
     tick_files = [path for path in files if path.name.startswith("ticks_")]
+    metric_files = [path for path in files if path.name == "tick_poll_metrics.csv"]
+    stable_metric_files = [path for path in metric_files if stable_files[path] is not None]
     tick_set_complete = all(stable_files[path] is not None for path in tick_files)
     run_tick_issues: list[TickRunIssue] = []
     tick_paths_by_symbol: dict[str, set[str]] = {}
     if tick_files and tick_set_complete:
-        run_tick_issues, tick_paths_by_symbol = inspect_tick_run(run_dir, tick_files)
+        run_tick_issues, tick_paths_by_symbol = inspect_tick_run(
+            run_dir, tick_files, stable_metric_files
+        )
     run_issues_by_path: dict[str, list[str]] = {}
     for issue in run_tick_issues:
         run_issues_by_path.setdefault(issue.relative_path, []).append(
@@ -619,6 +671,9 @@ def process_run(
         for source in files:
             stat = stable_files[source]
             if stat is None:
+                skipped += 1
+                continue
+            if source.name.startswith("ticks_") and tick_files and not tick_set_complete:
                 skipped += 1
                 continue
 

@@ -22,6 +22,12 @@ class CollectorSourceContractTests(unittest.TestCase):
         self.assertNotIn("overlap_mismatch && fresh_count==0", body)
         self.assertLess(body.index(pause), body.index("g_symbols[index].last_tick_msc=next_msc;"))
 
+    def test_tick_writer_stops_after_failed_row_to_avoid_sequence_reuse(self) -> None:
+        body = self.source.split("bool WriteTickBatch(", 1)[1].split("void CollectTicks(", 1)[0]
+        failure = body.index("TICK_ROW_WRITE_FAILED")
+        following = body.index("break;", failure)
+        self.assertLess(failure, following)
+
     def test_copyticks_metrics_cover_error_empty_and_data_paths(self) -> None:
         body = self.source.split("void CollectTicks(", 1)[1].split("string TimeframeName(", 1)[0]
         self.assertGreaterEqual(body.count("AppendTickPollMetric("), 5)
