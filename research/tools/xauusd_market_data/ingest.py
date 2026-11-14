@@ -24,12 +24,12 @@ from typing import Iterator
 
 REQUIRED_HEADERS: dict[str, set[str]] = {
     "manifest.csv": {"field", "value"},
-    "symbols.csv": {"observed_server_time", "reason", "symbol", "trade_mode"},
+    "symbols.csv": {"observed_server_time_calculated", "last_quote_server_time", "reason", "symbol", "trade_mode"},
     "sessions.csv": {"symbol", "session_type", "day", "from_seconds_after_midnight", "to_seconds_after_midnight"},
-    "events.csv": {"capture_server_time", "capture_gmt_time", "poll_sequence", "code", "symbol", "detail"},
-    "clock_samples.csv": {"poll_sequence", "server_time_current", "gmt_time", "server_minus_gmt_seconds"},
-    "quote_snapshots.csv": {"poll_sequence", "symbol", "capture_server_time", "tick_time_msc_server", "quote_age_ms", "bid", "ask", "status"},
-    "forming_bars.csv": {"symbol", "timeframe", "bar_open_server_time", "sampled_server_time", "open", "high", "low", "close", "status"},
+    "events.csv": {"capture_server_time_calculated", "last_quote_server_time", "capture_gmt_time", "poll_sequence", "code", "symbol", "detail"},
+    "clock_samples.csv": {"poll_sequence", "server_time_calculated", "last_quote_server_time", "gmt_time", "calculated_server_minus_gmt_seconds", "clock_quality"},
+    "quote_snapshots.csv": {"poll_sequence", "symbol", "capture_server_time_calculated", "last_quote_server_time", "tick_time_msc_server", "quote_age_calculated_ms", "bid", "ask", "clock_quality", "status"},
+    "forming_bars.csv": {"symbol", "timeframe", "bar_open_server_time", "sampled_server_time_calculated", "last_quote_server_time", "open", "high", "low", "close", "status"},
 }
 
 
@@ -298,7 +298,7 @@ def insert_symbol_specs(
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                run_id, source_hash, row.get("observed_server_time"), row.get("reason"),
+                run_id, source_hash, row.get("observed_server_time_calculated"), row.get("reason"),
                 row.get("symbol"), row.get("spec_fingerprint"),
                 json.dumps(row, sort_keys=True, ensure_ascii=False),
             ),
@@ -336,7 +336,6 @@ def find_run_directories(source_root: Path) -> list[Path]:
 
 def process_run(
     run_dir: Path,
-    source_root: Path,
     archive_root: Path,
     db: sqlite3.Connection,
     settle_seconds: float,
