@@ -764,16 +764,32 @@ void WriteFormingBarSnapshots()
          handle=OpenAppendCsv(path);
          if(handle==INVALID_HANDLE) break;
          if(IsNewFile(handle))
-            FileWrite(handle,"symbol","timeframe","bar_open_server_time",
+         {
+            uint header_bytes=FileWrite(handle,"symbol","timeframe","bar_open_server_time",
                       "sampled_server_time_calculated","last_quote_server_time","open","high","low","close",
                       "tick_volume","real_volume","spread_points","status");
+            if(header_bytes==0)
+            {
+               FileClose(handle);
+               handle=INVALID_HANDLE;
+               AppendEvent("FORMING_BAR_HEADER_WRITE_FAILED",g_bars[i].symbol,
+                           "Cannot write forming-bar CSV header");
+               break;
+            }
+         }
       }
 
-      FileWrite(handle,g_bars[i].symbol,TimeframeName(g_bars[i].timeframe),
+      uint row_bytes=FileWrite(handle,g_bars[i].symbol,TimeframeName(g_bars[i].timeframe),
                 ServerDateTime(bar.time),ServerDateTime(TimeTradeServer()),ServerDateTime(TimeCurrent()),
                 DoubleToString(bar.open,digits),DoubleToString(bar.high,digits),
                 DoubleToString(bar.low,digits),DoubleToString(bar.close,digits),
                 (long)bar.tick_volume,(long)bar.real_volume,(long)bar.spread,"forming_sample");
+      if(row_bytes==0)
+      {
+         AppendEvent("FORMING_BAR_ROW_WRITE_FAILED",g_bars[i].symbol,
+                     "Could not persist forming-bar snapshot");
+         continue;
+      }
       g_bars[i].forming_signature=signature;
    }
    if(handle!=INVALID_HANDLE)
