@@ -107,7 +107,8 @@ string AccountModeName()
 
 int OpenAppendCsv(const string relative_path)
 {
-   int flags=FILE_READ|FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_SHARE_READ;
+   // Use explicit UTF-8 so the Python ingestor can read collector output without guessing encoding.
+   int flags=FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON|FILE_SHARE_READ;
    int handle=FileOpen(relative_path,flags,StringGetCharacter(",",0),CP_UTF8);
    if(handle==INVALID_HANDLE)
    {
@@ -120,7 +121,8 @@ int OpenAppendCsv(const string relative_path)
 
 bool IsNewFile(const int handle)
 {
-   return (FileSize(handle)==0);
+   // Treat an empty file or an encoding-only BOM as new (UTF-8: 3 bytes; UTF-16: 2 bytes).
+   return (FileSize(handle)<=3);
 }
 
 void AppendEventRow(const string code,const string symbol,const string detail,
