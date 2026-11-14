@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.03"
+#property version   "1.04"
 #property description "Jolla HFM Gold Research Collector - READ ONLY. No trade or position APIs."
 
 input string InpSymbols                   = "XAUUSD,XAUUSD247";
@@ -186,6 +186,21 @@ void WriteClockSample()
    g_last_clock_sample=local_time;
 }
 
+string Sha256Text(const string value)
+{
+   uchar data[];
+   uchar key[];
+   uchar digest[];
+   int copied=StringToCharArray(value,data,0,StringLen(value),CP_UTF8);
+   if(copied<=0) return "";
+   int bytes=CryptEncode(CRYPT_HASH_SHA256,data,key,digest);
+   if(bytes!=32 || ArraySize(digest)!=32) return "";
+   string hex="";
+   for(int i=0;i<32;i++)
+      hex+=StringFormat("%02X",(int)digest[i]);
+   return hex;
+}
+
 string BuildSpecFingerprint(const string symbol)
 {
    string s=symbol;
@@ -201,7 +216,7 @@ string BuildSpecFingerprint(const string symbol)
    s+="|"+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE));
    s+="|"+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE));
    s+="|"+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE));
-   return s;
+   return Sha256Text(s);
 }
 
 void WriteSymbolSpecification(const string symbol,const string reason)
@@ -768,6 +783,13 @@ void CollectBars()
 void CheckSpecificationChanges(const int index)
 {
    string current=BuildSpecFingerprint(g_symbols[index].symbol);
+   if(StringLen(current)!=64)
+   {
+      g_symbols[index].cursor_stalled=true;
+      AppendEvent("SPEC_FINGERPRINT_FAILED",g_symbols[index].symbol,
+                  "Could not recompute SHA-256 contract fingerprint; symbol polling paused");
+      return;
+   }
    if(current!=g_symbols[index].spec_fingerprint)
    {
       WriteSymbolSpecification(g_symbols[index].symbol,"SPECIFICATION_CHANGED");
@@ -827,7 +849,7 @@ int OnInit()
               SafeName(g_server)+"\\"+g_run_id;
 
    AppendManifest("collector_name","JollaGoldReadOnlyCollector");
-   AppendManifest("collector_version","1.03");
+   AppendManifest("collector_version","1.04");
    AppendManifest("run_id",g_run_id);
    AppendManifest("account_mode",g_account_mode);
    AppendManifest("broker_company",g_company);
@@ -880,6 +902,13 @@ int OnInit()
       g_symbols[n].batch_sequence=0;
       g_symbols[n].spec_fingerprint=BuildSpecFingerprint(raw_symbols[i]);
       g_symbols[n].last_tick_signature="";
+      if(StringLen(g_symbols[n].spec_fingerprint)!=64)
+      {
+         AppendEvent("SPEC_FINGERPRINT_FAILED",raw_symbols[i],
+                     "Could not compute SHA-256 contract fingerprint; symbol skipped");
+         ArrayResize(g_symbols,n);
+         continue;
+      }
 
       WriteSymbolSpecification(raw_symbols[i],"RUN_START");
       WriteSessions(raw_symbols[i]);
