@@ -20,6 +20,7 @@ class CollectorSourceContractTests(unittest.TestCase):
         pause = 'if(overlap_mismatch)\n   {\n      g_symbols[index].cursor_stalled=true;'
         self.assertIn(pause, body)
         self.assertNotIn("overlap_mismatch && fresh_count==0", body)
+        self.assertLess(body.index("WriteTickBatch(index,fresh_ticks,fresh_count"), body.index(pause))
         self.assertLess(body.index(pause), body.index("g_symbols[index].last_tick_msc=next_msc;"))
 
     def test_tick_writer_stops_after_failed_row_to_avoid_sequence_reuse(self) -> None:
@@ -33,6 +34,8 @@ class CollectorSourceContractTests(unittest.TestCase):
         self.assertGreaterEqual(body.count("AppendTickPollMetric("), 5)
         self.assertIn("GetMicrosecondCount()", body)
         self.assertIn("tick_poll_metrics.csv", self.source)
+        self.assertIn("if(copy_error!=0)", body)
+        self.assertIn("PARTIAL_API_ERROR_PAUSED", body)
 
     def test_bar_history_failure_remains_retryable_without_candle_transition(self) -> None:
         body = self.source.split("void CollectBars(", 1)[1].split("void CheckSpecificationChanges(", 1)[0]

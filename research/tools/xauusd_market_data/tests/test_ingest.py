@@ -382,6 +382,24 @@ class IngestTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_run_tick_inspection_flags_repeated_batch_and_duplicate_sequence(self) -> None:
+        first = self.root / "ticks_XAUUSD_20261116_0800.csv"
+        second = self.root / "ticks_XAUUSD_20261116_0900.csv"
+        headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
+                   "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"]
+        row = ["XAUUSD", "r1", "4", "10", "2026.11.16 08:00:00",
+               "1794816000000", "3", "4000", "4000.1"]
+        self.write_csv(first, headers, [row])
+        repeated = row.copy()
+        repeated[4] = "2026.11.16 09:00:00"
+        repeated[5] = "1794819600000"
+        self.write_csv(second, headers, [repeated])
+        issues, _ = ingest.inspect_tick_run(self.root, [first, second])
+        self.assertTrue(any(
+            issue.issue_code == "tick_sequence_duplicate_or_reset"
+            for issue in issues
+        ))
+
     def test_manifest_without_header_is_rejected(self) -> None:
         path = self.root / "manifest.csv"
         path.write_text("", encoding="utf-8")
