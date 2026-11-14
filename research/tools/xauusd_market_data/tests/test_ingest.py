@@ -58,6 +58,38 @@ class IngestTests(unittest.TestCase):
         self.assertIn("non_increasing_tick_sequence:3", result.issues)
         self.assertIn("tick_time_went_backwards:3", result.issues)
 
+    def test_bar_inspector_accepts_valid_ohlc_and_flags_invalid_rows(self) -> None:
+        path = self.root / "bars_XAUUSD_M1_20261116.csv"
+        self.write_csv(
+            path,
+            ["symbol", "timeframe", "bar_open_server_time", "open", "high", "low",
+             "close", "tick_volume", "real_volume", "spread_points", "is_completed"],
+            [
+                ["XAUUSD", "PERIOD_M1", "2026.11.16 08:00:00", "4000.00", "4000.50",
+                 "3999.80", "4000.20", "120", "0", "12", "true"],
+                ["XAUUSD", "PERIOD_M1", "2026.11.16 08:01:00", "4000.20", "4000.10",
+                 "3999.90", "4000.00", "90", "0", "11", "true"],
+            ],
+        )
+        result = ingest.inspect_csv(path)
+        self.assertIn("inconsistent_ohlc:3", result.issues)
+
+    def test_bar_inspector_flags_non_increasing_server_time(self) -> None:
+        path = self.root / "bars_XAUUSD_M1_20261116.csv"
+        self.write_csv(
+            path,
+            ["symbol", "timeframe", "bar_open_server_time", "open", "high", "low",
+             "close", "tick_volume", "real_volume", "spread_points", "is_completed"],
+            [
+                ["XAUUSD", "PERIOD_M1", "2026.11.16 08:01:00", "4000.00", "4000.50",
+                 "3999.80", "4000.20", "120", "0", "12", "true"],
+                ["XAUUSD", "PERIOD_M1", "2026.11.16 08:00:00", "4000.20", "4000.50",
+                 "3999.90", "4000.00", "90", "0", "11", "true"],
+            ],
+        )
+        result = ingest.inspect_csv(path)
+        self.assertIn("bar_time_not_strictly_increasing:3", result.issues)
+
     def test_gzip_copy_preserves_source_and_bytes(self) -> None:
         source = self.root / "source.csv"
         source.write_bytes(b"header,value\nx,1\n")
