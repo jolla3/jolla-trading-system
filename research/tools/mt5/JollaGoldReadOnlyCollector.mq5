@@ -680,6 +680,10 @@ void WriteCompletedBars(const int bar_index)
       return;
    }
    if(copied==0) return;
+   if(copied<InpBarRecoveryCount)
+      AppendEvent("BAR_HISTORY_PARTIAL",symbol+"_"+TimeframeName(timeframe),
+                  StringFormat("requested=%d copied=%d; available history may be shorter or synchronization incomplete",
+                               InpBarRecoveryCount,copied));
 
    bool seed=(g_bars[bar_index].last_completed_bar_open==0);
    int written=0;
@@ -691,7 +695,12 @@ void WriteCompletedBars(const int bar_index)
       string file=g_root_dir+"\\bars_"+SafeName(symbol)+"_"+
                   TimeframeName(timeframe)+"_"+DateKey(bar_time)+".csv";
       int h=OpenAppendCsv(file);
-      if(h==INVALID_HANDLE) continue;
+      if(h==INVALID_HANDLE)
+      {
+         AppendEvent("BAR_CHUNK_OPEN_FAILED",symbol+"_"+TimeframeName(timeframe),
+                     "Cannot open completed-bar chunk: "+file);
+         break;
+      }
       if(IsNewFile(h))
       {
          uint header_bytes=FileWrite(h,"symbol","timeframe","bar_open_server_time","open","high","low","close",
@@ -701,7 +710,7 @@ void WriteCompletedBars(const int bar_index)
             FileClose(h);
             AppendEvent("BAR_HEADER_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
                         "Cannot write completed-bar CSV header: "+file);
-            continue;
+            break;
          }
       }
       int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
@@ -715,8 +724,8 @@ void WriteCompletedBars(const int bar_index)
       if(row_bytes==0)
       {
          AppendEvent("BAR_ROW_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
-                     "Could not persist completed bar: "+ServerDateTime(bar_time));
-         continue;
+                     "Could not persist completed bar: "+ServerDateTime(bar_time)+"; later bars will be retried on next pass");
+         break;
       }
       g_bars[bar_index].last_completed_bar_open=bar_time;
       written++;
