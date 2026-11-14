@@ -59,7 +59,7 @@ The Live calculation file also showed that an OrderCalcProfit/OrderCalcMargin ca
 
 ### 3.1 Runtime
 
-A dedicated MQL5 EA is attached to one chart in the existing Wine 10 MT5 terminal. It observes a configured symbol list and uses OnTimer to poll incremental history. It does not use OnTick as the sole source of tick records: MetaQuotes documents that a NewTick event is not added when another NewTick is queued or being processed, so OnTick is not a guaranteed callback for every market tick.
+A dedicated MQL5 EA is attached to one chart in the existing Wine 10 MT5 terminal. It observes a configured symbol list that must already be selected in Market Watch; the collector does not call SymbolSelect or change Market Watch. It uses OnTimer to poll incremental history. It does not use OnTick as the sole source of tick records: MetaQuotes documents that a NewTick event is not added when another NewTick is queued or being processed, so OnTick is not a guaranteed callback for every market tick.
 
 The initial timer interval is 500 ms. This is a starting measurement setting, not a promise of 2 Hz tick capture. The EA obtains all available events since its per-symbol cursor using CopyTicks(COPY_TICKS_ALL, from_msc, bounded_count), then emits the ordered returned records. The polling interval controls capture delay; it does not downsample the returned tick history when the API returns a complete batch.
 
@@ -75,7 +75,7 @@ For each symbol, persist:
 - last batch sequence and batch result;
 - cursor-overlap validation status.
 
-The next poll starts inclusively from the final millisecond. It verifies the overlapping prefix and skips exactly the already-emitted occurrence count at that millisecond. It retains multiple events that share a timestamp or have identical price fields. An overlap mismatch, capped batch that cannot advance within one millisecond, or history synchronization error creates an explicit quality event and marks the affected interval incomplete. Never guess or silently discard.
+The next poll starts inclusively from the final millisecond. It skips exactly the already-emitted occurrence count at that millisecond and compares the final previously emitted occurrence's full tick-field signature as a cursor-boundary check. This is a boundary check, not a cryptographic proof of every earlier row in the overlap. It retains multiple events that share a timestamp or have identical price fields. A missing/mismatched boundary, capped batch that cannot advance within one millisecond, or history synchronization error creates an explicit quality event and marks the affected interval incomplete. If a capped same-millisecond batch cannot progress, polling for that symbol pauses for the run rather than looping over duplicates. Never guess or silently discard.
 
 ### 3.3 Bars
 
@@ -87,12 +87,12 @@ Preserve OHLC, tick_volume, real_volume, spread and bar-open server time exactly
 
 Every poll/batch records:
 - terminal-connected state and account/server mode metadata that is safe to export;
-- TimeCurrent, TimeTradeServer, TimeGMT and local capture time;
-- server-minus-GMT offset observation, observation timestamp and quality;
+- TimeCurrent (last quote time), TimeTradeServer (terminal-calculated server clock), TimeGMT and local capture time;
+- calculated server-minus-GMT estimate, last-quote lag versus the calculated server clock, observation timestamp and clock-quality label;
 - per-symbol latest tick time, poll receive time, quote age and Bid/Ask validity;
 - raw MqlTick time, time_msc, flags, Bid, Ask, Last, volume and volume_real.
 
-TimeCurrent is the last known trade-server quote time. TimeTradeServer is calculated by the terminal and depends on local computer time settings. TimeGMT is calculated using the local computer's timezone configuration. Keep raw clocks and their source. Derive UTC only when a contemporaneous offset observation is valid for the tick's time interval. Record offset changes as explicit events. Historical bars/ticks whose historical server offset is unknown retain UTC=null and server time intact until a point-in-time timezone mapping is proven.
+TimeCurrent is the last known trade-server quote time, not a continuously advancing wall clock when quotes stop. TimeTradeServer is a terminal-calculated server-clock estimate and depends on local computer time; TimeGMT also depends on the computer timezone configuration. Preserve both raw clocks. The difference TimeTradeServer-TimeGMT is a calculated offset estimate, not independently authoritative. Record the lag between TimeTradeServer and TimeCurrent and label the estimate calculated_only unless a recent quote provides a close cross-check. The collector does not claim that this cross-check proves the historical timezone. Derive UTC only when a contemporaneous offset observation is defensible for the tick interval. Record offset changes explicitly. Historical bars/ticks whose historical server offset is unknown retain UTC=null and server time intact until a point-in-time mapping is proven.
 
 Quote freshness is evaluated against the instrument's quote session and observed quote behaviour. No tick during a closed session is not a data failure. A stale quote inside an expected quote session is a separate quality condition. Session API values, including 00:00-00:00 rows, are stored verbatim and empirically verified rather than assigned guessed semantics.
 
