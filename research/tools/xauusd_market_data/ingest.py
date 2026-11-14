@@ -54,15 +54,18 @@ def sha256_file(path: Path) -> str:
 def read_csv_rows(path: Path) -> tuple[list[str], Iterator[dict[str, str]]]:
     stream = path.open("r", encoding="utf-8-sig", newline="")
     reader = csv.DictReader(stream)
+    headers = list(reader.fieldnames or [])
+    if not headers:
+        stream.close()
+        return [], iter(())
 
     def rows() -> Iterator[dict[str, str]]:
         try:
-            for row in reader:
-                yield row
+            yield from reader
         finally:
             stream.close()
 
-    return list(reader.fieldnames or []), rows()
+    return headers, rows()
 
 
 def inspect_csv(path: Path) -> CsvInspection:
