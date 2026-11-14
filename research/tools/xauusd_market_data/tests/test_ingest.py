@@ -93,7 +93,7 @@ class IngestTests(unittest.TestCase):
                 ["server", "HFMarketsKE-Live2"],
                 ["broker_company", "HFM Investments Ltd"],
                 ["account_currency", "KES"],
-                ["collector_version", "1.03"],
+                ["collector_version", "1.04"],
                 ["run_status", "STOPPED"],
             ],
         )
