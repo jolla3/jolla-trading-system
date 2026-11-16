@@ -1054,7 +1054,7 @@ The normalized store is not implemented by this milestone. The existing SQLite r
 
 The current LIVE collection and first Qwen shadow scope are exact broker symbol XAUUSD on HFMarketsKE-Live2. XAUUSD247 remains a separately identified CFD with historical broker evidence and must never be merged into XAUUSD price history. Its historical references remain useful for explaining earlier research decisions and possible future allowlist expansion, but they are not part of the current active input tuple.
 
-For the observed collector run, the manifest says XAUUSD only even though the source default lists XAUUSD and XAUUSD247. Resolve that configuration/documentation drift explicitly. Do not infer runtime configuration from source defaults, and do not alter the currently running collector as part of documentation reconciliation.
+At the time of the initial audit, the collector source default listed XAUUSD and XAUUSD247 while the observed run manifest recorded XAUUSD only. The repository default has since been narrowed to XAUUSD only; verify the static guard and future-build compile, and do not alter the currently running collector.
 
 ### 16.5 Current implementation state
 
