@@ -165,6 +165,8 @@ Required tests include append-only revision, idempotent same-hash replay, old-ha
 
 
 
+## One-symbol XAUUSD snapshot exporter
+
 Source: `mt5/JollaXauusdSnapshotExporter.mq5` (EA version 1.00).
 
 This is a separate read-only exporter. It does not use or read the collector's CSV output and does not write anywhere under `JollaResearch/HFM/`. Its only allowed tuples are:
