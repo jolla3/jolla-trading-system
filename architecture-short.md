@@ -229,6 +229,6 @@ The three-path host benchmark supports DuckDB for analytical research, but the n
 - The publisher's immutable JSON snapshots are not yet archived/catalogued with the CSV chunks. Archive and catalogue them before normalizing snapshot facts.
 - Recompute versioned batch/run quality assessments from the current source-version set. Do not treat sticky historical chunk status or old issue rows as the latest truth.
 - SQLite is read-only input to normalization. DuckDB owns normalized facts and checkpoints in one transaction. No cross-database atomicity is assumed.
-- The existing single 60-second coexistence sample does not close the collector/exporter interference gate. The collector source default still needs a repository-only correction to XAUUSD; do not change the active terminal instance.
+- The existing single 60-second coexistence sample does not close the collector/exporter interference gate. The repository source default is now XAUUSD-only, but the static guard and clean MetaEditor compile still need host verification. The active terminal instance remains untouched.
 
 Implementation remains blocked until coexistence evidence, source-default reconciliation, archive-catalogue fixes and the full append/recovery failure contract are closed and documented.
