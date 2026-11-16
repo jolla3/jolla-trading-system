@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Proposed product baseline; the first deliverable is a read-only Gold Research Workbench with a single-symbol Qwen shadow experiment. Broker execution remains separately gated.  
-**Version:** 0.5  
+**Status:** Long-term product destination retained; current delivery position is recorded in Section 17. The active milestone is the read-only HFM LIVE XAUUSD research data foundation. The broader AI trading system and its later authorization stages remain the intended destination.  
+**Version:** 0.6  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
@@ -525,3 +525,76 @@ Prompt/model/schema iteration consumes development data. Later decision-quality 
 - Model digest, prompts, schemas, Ollama/runtime configuration and latency/memory are pinned per run.
 - One inference is active at a time; queue coalescing prevents stale backlog.
 - All outputs are journalled with exact snapshot provenance. No output is sent to an MT5 execution path.
+
+
+## 17. Milestone record — XAUUSD research data foundation (2026-11-16)
+
+This section records the current delivery position. It does **not** replace the product destination, decision contracts, portfolio architecture, authorization model or later roadmap defined above. Sections 1–14 continue to describe the intended complete product. Section 15 remains the original gold research requirements and broker evidence; Section 16 remains the planned Gold Research Workbench and Qwen shadow programme. Where older planning text describes work as future or pending, this dated record is the authoritative status snapshot for this milestone.
+
+### 17.1 Product destination versus current milestone
+
+The destination remains the account-scoped, portfolio-aware AI trading system described in Sections 1–14: one discretionary AI decision authority across an explicitly allow-listed portfolio, independent entry and per-position management contracts, deterministic account supervision, one execution coordinator, auditable learning and separately gated Research, Shadow, Demo and Live authorization.
+
+The current milestone is narrower: establish a trustworthy, reproducible, single-instrument HFM LIVE XAUUSD research data path. It is a foundation for later shadow reasoning, replay and evaluation, not a replacement product and not an authorization to trade.
+
+### 17.2 Current milestone scope
+
+- Exact production observation tuple: HFM Investments Ltd / LIVE / HFMarketsKE-Live2 / broker symbol XAUUSD.
+- Existing continuous collector remains the source of raw tick history. The active run inspected on 2026-11-16 reported `configured_symbols=XAUUSD`, `run_status=RUNNING`, collector v1.05, and only XAUUSD tick files. Although the collector source input default contains `XAUUSD,XAUUSD247`, that is not the configuration recorded by this run. Runtime manifest and symbol inventory take precedence over source defaults when describing a particular run.
+- A separate read-only snapshot exporter runs in its own EA/chart context and output namespace. It captures M1/M5/M15/H1/H4 completed and forming bars plus a point-in-time quote at completed M15 boundaries. It does not read or write the collector run tree and does not use the collector's tick files.
+- The exporter is pinned to exact XAUUSD and the approved LIVE/DEMO identity tuples. DEMO is an engineering fixture path only; it is not a substitute for LIVE market observations.
+- The Python publisher accepts only closed payloads with readiness manifests and validates identity, schema, byte count and SHA-256 before immutable local publication.
+- The current snapshot packet is intentionally marked degraded where tick samples, external context, session schedule or instrument classification are not established. Unknown is not converted to zero, midpoint, empty verified coverage or a trading recommendation.
+
+### 17.3 Evidence recorded at this milestone
+
+The following evidence was observed on 2026-11-16 and must not be generalized beyond its stated scope:
+
+| Area | Evidence | What it establishes | What it does not establish |
+|---|---|---|---|
+| Repository | Feature branch is clean locally; remote branch was inspected | The milestone work is tracked on the named branch | It does not prove every local working copy is synchronized unless commit SHAs are compared |
+| Collector runtime | Active manifest: LIVE, HFMarketsKE-Live2, XAUUSD only, v1.05, RUNNING | The inspected collector run was configured for one symbol | It does not change the source file's two-symbol default or prove all historical runs were single-symbol |
+| Exporter build | MetaEditor reported 0 errors and 0 warnings; EX5 was installed | The captured source compiled in that MetaEditor environment | It is not a substitute for runtime correctness or a reproducible clean build on another host |
+| Automated tests | 64 Python tests passed | Covered Python publisher/ingestion and static source-contract checks passed | Static tests do not prove MT5 runtime behaviour |
+| Snapshot publication | Nine XAUUSD LIVE snapshots from M15 opens 15:45 through 17:45 broker time were published and individually validated | The tested manifests, hashes, payload bytes, bar counts and aggregation relationships passed for those captures | This is not continuous tick completeness, long-duration reliability or model-decision readiness |
+| Bar consistency | M1-to-M5 and M1/M5-to-M15 OHLC aggregation differences were zero for the validated captures | The sampled timeframe bars were internally consistent for those windows | It does not prove all historical bars or future captures are correct |
+| Coexistence | During one 60-second observation, collector polls and files continued progressing; sampled CPU averaged 9.60% of one core and peaked at 17%; RSS was about 152–154 MiB; latest inspected poll records were error 0 / OK / VERIFIED / uncapped / write OK | No sign of collector degradation appeared in that observed sample | It does not prove zero interference, establish a before/after resource baseline, or rule out rare timer lag |
+| Data quality | Tick sample disabled; external context and session schedule not materialized; instrument class unknown | These gaps are explicitly surfaced | The packet is not yet suitable as an unqualified AI trading input |
+
+Broker-server bar timestamps are broker wall time. In the observed environment the server clock was UTC+2 and EAT was UTC+3; consumers must preserve the time basis and must not silently treat naive completed-bar timestamps as UTC.
+
+### 17.4 Current implementation boundary
+
+Implemented and evidenced for this milestone:
+1. Read-only MQL5 snapshot exporter source, compiled and installed.
+2. Separate pending-payload/readiness-manifest handoff.
+3. Python schema/identity/hash/size validation and atomic local publication.
+4. Automated Python and static source-contract test suite (64 passing tests).
+5. Nine validated LIVE XAUUSD snapshots with five timeframe series and OHLC consistency checks.
+6. A bounded coexistence observation while the existing collector continued running.
+
+Not yet implemented or not yet evidenced:
+- A normalized, queryable research database for tick, quote, bar, clock, session and instrument-specification observations.
+- A complete analytical feature pipeline for quote frequency, spread distributions, gaps, volatility, sessions, regimes and price-action measurements.
+- A durable dataset/version registry and reproducible research-query layer.
+- A strict Qwen entry-shadow output schema and runner, inference scheduler and append-only shadow journal.
+- Verification and pinning of the exact local model digest, quantization, runtime and parameters.
+- Four-week coverage review and any claim that the collected sample is representative.
+- V29 historical multi-symbol runtime root cause; the source audit is complete, runtime reproduction remains pending.
+
+The existing CSV ingestor and snapshot publisher must not be described as a normalized research database. Raw archival, validation/index metadata and analytical normalization are distinct responsibilities. Their schemas, idempotency, provenance and replay semantics must be designed before implementation.
+
+### 17.5 Next milestone sequence
+
+1. Complete exporter/coexistence observation without altering, restarting or reconfiguring the running collector; record the exact duration and limits of each observation.
+2. Reconcile the collector source default, runtime configuration, README, PRD and detailed research specification. Preserve XAUUSD247 historical evidence as a separate instrument and dataset; do not silently fold it into XAUUSD or delete historical records. The active XAUUSD milestone and Qwen input remain single-symbol.
+3. Design the normalized research database and ingestion boundary: canonical identities, time semantics, deduplication keys, idempotent replay, quality-event handling, raw-to-normalized lineage and query access.
+4. Implement and test normalization and analytical datasets only after that design is reviewed.
+5. Implement the strict one-symbol Qwen entry-shadow contract and runner using only validated immutable snapshots and normalized, point-in-time evidence. No broker command path.
+6. Verify and pin the installed local model and benchmark factual grounding, decision quality, latency and abstention against baselines.
+7. Continue the four-week collection review as a coverage target, not an automatic sufficiency threshold.
+8. Advance to historical replay, restricted Demo execution and any Live consideration only through the separate authorization gates already defined in this PRD and architecture.
+
+### 17.6 Change-control rule
+
+Every milestone update must preserve three things: (a) the enduring product destination and its rationale, (b) the dated milestone scope and evidence, and (c) the remaining transition path. Do not replace future requirements with current progress, and do not present planned architecture as implemented. Historical broker observations, instrument records and prior decisions remain available with their provenance even when an instrument is excluded from the current active scope.
