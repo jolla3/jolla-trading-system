@@ -72,7 +72,7 @@ The Common Files handoff is separate:
 JollaResearch/QwenShadow/<LIVE-or-DEMO>/<server>/XAUUSD/<exporter-run-id>/pending/
 ```
 
-The EA closes a uniquely named `.pending.json` payload before writing its `.ready.json` manifest. The Python publisher consumes only valid ready manifests and publishes immutable final snapshots. It never edits or deletes the handoff. LIVE and DEMO have different source directories and must use different published directories.
+The EA closes a uniquely named `.pending.json` payload before writing its `.ready.json` manifest. It binds the manifest to the payload's byte count, SHA-256, snapshot ID, capture time and environment identity. On a failed/superseded attempt or EA shutdown, it may remove only its own incomplete pending payload/manifest; successfully manifested snapshots are left untouched. The Python publisher consumes only valid ready manifests and publishes immutable final snapshots. It never edits or deletes the handoff. LIVE and DEMO have different source directories and must use different published directories.
 
 ### Compile and test order
 
@@ -109,6 +109,7 @@ HANDOFF="$COMMON/JollaResearch/QwenShadow/DEMO/HFMarketsKE-Demo2/XAUUSD/<exporte
 Example LIVE publication has a separate destination (LIVE is the default environment):
 
 ```bash
+COMMON="$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
 HANDOFF="$COMMON/JollaResearch/QwenShadow/LIVE/HFMarketsKE-Live2/XAUUSD/<exporter-run-id>/pending"
 
 "$HOME/.venvs/jolla-snapshot-publisher/bin/python" \
