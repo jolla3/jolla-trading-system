@@ -1283,3 +1283,82 @@ Normalized occurrence identity is `(source_epoch_id, source_record_number)`; the
 `source_admission.py` and `tests/test_source_admission.py` encode this state contract as an isolated DuckDB prototype. The test module uses disposable database files and synthetic observation snapshots. Host acceptance on 2026-11-17 at commit `f136fa09d54e5472e96861d382d31d01b8e7ff03` passed **25/25** focused admission tests and **142/142** full research tests; the checkout matched the remote branch and the worktree was clean. Two non-failing `ResourceWarning`s from existing gzip test fixtures remain cleanup work. No SQLite catalogue adapter, archive verifier, CSV parser, tick fact loader or integration with `ingest.py` exists in this slice. The tests do not establish that real catalogue snapshots are assembled correctly or that archive/prefix verification is correct.
 
 Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, clean MetaEditor compile, gzip/ordinality cost and record-number semantics remain open. Do not create production `research.duckdb` yet.
+
+
+## 16.8.9 Read-only SQLite catalogue snapshot adapter — audited implementation contract (2026-11-17)
+
+This is the next code slice after the isolated DuckDB admission-state prototype. It authorizes a read-only SQLite snapshot provider, archive verification and disposable tests, plus the minimal DuckDB API needed to persist a catalogue-integrity quarantine when no trustworthy head can be constructed. It does not authorize a fact loader, production normalizer, production research.duckdb, or any active MT5 collector/runtime change.
+
+### 1. Source audit and implications
+
+The current catalogue schema and writer paths establish these facts:
+
+- source_file_observations.id is a global INTEGER PRIMARY KEY AUTOINCREMENT. IDs are ordered globally, not allocated independently per path. A particular path's IDs can have gaps. source_path_heads.observation_count is the path-specific generation and advances only when a changed source hash creates a new observation. Validate strict ID ordering and count equality; never require contiguous IDs.
+- source_path_heads is a projection of the final observed transition, not an independent event source. Its head_sha256, head_source_object_id and head_size must agree with the last source_file_observations row for the same (run_id, relative_path). The path row count must equal observation_count. A mismatch is an integrity fault, not a repair opportunity.
+- source_objects has a unique key on (run_id, relative_path, sha256). source_object_id is deterministic from those three values. Each observation's source_object_id must resolve to a matching source_objects row with matching run/path/hash/original_size and a safe archive_path.
+- source_objects.record_count is populated by the present ingest call sites. source_objects.header_fingerprint is nullable and is currently not passed by ingest.process_run to commit_source_observation. The adapter must derive the fingerprint from the archive header. A non-null stored value is checked against the derived fingerprint; a null value is not accepted as proof.
+- chunks.row_count is another optional count to cross-check. chunks.validation_status is deliberately non-authoritative for admission and must never bypass revision quarantine or be treated as a source-quality verdict.
+- runs contains account_mode and server. The catalogued run ID is mode|server|source_run_id; tick rows carry only source_run_id. The exact eligible path shape is a ticks_XAUUSD_*.csv source path with all rows identifying symbol XAUUSD and that source_run_id. Only LIVE / HFMarketsKE-Live2 / XAUUSD is in scope; XAUUSD247 remains outside this input.
+
+The adapter's stable source namespace is hfm-mt5-ticks-v1. Its logical key remains (source_namespace, fully-qualified run_id, POSIX source_relative_path). The path must be relative, traversal-free, and in the exact XAUUSD tick-file family. The catalogue run metadata and archived CSV contents must independently agree with the key.
+
+### 2. SQLite snapshot protocol
+
+Implement research/tools/xauusd_market_data/catalogue_snapshot.py as a separate read-only layer. It must not be imported into ingest.py or called from the MT5 source tree.
+
+- Open index.sqlite3 through a SQLite URI with mode=ro. Set PRAGMA query_only=ON. Begin an explicit read transaction and verify required tables/columns without running migrations. Do not call connect_catalogue, which creates directories, applies migrations and configures a writer connection.
+- In the same SQLite read view, query runs identity, the one source_path_heads row, the source_file_observations for that run/path ordered by id, matching source_objects and chunks metadata, and accepted-object metadata required for prefix verification. Never combine a head from one transaction with observations or object rows from another.
+- Scope queries to one source path. Use cursor iteration/fetchmany rather than selecting the entire catalogue. For an accepted checkpoint, query and prove the accepted cursor row and the number of path observations through that cursor, then fetch the suffix after it. Return suffix events only to evaluate_source_path. For a first baseline or explicit reconciliation, provide complete path history. Preserve the full ordered IDs in the reconciliation snapshot.
+- IDs must be strictly increasing but need not be consecutive. Verify COUNT(*) for the path equals source_path_heads.observation_count and that the latest ID/observation fields equal the head. Verify that the accepted observation cursor belongs to this exact path, that COUNT(id <= accepted_id) equals accepted_observation_count, and that the cursor row's object ID/hash agree with the DuckDB checkpoint. The observed head generation must equal accepted_observation_count plus the number of suffix events.
+- Materialize the bounded path metadata, then end the SQLite transaction and close the connection before opening gzip archives or parsing CSV. The catalogue writer sets journal_mode=DELETE. A reader transaction held over file hashing/decompression can delay the writer's commit. This short metadata snapshot is the only intended reader lock.
+- The catalogue may advance after the read transaction closes. Do not treat this as a torn or invalid snapshot. The returned rows/head represent one internally consistent historical view. Because objects are immutable and addressed by content, the captured view can be verified and admitted; the next scan consumes any later observation ID.
+
+Read errors are classified. SQLITE_BUSY/locked, permission, temporary filesystem and database-availability failures abort the scan without writing DuckDB state. A successful read that reveals missing/corrupt path history, an accepted cursor that cannot be found, an incorrect path generation, or a head/history mismatch is permanent evidence-integrity failure and must persist quarantine. If no trustworthy head exists, the state machine needs a separate apply_catalogue_failure operation: it inserts a quarantine event with nullable observed object/cursor fields and updates source_path_control without fabricating an observation. It retains the active epoch/checkpoint. Existing quarantine remains sticky. The adapter must never repair the SQLite catalogue.
+
+### 3. Archive verification and tick-source metadata
+
+Do not use archive_catalogue.verify_archived_gzip for high-volume tick source objects: that helper currently calls stream.read() and materializes the entire decompressed object. The adapter needs a streaming verifier:
+
+1. Resolve the archive path with archive_catalogue.safe_join. Reject absolute paths, traversal and every symlink component.
+2. Stream the gzip member to EOF in fixed-size blocks, computing decompressed SHA-256 and byte count. Reaching EOF validates the gzip trailer/CRC. Compare both values with source_objects.sha256/original_size and the observation's identity. Do not modify or replace missing/corrupt evidence.
+3. Reopen the verified immutable object for a streaming CSV pass using UTF-8-sig and newline-preserving CSV semantics. Require unique headers and the required tick columns; derive the ordered header fingerprint using archive_catalogue.header_fingerprint. Count logical data records and verify row shape, symbol=XAUUSD and CSV run_id=the source_run_id component. Compare against source_objects.record_count, source_objects.header_fingerprint and chunks.row_count when those catalogue values are non-null.
+4. Verify source_object_id against the catalogue's deterministic run/path/hash identity. Cache successful verification per source_object_id for the life of one snapshot only. Do not treat chunks.validation_status as a substitute for this inspection.
+
+The state machine's archive_verified flag is true only after archive integrity and the source CSV identity/schema checks have passed. Collector sequence/quality findings remain an independent analytical eligibility concern; do not silently discard a correctly preserved occurrence because of a quality warning.
+
+For a first baseline, verify every historical observation object because the evaluator admits the complete FIRST_SEEN/APPEND_ONLY chain. For an accepted checkpoint, verify every unaccepted transition object plus the current head. The previously accepted object must also be resolved and verified for exact-prefix comparison. For explicit reconciliation, provide complete ordered observation/cursor metadata but only the selected current head has to pass full archive/CSV verification; the new epoch intentionally starts from that verified head while old epoch facts remain preserved. Older missing archive files do not need to be reconstructed to establish a new epoch.
+
+For APPEND, stream-compare the current head's decompressed bytes against the accepted checkpoint object's decompressed bytes for exactly checkpoint.original_size. Require byte-for-byte equality and independently confirm the computed prefix digest equals checkpoint.prefix_sha256. The accepted_prefix_sha256 passed to apply_snapshot is the full head digest for BASELINE and the previously accepted prefix digest for APPEND. A mismatch, missing accepted object or I/O uncertainty is not a safe append.
+
+### 4. API integration and transaction boundaries
+
+The adapter returns a fully checked PathSnapshot, exact-prefix result and accepted-prefix digest for the existing source_admission API. The only state-machine additions in this slice are:
+- a typed way to distinguish a permanent catalogue integrity issue from a transient read/availability error;
+- apply_catalogue_failure (name may change) to persist a quarantine event when an invalid/missing head cannot be represented honestly by PathSnapshot;
+- optional historical record/header metadata on ObservedRevision for reconciliation snapshots. Ordinary BASELINE/APPEND evaluation still requires complete, verified metadata for every relevant revision; reconciliation validates complete ordered IDs and a verified current head without pretending historical archives are present.
+
+The orchestration order is: open/read one SQLite metadata snapshot; close it; verify immutable archives and CSV identity; compute prefix comparison; begin one DuckDB transaction through apply_snapshot/apply_catalogue_failure; commit facts/checkpoint/event together later when a real fact writer exists. No SQLite transaction remains open during a DuckDB transaction. There is no cross-database atomicity claim.
+
+A later SQLite append after snapshot close is harmless: the admitted checkpoint records the exact observation ID/generation captured; the next scan sees and evaluates the new suffix. Never refresh only one part of the snapshot after verification.
+
+### 5. Acceptance matrix for this slice
+
+- Read-only URI and query_only enforcement; database bytes/schema remain unchanged.
+- One coherent read snapshot across run/head/history/object/chunk metadata; test that a writer append after release cannot produce a mixed snapshot.
+- Global ID gaps are accepted; duplicate/out-of-order IDs are rejected.
+- Per-path generation mismatch, head/last-observation mismatch, missing head/history, missing source object, deterministic source-object-ID mismatch and metadata disagreement are detected.
+- Accepted cursor must exist on the exact path and match source_object_id/hash; path count through cursor must equal checkpoint generation; suffix count must reconcile with current head generation.
+- First baseline receives complete history. Append receives only the suffix while still proving the accepted cursor against the full path count. A→B→A and an unsafe intermediate transition remain visible.
+- Gzip integrity, decompressed size/hash, CRC/truncation, safe path, symlink, duplicate/missing CSV headers, row shape, wrong symbol/run ID, record-count/header-fingerprint mismatch and nullable legacy header metadata.
+- Exact prefix matches and mismatches, accepted archive missing/corrupt, same object referenced by multiple observations, and append bytes without a complete extra data record.
+- Reconciliation includes full ordered IDs and verified current head, but can succeed when an older archive is unavailable; no history row or epoch fact is fabricated or deleted.
+- A permanent integrity error persists quarantine, including a missing-head case with no synthetic object identity. A transient SQLite lock/availability error leaves DuckDB untouched.
+- No Common Files access, no production database, no test logs/caches/bytecode, and clean repository after tests.
+
+### 6. Plan challenge
+
+- **What could break:** global observation IDs mistaken for per-path generations; incomplete nullable header metadata treated as valid; long DELETE-journal read transactions block ingest commits; separate SELECT transactions combine different catalogue versions; temporary locks converted into permanent quarantine; a missing head forced into a fake PathSnapshot; or a rebase incorrectly requiring all old archives to survive.
+- **What is overkill:** WAL conversion, a second catalogue database, a full database copy, a distributed lock/service, schema migrations merely to store derived header metadata, or a cross-database transaction.
+- **What was missing:** a path-generation proof independent of global IDs, accepted-cursor identity/count proof, release of the read transaction before archive I/O, streamed gzip verification, explicit transient-versus-integrity failures, and a no-fabrication quarantine operation.
+
+The adapter is not yet implemented. Its completion will prove that real SQLite catalogue evidence is translated correctly into the synthetic state-machine contract; it will still not normalize ticks or authorize production research.duckdb.

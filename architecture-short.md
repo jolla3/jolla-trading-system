@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. The isolated DuckDB admission-state prototype passed 25/25 focused tests and 142/142 full research tests on the host at commit `f136fa0`; SQLite/archive integration remains pending. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. The isolated DuckDB admission-state prototype passed 25/25 focused tests and 142/142 full research tests on the host at commit `f136fa0`; the read-only SQLite snapshot adapter is the next implementation gate. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -277,3 +277,8 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 Run the 25-test isolated admission-state suite on the host and fix any defects; then implement a read-only SQLite snapshot adapter with cursor/generation consistency tests; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; complete exporter/collector coexistence and source-default host verification with clean MetaEditor compile; measure gzip/ordinality processing cost and prove source-record numbering. Only after these gates implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
 
+
+
+### Next XAUUSD research gate: read-only catalogue snapshot adapter
+
+The next code slice is a read-only SQLite snapshot adapter, not the normalized ingestor. It must prove the per-path observation generation and accepted cursor, read head/history/object metadata in one short mode=ro transaction, close the transaction before streaming gzip/CSV verification, and distinguish permanent evidence faults from transient SQLite availability errors. It must never modify SQLite or read active Common Files. See architecture.md §16.8.9 and PRD.md §17.10. No production research.duckdb is authorized.

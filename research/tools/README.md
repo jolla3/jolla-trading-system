@@ -160,7 +160,7 @@ The final hardening implementation was published in commits c88f74bb6b5b61882113
 ### Current limitations that affect normalizer readiness
 
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship and advances `source_path_heads` even for REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have `chunks.validation_status='valid'`. These fields preserve raw observations; neither is an admission authority.
-2. **The isolated DuckDB admission-state prototype exists; host tests and integration remain open.** `source_admission.py` evaluates bounded observation snapshots and persists epochs, checkpoints, quarantine and admission events in the supplied DuckDB connection. It does not read SQLite/archive files, parse CSV or load market facts. The SQLite snapshot adapter and production normalizer remain unimplemented. See `architecture.md` §16.8.8.
+2. **The isolated DuckDB admission-state prototype is host-accepted at f136fa0: 25/25 focused admission tests and 142/142 full research tests passed. The SQLite snapshot adapter, streamed archive verifier and fact loader remain unimplemented.** `source_admission.py` evaluates bounded observation snapshots and persists epochs, checkpoints, quarantine and admission events in the supplied DuckDB connection. It does not read SQLite/archive files, parse CSV or load market facts. The SQLite snapshot adapter and production normalizer remain unimplemented. See `architecture.md` §16.8.8.
 3. **Snapshot archival is opt-in and coverage remains unproven.** `publish_snapshots.py` archives/registers JSON only when `--archive-root` is provided. A failure can leave published JSON without a catalogue row; orphan scanning does not infer/register snapshot identity.
 4. **Gzip suffix cost and record numbering remain open.** DuckDB 2.0.0 may parse/decompress a complete gzip file despite ordinal filtering. BOM, LF/CRLF, quoted fields, blank records and terminal-newline behavior need a measured contract.
 
@@ -195,6 +195,21 @@ Host acceptance on 2026-11-17 at commit `f136fa09d54e5472e96861d382d31d01b8e7ff0
 - Never use `chunks.validation_status` or the latest `source_path_heads` row alone to admit a revision.
 - Facts, quality state, admission events and checkpoints commit in one DuckDB transaction. SQLite remains a read-only upstream catalogue; no cross-database atomicity is claimed.
 - Normalize snapshots only from verified catalogue rows and gzip objects for the exact published JSON bytes.
+
+
+### Next implementation slice: read-only catalogue snapshot adapter
+
+The source audit has identified details the adapter must not guess:
+
+- source_file_observations.id is global AUTOINCREMENT; source_path_heads.observation_count is per path. IDs may have gaps.
+- source_objects.header_fingerprint is nullable and the current ingestor does not populate it. Derive it from verified archived CSV headers and cross-check any stored value.
+- The catalogue writer uses SQLite DELETE journal mode. Read the run/head/history/object/chunk metadata in one short read-only transaction, then close it before gzip/CSV verification.
+- Accepted checkpoints require proof that their observation cursor belongs to the path, its prefix count matches the saved generation, and its object/hash match. Only then read the suffix.
+- Verify gzip SHA-256, decompressed byte count and CRC in constant memory; verify CSV headers, row count, symbol and run identity from immutable archive objects. Do not call the existing full-buffer gzip verifier for large tick files.
+- Permanent catalogue/archive integrity faults quarantine in DuckDB. Temporary SQLite busy/locked or availability failures abort without mutating state. A missing head needs an explicit quarantine API rather than a fabricated head.
+- No SQLite writes/migrations, active Common Files access, facts loader or production research.duckdb.
+
+The detailed contract and failure matrix are in architecture.md §16.8.9 and PRD.md §17.10. Implement this adapter and its isolated fixtures before any normalized tick-fact code.
 
 ### Snapshot publishing operations
 
