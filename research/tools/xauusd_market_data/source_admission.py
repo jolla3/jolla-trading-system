@@ -893,7 +893,11 @@ def apply_catalogue_failure(
         raise ValueError("reason_code must be non-empty")
     if not isinstance(detail, str) or not detail.strip():
         raise ValueError("detail must be non-empty")
-    if not key.run_id.startswith(f"{EXPECTED_ACCOUNT_MODE}|{EXPECTED_SERVER}|"):
+    if (
+        key.source_namespace != "hfm-mt5-ticks-v1"
+        or not key.run_id.startswith(f"{EXPECTED_ACCOUNT_MODE}|{EXPECTED_SERVER}|")
+        or not key.run_id.rsplit("|", 1)[-1]
+    ):
         return AdmissionResult(
             AdmissionAction.REJECTED_SCOPE,
             "SOURCE_SCOPE_NOT_ALLOWED",
@@ -903,6 +907,7 @@ def apply_catalogue_failure(
     if (
         path.is_absolute()
         or ".." in path.parts
+        or path.as_posix() != key.source_relative_path
         or "\\" in key.source_relative_path
         or not path.name.startswith("ticks_XAUUSD_")
         or not path.name.endswith(".csv")

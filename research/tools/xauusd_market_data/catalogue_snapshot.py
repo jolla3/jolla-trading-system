@@ -560,7 +560,20 @@ def _archive_path(archive_root: Path, metadata: _ObjectMetadata) -> Path:
         ):
             raise ValueError("archive path must be a normalized safe relative POSIX path")
         return safe_join(archive_root, *parts)
-    except (ValueError, OSError) as exc:
+    except PermissionError as exc:
+        raise CatalogueUnavailableError(
+            f"Archive path metadata is not readable for {metadata.source_object_id}: {exc}"
+        ) from exc
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EIO, errno.ETIMEDOUT):
+            raise CatalogueUnavailableError(
+                f"Archive path I/O failed for {metadata.source_object_id}: {exc}"
+            ) from exc
+        raise _integrity(
+            "ARCHIVE_PATH_UNSAFE",
+            f"Unsafe archive path for source object {metadata.source_object_id}: {exc}",
+        ) from exc
+    except ValueError as exc:
         raise _integrity(
             "ARCHIVE_PATH_UNSAFE",
             f"Unsafe archive path for source object {metadata.source_object_id}: {exc}",

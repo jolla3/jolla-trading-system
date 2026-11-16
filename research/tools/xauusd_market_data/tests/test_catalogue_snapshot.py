@@ -431,16 +431,14 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_read_transaction_is_closed_before_archive_verification(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        first = self._first_data()
+        first_hash = hashlib.sha256(first).hexdigest()
+        second = first + (",".join(sample_row(2)) + "\n").encode()
         original = adapter._verify_object
         writer_completed: list[bool] = []
 
         def verify_then_write(root, metadata, source_run_id, cache):
-            with sqlite3.connect(self.catalogue_path, timeout=0.1) as writer:
-                writer.execute(
-                    "UPDATE runs SET server='HFMarketsKE-Live2' WHERE run_id=?",
-                    (RUN_ID,),
-                )
-                writer.commit()
+            self._add_revision(second, "APPEND_ONLY", first_hash)
             writer_completed.append(True)
             return original(root, metadata, source_run_id, cache)
 
@@ -448,6 +446,12 @@ class CatalogueSnapshotTests(unittest.TestCase):
             bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
         self.assertEqual(writer_completed, [True])
         self.assertEqual(bundle.snapshot.head.observation_count, 1)
+        with sqlite3.connect(self.catalogue_path) as reader:
+            current_generation = reader.execute(
+                "SELECT observation_count FROM source_path_heads WHERE run_id=? AND relative_path=?",
+                (RUN_ID, RELATIVE),
+            ).fetchone()[0]
+        self.assertEqual(current_generation, 2)
 
     def test_transient_exclusive_lock_does_not_create_catalogue_quarantine(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
