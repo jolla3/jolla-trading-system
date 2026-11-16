@@ -160,9 +160,28 @@ The final hardening implementation was published in commits c88f74bb6b5b61882113
 ### Current limitations that affect normalizer readiness
 
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship and advances `source_path_heads` even for REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have `chunks.validation_status='valid'`. These fields preserve raw observations; neither is an admission authority.
-2. **Persistent admission/quarantine is designed, not implemented.** DuckDB must inspect all SQLite source transitions after the last accepted observation cursor, persist quarantine across restart, and require explicit reconciliation into a new source epoch. A later APPEND_ONLY event must not hide an unsafe intermediate revision. See `architecture.md` §16.8.8.
+2. **The isolated DuckDB admission-state prototype exists; host tests and integration remain open.** `source_admission.py` evaluates bounded observation snapshots and persists epochs, checkpoints, quarantine and admission events in the supplied DuckDB connection. It does not read SQLite/archive files, parse CSV or load market facts. The SQLite snapshot adapter and production normalizer remain unimplemented. See `architecture.md` §16.8.8.
 3. **Snapshot archival is opt-in and coverage remains unproven.** `publish_snapshots.py` archives/registers JSON only when `--archive-root` is provided. A failure can leave published JSON without a catalogue row; orphan scanning does not infer/register snapshot identity.
 4. **Gzip suffix cost and record numbering remain open.** DuckDB 2.0.0 may parse/decompress a complete gzip file despite ordinal filtering. BOM, LF/CRLF, quoted fields, blank records and terminal-newline behavior need a measured contract.
+
+### Isolated admission-state prototype (not connected to ingestion)
+
+Source: `xauusd_market_data/source_admission.py`; tests: `tests/test_source_admission.py`.
+
+This is a control-state prototype, not the normalizer. It accepts a caller-supplied bounded SQLite observation snapshot and explicit results for immutable-archive and exact-prefix verification. It does not open SQLite, inspect archive gzip files, read Common Files, parse CSV, insert tick facts or import from `ingest.py`. The caller/adapter that supplies those verified inputs does not exist yet.
+
+The DuckDB tables for source control, epochs, checkpoints and admission events are created only in the connection supplied by the caller. Tests create file-backed databases inside `TemporaryDirectory`, close/reopen them to prove persistence, and remove them on exit. Baseline/append/reconciliation operations require a fact-writer callback that runs in the same transaction as the checkpoint and admission event. The callback is used only with synthetic rows in tests; it is not a production fact schema.
+
+Append-only bytes with no additional complete data rows return `DEFER`: no facts or checkpoint are advanced and the path is not quarantined. The next scan re-evaluates all transitions since the accepted cursor. An unsafe transition still quarantines, even when a later head looks append-compatible.
+
+Run the isolated state tests:
+```bash
+PYTHONDONTWRITEBYTECODE=1 "$HOME/.venvs/jolla-xauusd-research/bin/python" -B -m unittest discover \\
+  -s research/tools/xauusd_market_data/tests \\
+  -p 'test_source_admission.py' -v
+```
+
+The 25 tests have been authored; host execution is pending. Passing them will validate only the state prototype against synthetic snapshots, not the correctness of a future SQLite/archive adapter.
 
 ### Rules the future normalizer must enforce
 

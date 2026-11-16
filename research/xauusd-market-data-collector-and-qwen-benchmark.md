@@ -637,9 +637,9 @@ Host validation on 2026-11-17: **41/41** focused archive-catalogue tests and **1
 The regression test verifies A1 → B → A2, the exact supersession chain, equal-second ordering and unchanged-rescan idempotency after the reversion. The correction changes assessment identity/history only; it does not authorize normalized admission or clear quarantine.
 
 
-### 11.9 Persistent source admission, quarantine and source epochs — design only (2026-11-17)
+### 11.9 Persistent source admission, quarantine and source epochs — design plus isolated prototype (2026-11-17)
 
-This section turns the normative admission rules in §11.7 into an implementable state protocol. It is a design-only update; no DuckDB normalizer or production `research.duckdb` is authorized.
+This section turns the normative admission rules in §11.7 into an implementable state protocol. An isolated DuckDB state prototype now exists; host test execution and SQLite/archive integration remain pending. No production normalizer or `research.duckdb` is authorized.
 
 #### Existing behavior and why the latest head is insufficient
 
@@ -667,6 +667,8 @@ The SQLite `source_file_observations.id` is the ordered cursor for a path's obse
 4. With an accepted epoch, any transition after the accepted cursor with relationship `REVERSION`, `SHRUNK`, `PREFIX_CHANGED`, `PREFIX_UNKNOWN` or `MIGRATION_BOOTSTRAP` quarantines the path. Missing/corrupt archive objects, missing cursors, generation regression and inconsistent history also quarantine. A later safe-looking event does not erase an earlier unsafe event.
 5. `APPEND_ONLY` is only a candidate. Compare the current immutable source byte-for-byte against the exact raw-byte prefix recorded in the accepted checkpoint; validate schema and row-number mapping; then add only source records after the accepted data-record count. `UNCHANGED` is a no-op only when object identity and prefix agree with that checkpoint.
 6. Keep structural validity, revision compatibility and analytical eligibility independent. Preserve verified raw source occurrences; quality rules may exclude records from validated views, but source evidence is not silently deleted.
+7. If an append-compatible suffix contains no additional complete data records, defer it without changing the accepted checkpoint or quarantining the path. Re-evaluate the unaccepted observation chain when a later complete suffix appears.
+8. Baseline, append and reconciliation facts must be committed through a required fact-writer callback in the same DuckDB transaction as the checkpoint and admission event.
 
 When a path is quarantined, one DuckDB transaction appends the quarantine event and moves `source_path_control` to `QUARANTINED`. No candidate facts or checkpoint advancement are committed. The raw archiver continues independently; normalizer restarts and later scans refuse the path until explicit reconciliation.
 
@@ -695,4 +697,6 @@ Normalized occurrence identity is `(source_epoch_id, source_record_number)`. Ord
 - **What is overkill:** a second SQLite quarantine ledger, a distributed admission service or cross-database transaction. DuckDB owns normalized state and SQLite already preserves observed transition history.
 - **What was missing:** a durable observation cursor, a persisted quarantine projection, and an epoch identity to make explicit rebase safe and auditable.
 
-This design remains unimplemented. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence and clean MetaEditor compile, gzip/ordinality cost, and CSV source-record semantics remain independent gates. Do not create production `research.duckdb` yet.
+`source_admission.py` implements the pure admission decision function and DuckDB persistence for source control, epochs, checkpoints, quarantine and operator reconciliation. `tests/test_source_admission.py` contains 25 tests using disposable file-backed DuckDB databases and synthetic observations; the host run is pending. The module consumes externally verified snapshot/prefix inputs and does not implement the SQLite catalogue reader, archive verifier, CSV parser or fact loader. It is not wired into `ingest.py`.
+
+Snapshot catalogue coverage/reconciliation, exporter/collector coexistence and clean MetaEditor compile, gzip/ordinality cost, and CSV source-record semantics remain independent gates. Do not create production `research.duckdb` yet.

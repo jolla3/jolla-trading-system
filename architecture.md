@@ -1244,7 +1244,7 @@ Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **1
 This correction affects assessment identity only. It does not change normalized admission or quarantine semantics.
 
 
-#### 16.8.8 Persistent source admission, quarantine and source epochs — design only (2026-11-17)
+#### 16.8.8 Persistent source admission, quarantine and source epochs — design plus isolated prototype (2026-11-17)
 
 The current raw ingestor intentionally records every changed observed source head, including unsafe relationships. `commit_source_observation` updates `source_path_heads` for `REVERSION`, `SHRUNK`, `PREFIX_CHANGED` and `PREFIX_UNKNOWN`; it does not act as an accepted-checkpoint gate. `chunks.validation_status` describes structural/collector validation and may be `valid` for a non-append revision. This separation preserves raw evidence and must remain unchanged.
 
@@ -1267,6 +1267,8 @@ These are normalized DuckDB state tables, not SQLite catalogue additions. The ac
 4. With an accepted checkpoint, inspect every observed transition since its accepted cursor. Any `REVERSION`, `SHRUNK`, `PREFIX_CHANGED`, `PREFIX_UNKNOWN`, `MIGRATION_BOOTSTRAP`, missing/corrupt archive object, missing cursor or inconsistent history quarantines the path. Inspecting only the current/latest relationship is insufficient.
 5. `APPEND_ONLY` is a candidate signal, not admission proof. Compare the current immutable source byte-for-byte against the checkpoint's exact accepted raw-byte prefix; verify schema and source-record mapping; then insert only records after the accepted data-record count. `UNCHANGED` is a no-op only when object identity and accepted prefix match.
 6. Keep structural validity, revision compatibility and analytical eligibility separate. Never use `chunks.validation_status` as the sole admission gate.
+7. An append-compatible byte suffix that adds no complete data records returns `DEFER`: do not advance the accepted checkpoint, write facts or quarantine. Re-evaluate the full unaccepted observation chain on the next scan; a later complete suffix may then be admitted.
+8. Baseline, append and reconciliation transitions must include their normalized fact writes through a required callback in the same DuckDB transaction. It is invalid to commit a checkpoint without the corresponding facts.
 
 On detection, a DuckDB transaction appends the quarantine event and changes the control row to `QUARANTINED`; it inserts no candidate facts and advances no accepted checkpoint. Later raw observations may continue in SQLite, but ordinary normalization refuses the path even when a newer event looks append-compatible. Quarantine survives restart.
 
@@ -1278,4 +1280,6 @@ Normalized occurrence identity is `(source_epoch_id, source_record_number)`; the
 
 **Plan challenge.** Latest-head-only checks can miss an unsafe intermediate revision. In-memory quarantine is lost on restart. Clearing a flag or rebasing a checkpoint in place can silently corrupt lineage. A second SQLite quarantine ledger, distributed lock/service or cross-database transaction would be overkill: DuckDB is the normalized-state authority and SQLite already records observed history. The missing pieces were a persistent observation cursor, durable quarantine and an explicit source-epoch boundary for rebase.
 
-This is a design, not implementation evidence. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, clean MetaEditor compile, gzip/ordinality cost and record-number semantics remain open. Do not create production `research.duckdb` yet.
+`source_admission.py` and `tests/test_source_admission.py` now encode this state contract as an isolated DuckDB prototype. The test module uses disposable database files and synthetic observation snapshots. Host execution is pending. No SQLite catalogue adapter, archive verifier, CSV parser, tick fact loader or integration with `ingest.py` exists in this slice. The prototype proves neither that real catalogue snapshots are assembled correctly nor that archive/prefix verification is correct.
+
+Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, clean MetaEditor compile, gzip/ordinality cost and record-number semantics remain open. Do not create production `research.duckdb` yet.

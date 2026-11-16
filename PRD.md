@@ -774,9 +774,9 @@ The test `test_assessment_identity_tracks_a_b_a_and_unchanged_is_noop` verifies 
 This closes the assessment-identity defect only. It does not convert SQLite observed heads into accepted DuckDB checkpoints, release quarantine, or authorize the normalizer.
 
 
-## 17.9 Persistent source admission and quarantine — design decision (2026-11-17)
+## 17.9 Persistent source admission and quarantine — design plus isolated prototype (2026-11-17)
 
-This is a documentation/design slice. No DuckDB normalizer, production database or source-admission implementation is authorized by this section.
+This section authorizes only an isolated DuckDB state-machine prototype and disposable tests. It does not authorize a SQLite adapter, normalized fact loader, production normalizer or production database.
 
 ### Observed facts from the current implementation
 
@@ -805,10 +805,10 @@ These are DuckDB-owned tables. They do not belong in the SQLite raw catalogue. D
 2. Verify each candidate immutable archive object against its catalogue hash and original byte size. Validate exact account mode, broker/server, symbol, source schema/header and record-count semantics. Never open a live Common Files file as normalizer input.
 3. With no accepted epoch, `FIRST_SEEN` can establish an initial baseline only if the complete observation history contains no unsafe transition and the current immutable object passes full verification. `MIGRATION_BOOTSTRAP` is not a trustworthy chronology and always requires explicit reconciliation.
 4. With an accepted checkpoint, inspect the entire transition history since its accepted observation cursor. Any `REVERSION`, `SHRUNK`, `PREFIX_CHANGED`, `PREFIX_UNKNOWN`, `MIGRATION_BOOTSTRAP`, missing/corrupt archive object, missing cursor or inconsistent history quarantines the path. Do not inspect only the latest relationship: a later append-compatible observation must not hide an earlier unsafe transition.
-5. `APPEND_ONLY` is only a candidate signal. Compare the current immutable source byte-for-byte against the exact raw-byte prefix represented by the accepted checkpoint, then verify header/schema and source-record mapping. Insert only source occurrences after the accepted record count. `UNCHANGED` is a no-op only when the observed object and prefix agree with the accepted checkpoint.
+5. `APPEND_ONLY` is only a candidate signal. Compare the current immutable source byte-for-byte against the exact raw-byte prefix represented by the accepted checkpoint, then verify header/schema and source-record mapping. Insert only source occurrences after the accepted record count. If the byte suffix has no additional complete data records, return `DEFER` without advancing the checkpoint or quarantining; re-evaluate the full unaccepted history on the next scan. `UNCHANGED` is a no-op only when the observed object and prefix agree with the accepted checkpoint.
 6. Structural validity, revision compatibility and analytical eligibility remain separate. A structurally valid but revision-quarantined file is archived and remains unavailable to normalized ingestion. Quality findings may exclude individual occurrences from analytical views without deleting their source rows.
 
-When quarantine is detected, one DuckDB transaction appends the admission/quarantine event and changes `source_path_control` to `QUARANTINED`; it does not advance the accepted checkpoint or insert candidate facts. Later scans may continue to add raw SQLite archive evidence, but cannot clear the DuckDB quarantine. Regular ingestion must refuse the path while that state is active, even if a newer observed relationship is `APPEND_ONLY`.
+When quarantine is detected, one DuckDB transaction appends the admission/quarantine event and changes `source_path_control` to `QUARANTINED`; it does not advance the accepted checkpoint or insert candidate facts. Later scans may continue to add raw SQLite archive evidence, but cannot clear the DuckDB quarantine. Regular ingestion must refuse the path while that state is active, even if a newer observed relationship is `APPEND_ONLY`. Baseline, append and reconciliation commits require a fact-writer callback in that same DuckDB transaction; a checkpoint cannot advance by itself.
 
 ### Explicit reconciliation and source epochs
 
@@ -843,4 +843,6 @@ Facts, source-object metadata, occurrence quality, admission event and accepted 
 - **What is overkill:** a second SQLite quarantine ledger, a distributed lock/service, a cross-database transaction or a general workflow engine. DuckDB is the one normalized-state authority and the existing SQLite event history is the observed-evidence input.
 - **What was missing:** an observation-history cursor, an explicit source-epoch boundary for rebases, and a defined default against silently joining facts across epochs.
 
-This design is not implementation evidence. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, MetaEditor compile acceptance, DuckDB gzip/ordinality cost and CSV record-number semantics remain separate gates. Production `research.duckdb` must not be created until the approved implementation and all acceptance gates pass.
+`research/tools/xauusd_market_data/source_admission.py` and `tests/test_source_admission.py` now provide an isolated state-machine prototype. The pure evaluator consumes a bounded observation snapshot plus caller-supplied archive/prefix verification results; the DuckDB store persists epochs, checkpoints, control state and admission events. The 25 disposable-database tests have been authored but have not yet been run in the host environment. The prototype requires a fact-writer callback for baseline/append/reconciliation so facts and checkpoints share one DuckDB transaction. It does not open SQLite, read archives, parse CSV, normalize ticks or touch MT5 files. It is not wired into `ingest.py`.
+
+This prototype is not implementation evidence for the SQLite adapter or normalized fact loader. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, MetaEditor compile acceptance, DuckDB gzip/ordinality cost and CSV record-number semantics remain separate gates. Production `research.duckdb` must not be created until the approved implementation and all acceptance gates pass.

@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. Persistent DuckDB admission/quarantine, snapshot catalogue coverage and the other normalized-ingestion gates remain open. DuckDB normalizer is not implemented or yet implementation-ready. Future execution remains separately gated.  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. An isolated DuckDB admission-state prototype now exists, but its 25 host tests and SQLite/archive integration remain pending. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -248,7 +248,7 @@ Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **1
 ### Current limitations that affect normalizer readiness
 
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. `chunks.validation_status='valid'` can describe a structurally valid file whose revision is unsafe to append.
-2. **Persistent admission/quarantine is designed but not implemented.** DuckDB must own durable quarantine and accepted checkpoints. The normalizer must inspect the full SQLite transition history after the last accepted observation cursor; a later APPEND_ONLY event must not hide an unsafe intermediate revision. Explicit reconciliation creates a new source epoch and never rewrites old facts/checkpoints. See `architecture.md` §16.8.8 and detailed research design §11.9.
+2. **An isolated DuckDB admission-state prototype now exists; host tests and integration remain open.** It persists quarantine, checkpoints and source epochs and defers append-only byte changes that contain no new complete records. It requires fact writes and checkpoint transitions to share one DuckDB transaction. It consumes pre-verified snapshots; it does not read SQLite/archive files or load normalized facts. The SQLite adapter and production normalizer are not implemented. See `architecture.md` §16.8.8 and detailed research design §11.9.
 3. **Snapshot catalogue coverage is not proven.** The publisher's `--archive-root` remains optional. Published JSON without catalogue registration and orphan gzip objects require identity-aware reconciliation; orphan scanning does not infer snapshot identity.
 4. **Gzip suffix cost and source-record numbering remain unproven.** DuckDB 2.0.0 may parse/decompress a full gzip object despite logical ordinality filtering; BOM, LF/CRLF, quoted fields, blank lines and terminal-newline semantics still require measured validation.
 
@@ -275,5 +275,5 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Remaining gates
 
-Implement and test the §16.8.8 persistent admission/quarantine/source-epoch protocol; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; complete exporter/collector coexistence and source-default host verification with clean MetaEditor compile; measure gzip/ordinality processing cost and prove source-record numbering. Only then implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
+Run the 25-test isolated admission-state suite on the host and fix any defects; then implement a read-only SQLite snapshot adapter with cursor/generation consistency tests; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; complete exporter/collector coexistence and source-default host verification with clean MetaEditor compile; measure gzip/ordinality processing cost and prove source-record numbering. Only after these gates implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
 
