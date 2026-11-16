@@ -79,6 +79,18 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn('"payload_sha256"', self.code)
         self.assertIn('"created_at"', self.code)
 
+    def test_completed_m15_uses_actual_previous_bar_and_rollover_fence(self) -> None:
+        self.assertIn("iTime(InpSymbol,PERIOD_M15,1)", self.code)
+        self.assertIn("M15_BOUNDARY_CHANGED_BEFORE_BUILD", self.code)
+        self.assertIn("M15_BOUNDARY_CHANGED_DURING_BUILD", self.code)
+        self.assertNotIn("g_pending_m15_open-PeriodSeconds", self.code)
+
+    def test_handoff_retry_precedes_any_market_read(self) -> None:
+        build = self.code.index("bool BuildSnapshot(const datetime completed_m15_open)")
+        retry = self.code.index("retry=handoff_only", build)
+        preflight = self.code.index("MqlTick preflight_tick", build)
+        self.assertLess(retry, preflight)
+
     def test_quote_builder_receives_capture_server_time(self) -> None:
         self.assertIn("const MqlTick &tick,const datetime server_now,const long age_ms", self.code)
         self.assertIn("BuildQuoteJson(quote_tick,server_now,quote_age_ms", self.code)
