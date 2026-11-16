@@ -1020,7 +1020,12 @@ int OnInit()
 
    string company_upper=g_company;
    StringToUpper(company_upper);
-   if(StringFind(company_upper,"HFM")<0 || g_server!=InpExpectedServer ||
+   StringReplace(company_upper," ","");
+   StringReplace(company_upper,".","");
+   StringReplace(company_upper,"-","");
+   StringReplace(company_upper,"(","");
+   StringReplace(company_upper,")","");
+   if(StringFind(company_upper,"HFM")!=0 || g_server!=InpExpectedServer ||
       StringLen(g_account_currency)<3 || StringLen(g_account_currency)>8)
    {
       PrintFormat("REFUSED: company/server mismatch company=%s server=%s",
