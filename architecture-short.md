@@ -179,7 +179,7 @@ This is the current delivery position, not a replacement for the product destina
 ### Current scope
 
 - Active LIVE research tuple: HFM / HFMarketsKE-Live2 / exact symbol XAUUSD.
-- The inspected collector v1.05 run manifest recorded `configured_symbols=XAUUSD` and `RUNNING`. The source default still says `XAUUSD,XAUUSD247`; source default and runtime configuration must not be conflated.
+- The inspected collector v1.05 run manifest recorded `configured_symbols=XAUUSD` and `RUNNING`. The repository source default has since been narrowed to `XAUUSD` only and guarded by a static test; the full host test suite and clean MetaEditor compile remain pending. No active terminal instance was changed. Source, compiled EA and runtime configuration remain distinct evidence.
 - Separate read-only snapshot exporter, own EA/chart and output namespace; completed M15 boundary capture of M1/M5/M15/H1/H4 bars plus quote.
 - Closed payload + readiness manifest; Python validates identity, schema, size and SHA-256, then atomically publishes immutable snapshots.
 - XAUUSD247 remains a distinct historical CFD/dataset. Preserve its evidence; exclude it from the current XAUUSD input tuple. Never merge the two series.
