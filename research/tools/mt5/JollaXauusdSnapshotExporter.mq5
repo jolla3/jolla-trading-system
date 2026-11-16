@@ -151,7 +151,7 @@ string MakeRunId()
    StringReplace(stamp,".","");
    StringReplace(stamp,":","");
    StringReplace(stamp," ","_");
-   return "run_"+stamp+"_"+StringFormat("%u",GetTickCount());
+   return "run_"+stamp+"_"+JU((ulong)ChartID())+"_"+StringFormat("%u",GetTickCount());
 }
 
 string MakeSnapshotId(const datetime completed_m15_open)
@@ -160,7 +160,7 @@ string MakeSnapshotId(const datetime completed_m15_open)
    StringReplace(stamp,".","");
    StringReplace(stamp,":","");
    StringReplace(stamp," ","_");
-   return "XAUUSD_"+stamp+"_"+StringFormat("%u",GetTickCount());
+   return "XAUUSD_"+stamp+"_"+JU((ulong)ChartID())+"_"+StringFormat("%u",GetTickCount());
 }
 
 // -----------------------------------------------------------------------------
@@ -228,7 +228,7 @@ bool WriteClosedUtf8File(const string relative_path,const string content,
    ulong file_size=FileSize(handle);
    FileClose(handle);
 
-   if(written==0 || file_size==0 || (ulong)written!=file_size)
+   if(written==0 || file_size==0)
    {
       PrintFormat("EXPORTER_FILE_WRITE_ERROR path=%s written=%u size=%I64u",
                   relative_path,written,file_size);
@@ -388,7 +388,13 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
    int copy_error=GetLastError();
    g_copyrates_duration_us+=GetMicrosecondCount()-started_us;
    g_copyrates_request_count++;
-   if(copied!=InpBarsPerTimeframe || copy_error!=0) return false;
+   if(copied!=InpBarsPerTimeframe || copy_error!=0)
+   {
+      PrintFormat("SNAPSHOT_COPYRATES_FAILED timeframe=%s kind=completed copied=%d error=%d duration_ms=%.3f",
+                  EnumToString(timeframe),copied,copy_error,
+                  (double)(GetMicrosecondCount()-started_us)/1000.0);
+      return false;
+   }
    if(!SeriesIsSynchronized(timeframe)) return false;
 
    MqlRates forming[];
@@ -400,7 +406,13 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
    int forming_error=GetLastError();
    g_copyrates_duration_us+=GetMicrosecondCount()-started_us;
    g_copyrates_request_count++;
-   if(forming_copied!=1 || forming_error!=0) return false;
+   if(forming_copied!=1 || forming_error!=0)
+   {
+      PrintFormat("SNAPSHOT_COPYRATES_FAILED timeframe=%s kind=forming copied=%d error=%d duration_ms=%.3f",
+                  EnumToString(timeframe),forming_copied,forming_error,
+                  (double)(GetMicrosecondCount()-started_us)/1000.0);
+      return false;
+   }
    if(!SeriesIsSynchronized(timeframe)) return false;
 
    string bars="[";
@@ -550,7 +562,7 @@ string BuildClockJson(const datetime server_now,const datetime gmt_now,
    string result="{";
    result+="\"server_time\":"+ServerTimePoint(server_now,"TimeTradeServer");
    result+=",\"utc_estimate\":"+
-           TimePointJson(IsoTime(utc_estimate),"utc","estimated",
+           TimePointJson(IsoTime(utc_estimate)+"Z","utc","estimated",
                          "TimeTradeServer minus TimeGMT");
    result+=",\"local_time\":"+
            TimePointJson(IsoTime(local_now),"system_local","observed","TimeLocal");
