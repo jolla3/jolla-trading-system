@@ -47,6 +47,7 @@ MANIFEST_FIELDS = {
     "server",
     "symbol",
     "contract_fingerprint",
+    "payload_sha256",
     "created_at",
 }
 TIMEFRAMES = ("M1", "M5", "M15", "H1", "H4")
@@ -185,6 +186,12 @@ def validate_manifest(
     _require(
         isinstance(fingerprint, str) and re.fullmatch(r"[0-9A-Fa-f]{64}", fingerprint) is not None,
         "manifest contract_fingerprint is not SHA-256",
+    )
+    payload_digest = manifest["payload_sha256"]
+    _require(
+        isinstance(payload_digest, str)
+        and re.fullmatch(r"[0-9A-Fa-f]{64}", payload_digest) is not None,
+        "manifest payload_sha256 is not SHA-256",
     )
     _require(isinstance(manifest["created_at"], str) and bool(manifest["created_at"]),
              "manifest created_at is missing")
@@ -402,6 +409,10 @@ def publish_ready_manifest(
 
     raw = _read_stable_file(payload_path, payload_bytes)
     digest = sha256_bytes(raw)
+    _require(
+        digest.casefold() == manifest["payload_sha256"].casefold(),
+        "payload SHA-256 does not match readiness manifest",
+    )
     packet = _decode_json(raw, "snapshot payload")
     validate_snapshot_contract(packet, manifest, validate_schema, expected_environment)
 
