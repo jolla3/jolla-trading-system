@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sys
 import tempfile
 import unittest
@@ -25,8 +26,8 @@ from source_admission import (
 )
 
 
-def digest(letter: str) -> str:
-    return letter.lower() * 64
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def revision(
