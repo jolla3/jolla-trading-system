@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Proposed; no implementation authorized before the V29 audit and authorization gates.  
-**Version:** 0.4  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. Future execution remains separately gated.  
+**Version:** 0.5  
 **Last updated:** 2026-11-16  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
@@ -160,3 +160,40 @@ Preserve section 12's v1.05 collector contract, market-state input schema, chall
 **Non-interference:** the exporter never touches `JollaResearch/HFM/`, active collector CSVs, collector settings or terminal permissions. Separate chart context still shares terminal/history resources. Measure CopyRates/CopyTicks duration and collector TIMER_LAG/poll changes; fail closed on partial bars, stale quote, identity mismatch or publication error.
 
 **Current work order:** (1) repository integration complete, (2) V29 source audit complete but historical runtime cause pending, (3) implement and test this exporter/handoff, (4) implement Qwen output schema/runner, (5) pin and benchmark installed 4B Qwen, (6) begin XAUUSD-only shadow observations.
+
+
+## 14. Current milestone — XAUUSD research data foundation (2026-11-16)
+
+This is the current delivery position, not a replacement for the product destination above. The target remains the portfolio-aware AI trading system described by PRD.md and architecture.md: one account-scoped AI authority, independent entry and per-position management decisions, deterministic account supervision, one execution coordinator, replay, learning and separately gated Research/Shadow/Demo/Live stages.
+
+### Current scope
+
+- Active LIVE research tuple: HFM / HFMarketsKE-Live2 / exact symbol XAUUSD.
+- The inspected collector v1.05 run manifest recorded `configured_symbols=XAUUSD` and `RUNNING`. The source default still says `XAUUSD,XAUUSD247`; source default and runtime configuration must not be conflated.
+- Separate read-only snapshot exporter, own EA/chart and output namespace; completed M15 boundary capture of M1/M5/M15/H1/H4 bars plus quote.
+- Closed payload + readiness manifest; Python validates identity, schema, size and SHA-256, then atomically publishes immutable snapshots.
+- XAUUSD247 remains a distinct historical CFD/dataset. Preserve its evidence; exclude it from the current XAUUSD input tuple. Never merge the two series.
+
+### Evidence captured
+
+- MetaEditor: 0 errors, 0 warnings; EX5 installed.
+- 64 Python/static source-contract tests passed.
+- Nine LIVE XAUUSD snapshots (M15 opens 15:45–17:45 broker time) published and validated; 64 completed bars per timeframe; sampled M1/M5/M15 OHLC aggregation differences were zero.
+- One 60-second coexistence sample showed collector progress and no sign of degradation in the observed records; CPU averaged 9.60% of one core, peaked at 17%, RSS about 152–154 MiB. This is not proof of zero impact or a before/after baseline.
+- Data quality remains degraded: tick sample disabled, external context/session schedule absent, instrument class unknown. Not approved as unqualified AI input.
+- Completed bars use naive broker-server wall time; observed server clock UTC+2, EAT UTC+3.
+
+### What is still missing
+
+1. Finish and document bounded coexistence acceptance without modifying the active collector.
+2. Reconcile collector source default, actual runtime configuration, README and research docs.
+3. Design a normalized, queryable research database. Existing raw CSV archive/index metadata and JSON snapshot publisher are not that database.
+4. Define raw-to-normalized lineage, timestamp semantics, idempotency, deduplication, quality propagation and replay.
+5. Build reproducible analytical datasets: frequency, spread, quote gaps, volatility, sessions, regimes and price action.
+6. Build the strict XAUUSD entry-shadow schema/runner/journal; verify and pin the local model; benchmark grounding, decision quality and latency.
+7. Continue the four-week collection coverage review; duration alone does not prove sufficiency.
+8. Preserve the future replay, portfolio AI, position-management, risk supervisor, coordinator and execution gates. No broker command path is part of this milestone.
+
+### Rules for future updates
+
+Keep the destination, dated milestone evidence and transition roadmap together. Do not replace future requirements with progress notes; do not label planned components as implemented. Historical XAUUSD247 broker evidence remains preserved and separate, even though it is excluded from the current active XAUUSD path.
