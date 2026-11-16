@@ -232,8 +232,13 @@ def validate_snapshot_contract(
     _require(isinstance(bars, dict), "bars must be an object")
 
     company = instrument.get("broker_company")
+    normalized_company = (
+        re.sub(r"[^A-Z0-9]", "", company.upper())
+        if isinstance(company, str)
+        else ""
+    )
     _require(
-        isinstance(company, str) and EXPECTED_COMPANY_TOKEN in company.upper(),
+        normalized_company.startswith(EXPECTED_COMPANY_TOKEN),
         "snapshot broker company is not HFM",
     )
     _require(
