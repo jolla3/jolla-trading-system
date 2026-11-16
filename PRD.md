@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Product Requirements Document
 
 **Status:** Long-term product destination retained; current delivery position is recorded in Section 17. The active milestone is the read-only HFM LIVE XAUUSD research data foundation. The broader AI trading system and its later authorization stages remain the intended destination.  
-**Version:** 0.7  
+**Version:** 0.8  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
@@ -582,14 +582,29 @@ Not yet implemented or not yet evidenced:
 - Four-week coverage review and any claim that the collected sample is representative.
 - V29 historical multi-symbol runtime root cause; the source audit is complete, runtime reproduction remains pending.
 
-The existing CSV ingestor and snapshot publisher must not be described as a normalized research database. Raw archival, validation/index metadata and analytical normalization are distinct responsibilities. Their schemas, idempotency, provenance and replay semantics must be designed before implementation.
+### Selected research-storage architecture (host acceptance pending)
+
+The current XAUUSD research path uses four deliberately separate layers:
+
+1. **Raw evidence:** immutable, content-hashed gzip copies of the original collector CSV and published snapshot JSON bytes. This remains the evidence source of truth.
+2. **Archive catalogue:** retain the existing SQLite `index.sqlite3` for run identity, raw chunk hashes and paths, validation findings, symbol specifications and ingestion state. It is not the normalized market-data database.
+3. **Normalized research database:** use one persistent, local DuckDB database (`research.duckdb`) for typed, queryable ticks, quotes, clock samples, poll metrics, completed/forming bar observations, events, sessions and time-valid instrument specifications.
+4. **Research exports:** write Parquet only when freezing a reproducible analytical or model dataset. Do not maintain a second always-on Parquet mirror of the normalized facts.
+
+The current normalized database scope is strictly HFM / HFMarketsKE-Live2 / LIVE / XAUUSD. XAUUSD247 is excluded. DEMO execution fixtures and other symbols are not silently admitted to this research database. The long-term execution coordinator and decision/risk ledger remain a separate SQLite responsibility; DuckDB is not an execution ledger and cannot grant broker authority.
+
+The normalizer must read only immutable archived source bytes, never actively appended MT5 Common Files. Collector files are append-only snapshots: maintain a per-source-path row checkpoint and prefix fingerprint, ingest only the newly appended row range, and commit normalized rows plus the checkpoint in one DuckDB transaction. If a previously archived prefix changes, quarantine the changed source version for investigation rather than overwriting normalized history. Every normalized observation retains run identity, source-relative path, source SHA-256 and source row number.
+
+Identity and time rules are explicit: ticks use the validated `(run_id, symbol, tick_sequence)` identity; same-millisecond ticks remain separate and timestamps or `batch_sequence` are not tick keys. Poll metrics use run/symbol/poll sequence; quote snapshots use run/symbol/poll sequence; clock samples use run/poll sequence. Completed bars retain a canonical symbol/timeframe/server-open-time identity plus their run/source observations; repeated bars inside overlapping snapshots are sightings, not additional market bars. Forming bars remain time-stamped observations. Event occurrences use source hash plus row number so identical-looking occurrences are not silently collapsed. Preserve broker-server wall times and raw millisecond values; derive UTC only when contemporaneous clock evidence supports it.
+
+DuckDB is an embedded analytical store, not a service. The MVP permits one owning writer process; ingestion and analysis access must be serialized with a process lock rather than allowing a second process to open a concurrent writer. Begin with a conservative two-thread, 4 GiB memory budget on the 16 GiB host, then accept or adjust it using a benchmark against archived copies. The selected engine is an architecture decision, not evidence that normalization or performance acceptance has already been implemented.
 
 ### 17.5 Next milestone sequence
 
 1. Complete exporter/coexistence observation without altering, restarting or reconfiguring the running collector; record the exact duration and limits of each observation.
 2. Reconcile the collector source default, runtime configuration, README, PRD and detailed research specification. Preserve XAUUSD247 historical evidence as a separate instrument and dataset; do not silently fold it into XAUUSD or delete historical records. The active XAUUSD milestone and Qwen input remain single-symbol.
-3. Design the normalized research database and ingestion boundary: canonical identities, time semantics, deduplication keys, idempotent replay, quality-event handling, raw-to-normalized lineage and query access.
-4. Implement and test normalization and analytical datasets only after that design is reviewed.
+3. Complete the schema-level design and host benchmark for the selected SQLite-catalogue + DuckDB-normalized-store architecture: canonical identities, broker-time semantics, append-only checkpoints, duplicate handling, idempotent replay, quality propagation, raw-to-normalized lineage and recovery.
+4. Implement and test normalization and analytical datasets only after the schema, append/replay protocol and benchmark acceptance are reviewed.
 5. Implement the strict one-symbol Qwen entry-shadow contract and runner using only validated immutable snapshots and normalized, point-in-time evidence. No broker command path.
 6. Verify and pin the installed local model and benchmark factual grounding, decision quality, latency and abstention against baselines.
 7. Continue the four-week collection review as a coverage target, not an automatic sufficiency threshold.
