@@ -501,7 +501,7 @@ Before creating the production `research.duckdb`, tests must cover first ingesti
 
 #### Current gates
 
-The existing 60-second exporter/collector coexistence sample is preliminary, not acceptance. The collector source default remains XAUUSD,XAUUSD247 and needs a repository-only correction to XAUUSD; the active terminal instance must not be changed. The archive-catalogue and JSON snapshot gaps above must be corrected before normalization. This review is a design baseline, not evidence that the normalizer or production DuckDB database exists.
+The existing 60-second exporter/collector coexistence sample is preliminary, not acceptance. The repository collector default is now XAUUSD-only (source patch commit 51af6d130e05bbc2e48752adba3ba0d4fdf8338a) with a static contract test added; the full host test suite and clean MetaEditor compile still require verification. The active terminal instance was not changed. The archive-catalogue and JSON snapshot gaps above must be corrected before normalization. This review is a design baseline, not evidence that the normalizer or production DuckDB database exists.
 
 **DuckDB 2.0 technical references used for this design:**
 - CSV import, explicit columns and gzip input: https://duckdb.org/docs/2.0/guides/file_formats/csv_import
