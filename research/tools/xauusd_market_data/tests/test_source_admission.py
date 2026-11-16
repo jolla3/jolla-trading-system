@@ -201,7 +201,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             self.db,
             self.key,
             unchanged,
-            exact_prefix_matches_checkpoint=None,
+            exact_prefix_matches_checkpoint=True,
             accepted_prefix_sha256=None,
             decision_id="unchanged-rescan-1",
         )
@@ -216,6 +216,23 @@ class SourceAdmissionStateTests(unittest.TestCase):
             self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0],
             first_facts,
         )
+
+    def test_unchanged_head_without_exact_prefix_proof_is_quarantined(self) -> None:
+        _, initial = self.make_accepted_baseline()
+        unchanged = PathSnapshot(
+            account_mode=initial.account_mode,
+            server=initial.server,
+            symbol=initial.symbol,
+            observations=(),
+            head=initial.head,
+        )
+        decision = evaluate_source_path(
+            unchanged,
+            self.checkpoint("epoch-" + self.key.run_id.rsplit("|", 1)[-1]),
+            exact_prefix_matches_checkpoint=False,
+        )
+        self.assertEqual(decision.action, AdmissionAction.QUARANTINE)
+        self.assertEqual(decision.reason_code, "ACCEPTED_PREFIX_MISMATCH")
 
     def test_baseline_without_fact_writer_quarantines_instead_of_advancing_checkpoint(self) -> None:
         result = apply_snapshot(

@@ -430,6 +430,11 @@ def evaluate_source_path(
             return _quarantine("OBSERVATION_CURSOR_REGRESSION", "Observation snapshot includes an event at/before the accepted cursor")
         if not _head_matches_checkpoint(head, checkpoint):
             return _quarantine("HEAD_MOVED_WITHOUT_OBSERVATION", "Observed head differs from the accepted checkpoint without a new catalogue observation")
+        if exact_prefix_matches_checkpoint is not True:
+            return _quarantine(
+                "ACCEPTED_PREFIX_MISMATCH",
+                "An unchanged head is a no-op only after exact accepted-prefix verification",
+            )
         return AdmissionDecision(
             AdmissionAction.NOOP,
             "ACCEPTED_HEAD_UNCHANGED",
