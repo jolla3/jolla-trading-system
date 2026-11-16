@@ -23,6 +23,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+from archive_catalogue import (
+    ArchiveObjectConflict,
+    ArchivePathError,
+    CatalogueCrash,
+    commit_source_observation,
+    connect_catalogue,
+    insert_event_occurrences_from_bytes,
+    plan_source_observation,
+    record_run_assessments,
+    recover_unreferenced_archive_objects,
+    reconstruct_quality_event_occurrences,
+    safe_join,
+    verify_catalogue_integrity,
+    verify_archived_gzip,
+)
+
 REQUIRED_HEADERS: dict[str, set[str]] = {
     "manifest.csv": {"field", "value"},
     "symbols.csv": {"observed_server_time_calculated", "last_quote_server_time", "reason", "symbol", "trade_mode"},
@@ -252,16 +268,60 @@ def stable_stat(path: Path, settle_seconds: float) -> os.stat_result | None:
         return None
 
 
-def gzip_copy_immutable(source: Path, destination: Path) -> tuple[str, int] | None:
-    """Copy a stable source to a temporary gzip, verify source stayed unchanged, then replace."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
+def gzip_copy_immutable(
+    source: Path,
+    destination: Path,
+    *,
+    archive_root: Path,
+    expected_sha256: str | None = None,
+) -> tuple[str, int, bool] | None:
+    """Stream source to gzip under archive_root with atomic no-replace semantics.
+
+    Returns (sha256, original_size, newly_created) or None if source changed mid-copy.
+    - Existing matching objects are reused (newly_created=False).
+    - Existing corrupt/conflicting objects raise ArchiveObjectConflict; never deleted.
+    - Destination outside archive_root is rejected (fail closed).
+    - Directory fsync failure raises OSError (durability unconfirmed).
+    Platform: temp created on same filesystem as dest; os.link for atomic no-replace.
+    """
+    archive_root = archive_root.resolve()
+    # Fail closed: destination must be under archive_root
+    try:
+        dest_rel = destination.resolve().relative_to(archive_root)
+    except ValueError as exc:
+        raise ArchivePathError(
+            f"destination escapes archive root: {destination} not under {archive_root}"
+        ) from exc
+    dest = safe_join(archive_root, *dest_rel.parts)
+    if dest.is_symlink():
+        raise ArchivePathError(f"destination is a symlink: {dest}")
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    def _read_existing() -> tuple[str, int]:
+        with gzip.open(dest, "rb") as existing:
+            existing_data = existing.read()
+        return hashlib.sha256(existing_data).hexdigest(), len(existing_data)
+
+    if dest.exists():
+        try:
+            existing_hash, existing_size = _read_existing()
+        except OSError as exc:
+            raise ArchiveObjectConflict(
+                f"corrupt existing archive (not overwritten): {dest}: {exc}"
+            ) from exc
+        if expected_sha256 and existing_hash != expected_sha256:
+            raise ArchiveObjectConflict(
+                f"existing archive hash {existing_hash} != expected {expected_sha256}: {dest}"
+            )
+        return existing_hash, existing_size, False
+
     before = source.stat()
-    fd, temp_name = tempfile.mkstemp(prefix=".ingest-", suffix=".tmp", dir=destination.parent)
+    fd, temp_name = tempfile.mkstemp(prefix=".ingest-", suffix=".tmp", dir=dest.parent)
     os.close(fd)
     temp_path = Path(temp_name)
     digest = hashlib.sha256()
     original_size = 0
-
     try:
         with source.open("rb") as src, temp_path.open("wb") as raw_out:
             with gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as zipped:
@@ -281,107 +341,43 @@ def gzip_copy_immutable(source: Path, destination: Path) -> tuple[str, int] | No
             temp_path.unlink(missing_ok=True)
             return None
 
-        os.replace(temp_path, destination)
-        return digest.hexdigest(), original_size
+        copy_hash = digest.hexdigest()
+        if expected_sha256 and copy_hash != expected_sha256:
+            temp_path.unlink(missing_ok=True)
+            return None
+
+        # Atomic no-replace
+        try:
+            os.link(temp_path, dest)
+        except FileExistsError:
+            temp_path.unlink(missing_ok=True)
+            try:
+                existing_hash, existing_size = _read_existing()
+            except OSError as exc:
+                raise ArchiveObjectConflict(
+                    f"race: unreadable existing object at {dest}: {exc}"
+                ) from exc
+            if expected_sha256 and existing_hash != expected_sha256:
+                raise ArchiveObjectConflict(
+                    f"race: different object at {dest}"
+                )
+            return existing_hash, existing_size, False
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+        from archive_catalogue import fsync_directory
+        fsync_directory(dest.parent)  # raises OSError — durability must be confirmed
+        return copy_hash, original_size, True
     except Exception:
         temp_path.unlink(missing_ok=True)
         raise
 
 
+
 def connect_database(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path)
-    connection.execute("PRAGMA foreign_keys=ON")
-    connection.execute("PRAGMA journal_mode=DELETE")
-    connection.execute("PRAGMA synchronous=FULL")
-    connection.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS runs (
-            run_id TEXT PRIMARY KEY,
-            source_path TEXT NOT NULL,
-            account_mode TEXT,
-            server TEXT,
-            broker_company TEXT,
-            account_currency TEXT,
-            collector_version TEXT,
-            run_status TEXT,
-            first_seen_utc TEXT NOT NULL,
-            last_ingested_utc TEXT NOT NULL
-        );
+    """Open catalogue with legacy tables + hardening migration."""
+    return connect_catalogue(path)
 
-        CREATE TABLE IF NOT EXISTS chunks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_id TEXT NOT NULL REFERENCES runs(run_id),
-            relative_path TEXT NOT NULL,
-            sha256 TEXT NOT NULL,
-            original_size INTEGER NOT NULL,
-            archive_path TEXT NOT NULL,
-            row_count INTEGER,
-            validation_status TEXT NOT NULL,
-            ingested_utc TEXT NOT NULL,
-            UNIQUE(run_id, relative_path, sha256)
-        );
-
-        CREATE TABLE IF NOT EXISTS symbol_specs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_id TEXT NOT NULL REFERENCES runs(run_id),
-            source_sha256 TEXT NOT NULL,
-            observed_server_time_calculated TEXT,
-            reason TEXT,
-            symbol TEXT,
-            spec_fingerprint TEXT,
-            row_json TEXT NOT NULL,
-            UNIQUE(run_id, symbol, observed_server_time_calculated, reason, spec_fingerprint)
-        );
-
-        CREATE TABLE IF NOT EXISTS quality_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_id TEXT NOT NULL REFERENCES runs(run_id),
-            source_sha256 TEXT NOT NULL,
-            row_fingerprint TEXT NOT NULL,
-            row_number INTEGER NOT NULL,
-            capture_server_time_calculated TEXT,
-            last_quote_server_time TEXT,
-            code TEXT,
-            symbol TEXT,
-            detail TEXT,
-            batch_sequence INTEGER,
-            interval_start_msc INTEGER,
-            interval_end_msc INTEGER,
-            UNIQUE(run_id, row_fingerprint)
-        );
-
-        CREATE TABLE IF NOT EXISTS run_quality_issues (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_id TEXT NOT NULL REFERENCES runs(run_id),
-            symbol TEXT NOT NULL,
-            relative_path TEXT NOT NULL,
-            issue_code TEXT NOT NULL,
-            detail TEXT NOT NULL,
-            tick_sequence INTEGER,
-            observed_utc TEXT NOT NULL,
-            UNIQUE(run_id, symbol, relative_path, issue_code, detail)
-        );
-
-        CREATE TABLE IF NOT EXISTS ingest_issues (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_id TEXT NOT NULL,
-            relative_path TEXT NOT NULL,
-            issue TEXT NOT NULL,
-            observed_utc TEXT NOT NULL,
-            UNIQUE(run_id, relative_path, issue)
-        );
-        """
-    )
-    quality_columns = {row[1] for row in connection.execute("PRAGMA table_info(quality_events)")}
-    for name, declaration in (
-        ("batch_sequence", "INTEGER"),
-        ("interval_start_msc", "INTEGER"),
-        ("interval_end_msc", "INTEGER"),
-    ):
-        if name not in quality_columns:
-            connection.execute(f"ALTER TABLE quality_events ADD COLUMN {name} {declaration}")
-    return connection
 
 
 def safe_component(value: str) -> str:
@@ -616,6 +612,58 @@ def find_run_directories(source_root: Path) -> list[Path]:
     )
 
 
+def insert_symbol_specs_from_bytes(
+    db: sqlite3.Connection, run_id: str, filename: str, source_hash: str, data: bytes
+) -> None:
+    if filename != "symbols.csv":
+        return
+    import csv, io
+    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+    for row in reader:
+        db.execute(
+            """
+            INSERT OR IGNORE INTO symbol_specs
+            (run_id, source_sha256, observed_server_time_calculated, reason, symbol, spec_fingerprint, row_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id, source_hash,
+                row.get("observed_server_time_calculated"), row.get("reason"),
+                row.get("symbol"),
+                hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
+                json.dumps(row, sort_keys=True, ensure_ascii=False),
+            ),
+        )
+
+
+def insert_quality_events_from_bytes(
+    db: sqlite3.Connection, run_id: str, filename: str, source_hash: str, data: bytes
+) -> None:
+    if filename != "events.csv":
+        return
+    import csv, io
+    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+    for row_number, row in enumerate(reader, start=2):
+        db.execute(
+            """
+            INSERT OR IGNORE INTO quality_events
+            (run_id, source_sha256, row_fingerprint, row_number, capture_server_time_calculated,
+             last_quote_server_time, code, symbol, detail, batch_sequence, interval_start_msc, interval_end_msc)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id, source_hash,
+                hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
+                row_number, row.get("capture_server_time_calculated"), row.get("last_quote_server_time"),
+                row.get("code"), row.get("symbol"), row.get("detail"),
+                int(row["batch_sequence"]) if row.get("batch_sequence") else None,
+                int(row["interval_start_msc"]) if row.get("interval_start_msc") else None,
+                int(row["interval_end_msc"]) if row.get("interval_end_msc") else None,
+            ),
+        )
+
+
+
 def process_run(
     run_dir: Path,
     archive_root: Path,
@@ -690,25 +738,59 @@ def process_run(
                 issues_count += 1
 
             digest = sha256_file(source)
+            original_size = source.stat().st_size
             archive_rel = relative_archive_path(mode, server, source_run_id, relative, digest)
             destination = archive_root / archive_rel
+
+            plan = plan_source_observation(
+                db,
+                run_id=run_id,
+                relative_path=str(relative),
+                observed_sha256=digest,
+                observed_size=original_size,
+                archive_root=archive_root,
+                observed_path=source,
+            )
+            if plan.relationship == "UNCHANGED":
+                skipped += 1
+                continue
 
             existing = db.execute(
                 "SELECT 1 FROM chunks WHERE run_id=? AND relative_path=? AND sha256=?",
                 (run_id, str(relative), digest),
             ).fetchone()
+
             if existing:
+                soid = commit_source_observation(
+                    db, plan, run_id=run_id, relative_path=str(relative),
+                    observed_sha256=digest, observed_size=original_size,
+                    archive_path=str(archive_rel), record_count=inspection.row_count,
+                )
+                if source.name == "events.csv" and destination.is_file():
+                    try:
+                        with gzip.open(destination, "rb") as zf:
+                            data = zf.read()
+                        insert_event_occurrences_from_bytes(
+                            db, run_id=run_id, source_relative_path=str(relative),
+                            source_object_id=soid, source_sha256=digest, data=data,
+                            minimum_new_record_number=2,
+                        )
+                    except OSError:
+                        pass  # recovery gap left for reconstruct path
                 skipped += 1
                 continue
 
-            copied = gzip_copy_immutable(source, destination)
+            copied = gzip_copy_immutable(source, destination, archive_root=archive_root, expected_sha256=digest)
             if copied is None:
                 skipped += 1
                 continue
-            copy_hash, original_size = copied
+            copy_hash, original_size, newly_created = copied
             if copy_hash != digest:
-                destination.unlink(missing_ok=True)
-                raise RuntimeError(f"source changed during hash/copy: {source}")
+                # Never delete existing archive evidence
+                raise ArchiveObjectConflict(
+                    f"archived hash {copy_hash} != source hash {digest} for {source}; "
+                    f"existing object preserved at {destination}"
+                )
 
             status = "valid" if not issues else "degraded"
             db.execute(
@@ -723,8 +805,26 @@ def process_run(
                     inspection.row_count, status, now,
                 ),
             )
-            insert_symbol_specs(db, run_id, source, digest)
-            insert_quality_events(db, run_id, source, digest)
+            soid = commit_source_observation(
+                db, plan, run_id=run_id, relative_path=str(relative),
+                observed_sha256=digest, observed_size=original_size,
+                archive_path=str(archive_rel), record_count=inspection.row_count,
+            )
+            # All content-dependent records from verified archived bytes
+            with gzip.open(destination, "rb") as zf:
+                archived_data = zf.read()
+            if hashlib.sha256(archived_data).hexdigest() != digest:
+                raise ArchiveObjectConflict(
+                    f"archived bytes hash mismatch for {destination}"
+                )
+            insert_symbol_specs_from_bytes(db, run_id, source.name, digest, archived_data)
+            insert_quality_events_from_bytes(db, run_id, source.name, digest, archived_data)
+            if source.name == "events.csv":
+                insert_event_occurrences_from_bytes(
+                    db, run_id=run_id, source_relative_path=str(relative),
+                    source_object_id=soid, source_sha256=digest, data=archived_data,
+                    minimum_new_record_number=2,
+                )
             archived += 1
 
         issues_count += insert_run_quality_issues(db, run_id, run_tick_issues, now)
@@ -735,6 +835,17 @@ def process_run(
                     "UPDATE chunks SET validation_status='degraded' WHERE run_id=? AND relative_path=?",
                     (run_id, relative_tick_path),
                 )
+
+        findings = {
+            "ingest_issues_count": issues_count,
+            "tick_issues": [
+                {"symbol": i.symbol, "code": i.issue_code, "detail": i.detail}
+                for i in run_tick_issues
+            ],
+            "archived": archived,
+            "skipped": skipped,
+        }
+        record_run_assessments(db, run_id=run_id, findings=findings, scope="run")
 
     return archived, skipped, issues_count
 
@@ -774,6 +885,8 @@ def main() -> int:
     db_path = archive_root / "index.sqlite3"
     db = None if args.dry_run else connect_database(db_path)
     try:
+        if db is not None:
+            recover_unreferenced_archive_objects(db, archive_root)
         for run_dir in runs:
             try:
                 if args.dry_run:
@@ -796,9 +909,15 @@ def main() -> int:
                     f"RUN {run_dir.name}: archived={archived} skipped_or_unstable={skipped} "
                     f"validation_issues={issues}"
                 )
-            except (OSError, ValueError, sqlite3.Error, RuntimeError) as exc:
+            except (OSError, ValueError, sqlite3.Error, RuntimeError, CatalogueCrash) as exc:
                 print(f"ERROR run={run_dir}: {exc}", file=sys.stderr)
                 total_issues += 1
+        if db is not None:
+            findings = verify_catalogue_integrity(db, archive_root)
+            if findings:
+                print(f"INTEGRITY findings={len(findings)}")
+            reconstruct_quality_event_occurrences(db, archive_root)
+            db.commit()
     finally:
         if db is not None:
             db.close()

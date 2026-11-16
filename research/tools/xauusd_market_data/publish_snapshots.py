@@ -415,6 +415,8 @@ def publish_ready_manifest(
     published_dir: Path,
     validate_schema: Callable[[Any], None],
     expected_environment: str = EXPECTED_ENVIRONMENT,
+    archive_root: Path | None = None,
+    catalogue_db: Any = None,
 ) -> PublishResult:
     handoff_root = handoff_dir.resolve()
     published_root = published_dir.resolve()
@@ -452,6 +454,23 @@ def publish_ready_manifest(
 
     destination = published_root / f"{snapshot_id}.json"
     status = _atomic_publish(raw, digest, destination)
+
+    if archive_root is not None and catalogue_db is not None:
+        from archive_catalogue import archive_published_snapshot, ArchiveObjectConflict
+        try:
+            archive_published_snapshot(
+                catalogue_db,
+                archive_root,
+                snapshot_id=snapshot_id,
+                payload=raw,
+                account_mode=EXPECTED_ACCOUNT_MODES.get(expected_environment),
+                server=EXPECTED_SERVERS.get(expected_environment),
+                schema_version=manifest.get("schema_version"),
+            )
+            catalogue_db.commit()
+        except ArchiveObjectConflict as exc:
+            raise HandoffError(f"archive conflict for snapshot {snapshot_id}: {exc}") from exc
+
     return PublishResult(
         snapshot_id=snapshot_id,
         status=status,
@@ -485,28 +504,40 @@ def publish_once(
     published_dir: Path,
     schema_path: Path = DEFAULT_SCHEMA_PATH,
     expected_environment: str = EXPECTED_ENVIRONMENT,
+    archive_root: Path | None = None,
 ) -> tuple[list[PublishResult], list[str]]:
     _require(handoff_dir.is_dir(), f"handoff directory does not exist: {handoff_dir}")
     published_dir.mkdir(parents=True, exist_ok=True)
     _require(published_dir.is_dir(), "published path is not a directory")
     validate_schema = load_schema_validator(schema_path)
 
+    catalogue_db = None
+    if archive_root is not None:
+        from archive_catalogue import connect_catalogue
+        catalogue_db = connect_catalogue(archive_root / "index.sqlite3")
+
     results: list[PublishResult] = []
     errors: list[str] = []
-    with _publisher_lock(published_dir):
-        for ready_path in sorted(handoff_dir.glob("*.ready.json")):
-            try:
-                results.append(
-                    publish_ready_manifest(
-                        ready_path,
-                        handoff_dir,
-                        published_dir,
-                        validate_schema,
-                        expected_environment,
+    try:
+        with _publisher_lock(published_dir):
+            for ready_path in sorted(handoff_dir.glob("*.ready.json")):
+                try:
+                    results.append(
+                        publish_ready_manifest(
+                            ready_path,
+                            handoff_dir,
+                            published_dir,
+                            validate_schema,
+                            expected_environment,
+                            archive_root=archive_root,
+                            catalogue_db=catalogue_db,
+                        )
                     )
-                )
-            except HandoffError as exc:
-                errors.append(f"{ready_path.name}: {exc}")
+                except HandoffError as exc:
+                    errors.append(f"{ready_path.name}: {exc}")
+    finally:
+        if catalogue_db is not None:
+            catalogue_db.close()
     return results, errors
 
 
@@ -518,6 +549,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--published-dir", type=Path, required=True)
     parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA_PATH)
     parser.add_argument("--environment", choices=tuple(EXPECTED_SERVERS), default="LIVE")
+    parser.add_argument(
+        "--archive-root",
+        type=Path,
+        default=None,
+        help="Optional archive root for content-addressed snapshot JSON registration in the SQLite catalogue",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -526,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
             args.published_dir,
             args.schema,
             args.environment,
+            archive_root=args.archive_root,
         )
     except HandoffError as exc:
         print(json.dumps({"status": "failed", "error": str(exc)}, sort_keys=True))

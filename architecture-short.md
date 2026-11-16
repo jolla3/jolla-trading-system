@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. Future execution remains separately gated.  
-**Version:** 0.8  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening is implemented (`archive_catalogue.py`); DuckDB normalizer remains deferred. Future execution remains separately gated.  
+**Version:** 0.9  
 **Last updated:** 2026-11-16  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md

@@ -239,6 +239,12 @@ HANDOFF="$COMMON/JollaResearch/QwenShadow/LIVE/HFMarketsKE-Live2/XAUUSD/<exporte
   --published-dir "$HOME/jolla-market-research/snapshots/LIVE"
 ```
 
+Optional catalogue integration: pass `--archive-root /path/to/archive` so published JSON is also registered as a content-addressed gzip object in `index.sqlite3` (`snapshot_objects`). Without the flag, behaviour is unchanged. Operators who want catalogue coverage must pass this flag explicitly; it is not the default.
+
+### Archive catalogue hardening
+
+`xauusd_market_data/archive_catalogue.py` extends the SQLite index with append-only source-file transition history, stable quality-event occurrences, versioned assessments, and crash-safe gzip publication. Legacy tables preserved. Migration idempotent. See `architecture.md` §16.7. Tests: `tests/test_archive_catalogue.py`.
+
 The publisher validates the existing `xauusd.market-state.v1` schema, duplicate JSON keys, handoff identity, exact XAUUSD instrument, fresh quote, payload/manifest capture-time match, five complete 64-bar series, and a tick cursor that never claims continuous coverage. It publishes via a same-directory temporary file, `fsync`, and same-filesystem `os.replace`. A repeated snapshot ID with identical bytes is idempotent; the same ID with different bytes is a hard conflict.
 
 Run the publisher tests and existing research-tool tests with:

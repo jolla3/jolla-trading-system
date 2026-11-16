@@ -93,15 +93,21 @@ class IngestTests(unittest.TestCase):
     def test_gzip_copy_preserves_source_and_bytes(self) -> None:
         source = self.root / "source.csv"
         source.write_bytes(b"header,value\nx,1\n")
-        destination = self.root / "archive" / "source.csv.gz"
-        result = ingest.gzip_copy_immutable(source, destination)
+        archive_root = self.root / "archive"
+        archive_root.mkdir(parents=True, exist_ok=True)
+        destination = archive_root / "source.csv.gz"
+        expected = ingest.sha256_file(source)
+        result = ingest.gzip_copy_immutable(
+            source, destination, archive_root=archive_root, expected_sha256=expected
+        )
         self.assertIsNotNone(result)
-        digest, size = result
+        digest, size, newly_created = result
+        self.assertTrue(newly_created)
         self.assertEqual(size, source.stat().st_size)
         with gzip.open(destination, "rb") as stream:
             self.assertEqual(stream.read(), source.read_bytes())
         self.assertEqual(source.read_bytes(), b"header,value\nx,1\n")
-        self.assertEqual(digest, ingest.sha256_file(source))
+        self.assertEqual(digest, expected)
 
     def test_archive_path_isolated_by_mode_and_server(self) -> None:
         relative = Path("ticks_XAUUSD_20261116_0800.csv")

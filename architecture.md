@@ -1149,6 +1149,19 @@ The benchmark supports native CSV ingestion for the tested analytical workload. 
 - Snapshot JSON is catalogued as immutable source before its facts are normalized.
 - Run the current 183,272-row fixture first, then an incremental append fixture and a multi-run fixture. Re-run the three-path benchmark only if the implementation materially changes the native load path.
 
+#### Archive catalogue hardening status (implemented)
+
+`research/tools/xauusd_market_data/archive_catalogue.py` implements the prerequisites:
+
+- Additive tables: `source_objects`, `source_file_observations`, `source_path_heads`, `quality_event_occurrences`, `quality_event_recovery_gaps`, `quality_assessments`, `snapshot_objects`, `archive_integrity_findings`, `catalogue_schema_migrations`.
+- Append-only head transitions including A→B→A (REVERSION). Unchanged repeated scans are no-ops.
+- Bootstrap from legacy `chunks` creates only `MIGRATION_BOOTSTRAP` observations; multi-hash path ordering is not reconstructed (uncertainty preserved in notes).
+- Stable occurrence identity `(run_id, source_relative_path, source_record_number)` with reconstruction and recovery gaps.
+- Content-addressed gzip publication with crash-safe rename, path/symlink rejection, integrity findings and repair.
+- Versioned assessments keyed by source-set fingerprint + ruleset; `supersedes` retained.
+- Snapshot publisher accepts optional `--archive-root` (not required for default publish path).
+- Legacy tables preserved. Migration `0002_archive_catalogue_hardening` is idempotent; rollback unsupported.
+
 #### Gates still open
 
-The single 60-second coexistence observation does not close exporter/collector coexistence acceptance. The repository collector source default is now XAUUSD-only (commit 51af6d130e05bbc2e48752adba3ba0d4fdf8338a) and guarded by a static test; the full host test suite and clean MetaEditor compile still require verification. The active runtime was not changed. The archive catalogue needs source-revision observations, occurrence-safe quality-event identity, source-object integrity verification and an immutable JSON snapshot path. Until these are closed and the above failure contract is reflected in tests, the normalizer is designed but not authorized for production implementation.
+The single 60-second coexistence observation does not close exporter/collector coexistence acceptance. The repository collector source default is now XAUUSD-only (commit 51af6d130e05bbc2e48752adba3ba0d4fdf8338a) and guarded by a static test; the full host test suite and clean MetaEditor compile still require verification. The active runtime was not changed. Archive-catalogue hardening is implemented and tested in-repo; the DuckDB normalizer remains deferred until independent review of this milestone.

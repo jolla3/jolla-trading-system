@@ -544,7 +544,7 @@ Do not carry the benchmark's unique `(run_id, symbol, tick_sequence)` index into
 
 #### Implementation slices and acceptance
 
-1. Repair archive catalogue revision observations, occurrence-safe event identity, source-object verification and immutable JSON snapshot archival.
+1. **Done (this milestone):** Repair archive catalogue revision observations, occurrence-safe event identity, source-object verification and immutable JSON snapshot archival. Implemented in `archive_catalogue.py`; bootstrap preserves uncertainty about multi-hash ordering.
 2. Implement the tick-observation normalizer and DuckDB-owned source checkpoint using only immutable archived files.
 3. Add poll metrics, quote/clock observations, completed/forming bars, sessions and instrument-specification observations.
 4. Add reproducible analytical dataset manifests and formula/version/units/source lineage.
