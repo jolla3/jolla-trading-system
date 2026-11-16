@@ -687,10 +687,10 @@ string BuildSnapshotJson(const string snapshot_id,
          "\"empirical_state\":\"not_measured\",\"session_label\":null}";
    root+=",\"external_context\":{\"macro\":[],\"events\":[],\"news\":[]}";
    root+=",\"data_quality\":{\"status\":\"degraded\",\"issues\":"+issues+"}";
-   string tick_version=(InpTickSampleCount>0?""+tick_version+"":"ticks-disabled-v1");
+   string tick_version=(InpTickSampleCount>0?"recent-ticks-64-v1":"ticks-disabled-v1");
    root+=",\"provenance\":{\"collector_build\":\"not_applicable_independent_exporter\","+
          "\"source_refs\":[\"MT5_DIRECT_API\"],"+
-         "\"calculation_versions\":[\"snapshot-exporter-v1.0.0\",\"bars-64-v1\",\"recent-ticks-64-v1\"],"+
+         "\"calculation_versions\":[\"snapshot-exporter-v1.0.0\",\"bars-64-v1\",\""+tick_version+"\"],"+
          "\"model_input_hash\":null}";
    root+="}";
    return root;
