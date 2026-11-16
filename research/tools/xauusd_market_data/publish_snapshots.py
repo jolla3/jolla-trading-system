@@ -201,6 +201,13 @@ def validate_snapshot_contract(
     _require(isinstance(packet, dict), "snapshot root must be an object")
     _require(packet.get("schema_version") == SCHEMA_VERSION, "snapshot schema version mismatch")
     _require(packet.get("snapshot_id") == manifest["snapshot_id"], "snapshot_id mismatch")
+    captured_at = packet.get("captured_at")
+    _require(
+        isinstance(captured_at, dict)
+        and captured_at.get("clock") == "broker_server"
+        and captured_at.get("value") == manifest["created_at"],
+        "snapshot capture time does not match readiness manifest",
+    )
     _require(
         packet.get("snapshot_hash_sha256") in (None, ""),
         "payload cannot contain its own SHA-256; digest belongs in the publisher record",
