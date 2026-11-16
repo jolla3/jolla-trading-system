@@ -165,6 +165,8 @@ Required tests include append-only revision, idempotent same-hash replay, old-ha
 
 
 
+The production fact table must preserve duplicate source occurrences. Use `(run_id, source_relative_path, source_record_number)` as the stable occurrence identity; treat `(run_id, symbol, tick_sequence)` as a non-unique quality-assessment key, not a unique constraint. The benchmark fixture had no collision, but that does not justify rejecting source evidence if a future collector defect emits duplicate sequences.
+
 ## One-symbol XAUUSD snapshot exporter
 
 Source: `mt5/JollaXauusdSnapshotExporter.mq5` (EA version 1.00).
