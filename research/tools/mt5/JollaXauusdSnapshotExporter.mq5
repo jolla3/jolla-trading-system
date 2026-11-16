@@ -22,6 +22,8 @@ ENUM_TIMEFRAMES g_timeframes[5] =
 string   g_company="";
 string   g_server="";
 string   g_account_currency="";
+string   g_account_mode="";
+string   g_schema_account_mode="";
 string   g_spec_fingerprint="";
 string   g_run_id="";
 string   g_pending_dir="";
@@ -176,10 +178,13 @@ bool EnsureOutputTree()
    string parts[7];
    parts[0]="JollaResearch";
    parts[1]="JollaResearch\\QwenShadow";
-   parts[2]="JollaResearch\\QwenShadow\\LIVE";
-   parts[3]="JollaResearch\\QwenShadow\\LIVE\\HFMarketsKE-Live2";
-   parts[4]="JollaResearch\\QwenShadow\\LIVE\\HFMarketsKE-Live2\\XAUUSD";
-   parts[5]="JollaResearch\\QwenShadow\\LIVE\\HFMarketsKE-Live2\\XAUUSD\\"+g_run_id;
+   string base="JollaResearch\\QwenShadow\\"+g_account_mode+
+               "\\"+SafeComponent(g_server)+"\\XAUUSD";
+   parts[2]="JollaResearch\\QwenShadow\\"+g_account_mode;
+   parts[3]="JollaResearch\\QwenShadow\\"+g_account_mode+
+            "\\"+SafeComponent(g_server);
+   parts[4]=base;
+   parts[5]=base+"\\"+g_run_id;
    parts[6]=parts[5]+"\\pending";
 
    for(int i=0;i<ArraySize(parts);i++)
@@ -295,7 +300,7 @@ string BuildInstrumentJson(const datetime observed_server)
    string result="{";
    result+="\"broker_company\":"+JQ(g_company);
    result+=",\"server\":"+JQ(g_server);
-   result+=",\"account_mode\":\"real\"";
+   result+=",\"account_mode\":"+JQ(g_schema_account_mode);
    result+=",\"account_currency\":"+JQ(g_account_currency);
    result+=",\"symbol\":"+JQ(symbol);
    result+=",\"description\":"+JQ(SymbolInfoString(symbol,SYMBOL_DESCRIPTION));
@@ -693,7 +698,7 @@ bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
    manifest+=",\"payload_bytes\":"+JI(actual_payload_bytes);
    manifest+=",\"schema_version\":"+JQ(INPUT_SCHEMA_VERSION);
    manifest+=",\"exporter_version\":"+JQ(EXPORTER_VERSION);
-   manifest+=",\"account_environment\":\"LIVE\"";
+   manifest+=",\"account_environment\":"+JQ(g_account_mode);
    manifest+=",\"server\":"+JQ(g_server);
    manifest+=",\"symbol\":\"XAUUSD\"";
    manifest+=",\"contract_fingerprint\":"+JQ(g_spec_fingerprint);
@@ -720,7 +725,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
       preflight_tick.ask<preflight_tick.bid)
       return false;
    datetime preflight_server=TimeTradeServer();
-   long preflight_age_ms=((long)preflight_server-(long)preflight_tick.time)*1000;
+   long preflight_age_ms=((long)preflight_server*1000L-(long)preflight_tick.time_msc);
    if(preflight_server<=0 || preflight_age_ms<0 ||
       preflight_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
    {
@@ -788,7 +793,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
       return false;
    }
 
-   long quote_age_ms=((long)server_now-(long)quote_tick.time)*1000;
+   long quote_age_ms=((long)server_now*1000L-(long)quote_tick.time_msc);
    if(quote_age_ms<0 || quote_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
    {
       PrintFormat("SNAPSHOT_SKIP reason=STALE_OR_FUTURE_QUOTE age_ms=%I64d",
@@ -840,18 +845,21 @@ bool BuildSnapshot(const datetime completed_m15_open)
 // -----------------------------------------------------------------------------
 int OnInit()
 {
+   bool live_tuple=(InpExpectedAccountMode=="LIVE" &&
+                    InpExpectedServer=="HFMarketsKE-Live2");
+   bool demo_tuple=(InpExpectedAccountMode=="DEMO" &&
+                    InpExpectedServer=="HFMarketsKE-Demo2");
    if(InpExpectedCompanyToken!="HFM" ||
-      InpExpectedAccountMode!="LIVE" ||
-      InpExpectedServer!="HFMarketsKE-Live2" ||
+      (!live_tuple && !demo_tuple) ||
       InpSymbol!="XAUUSD")
    {
-      Print("REFUSED: exporter identity inputs must remain pinned to HFM LIVE HFMarketsKE-Live2 XAUUSD.");
+      Print("REFUSED: use only HFM LIVE/HFMarketsKE-Live2 or DEMO/HFMarketsKE-Demo2 with exact XAUUSD.");
       return INIT_PARAMETERS_INCORRECT;
    }
 
    if(InpTimerSeconds!=5 || InpBarsPerTimeframe!=64 ||
       InpTickSampleCount<0 || InpTickSampleCount>64 ||
-      InpMaxQuoteAgeSeconds<5 || InpMaxQuoteAgeSeconds>60 ||
+      InpMaxQuoteAgeSeconds!=30 ||
       InpMaxBuildAttempts<1 || InpMaxBuildAttempts>3)
    {
       Print("REFUSED: timer, bar count, tick cap, quote age or retry bounds are outside the approved contract.");
@@ -880,12 +888,16 @@ int OnInit()
 
    ENUM_ACCOUNT_TRADE_MODE account_mode=
       (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
-   if(account_mode!=ACCOUNT_TRADE_MODE_REAL)
+   if((InpExpectedAccountMode=="LIVE" && account_mode!=ACCOUNT_TRADE_MODE_REAL) ||
+      (InpExpectedAccountMode=="DEMO" && account_mode!=ACCOUNT_TRADE_MODE_DEMO))
    {
-      PrintFormat("REFUSED: expected LIVE/real account mode; observed=%s",
-                  EnumToString(account_mode));
+      PrintFormat("REFUSED: expected %s account mode; observed=%s",
+                  InpExpectedAccountMode,EnumToString(account_mode));
       return INIT_FAILED;
    }
+
+   g_account_mode=InpExpectedAccountMode;
+   g_schema_account_mode=(g_account_mode=="LIVE"?"real":"demo");
 
    if(!SymbolInfoInteger(InpSymbol,SYMBOL_SELECT))
    {
@@ -927,8 +939,8 @@ int OnInit()
    }
 
    g_ready=true;
-   PrintFormat("READ-ONLY SNAPSHOT EXPORTER READY run=%s server=%s symbol=%s timer=%ds",
-               g_run_id,g_server,InpSymbol,InpTimerSeconds);
+   PrintFormat("READ-ONLY SNAPSHOT EXPORTER READY run=%s environment=%s server=%s symbol=%s timer=%ds",
+               g_run_id,g_account_mode,g_server,InpSymbol,InpTimerSeconds);
    Print("Exporter waits for the next completed M15 boundary; current collector files and settings are not accessed.");
    return INIT_SUCCEEDED;
 }
