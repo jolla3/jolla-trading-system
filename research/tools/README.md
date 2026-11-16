@@ -143,7 +143,27 @@ Run unit tests:
 python3 -m unittest discover -s research/tools/xauusd_market_data/tests -v
 \`\`\`
 
-## One-symbol XAUUSD snapshot exporter
+## One-symbol XAUUSD snapshot exporter## Normalizer readiness: archive-catalogue work is still required
+
+The DuckDB host benchmark is accepted for the tested 183,272-row analytical fixture. The production normalizer is not ready to run against the existing catalogue without further work.
+
+The current ingest.py remains the **raw CSV archiver/cataloguer**. It:
+- scans the MT5 Common Files source tree for stable CSV files;
+- hashes source bytes, creates gzip archive objects and records chunk metadata in SQLite;
+- records multiple content hashes for a path, but does not record every observation of a source-path revision or an explicit monotonic path head;
+- can skip a previously seen hash via INSERT OR IGNORE, so an old source version reappearing is not necessarily visible to a downstream normalizer;
+- deduplicates quality events by row content fingerprint, which can collapse identical event rows at distinct source row numbers;
+- does not archive/catalogue the snapshot publisher's final JSON outputs.
+
+Before normalized ingestion, the archive path must record append-only source-version observations and a per-path head, preserve quality-event occurrence identity as source hash + source-record number, verify gzip objects on read, and add immutable JSON snapshot archival/catalogue records. Run/batch assessments must be versioned against the current source-version set rather than inferred from sticky historical issue rows.
+
+The normalizer will read a read-only snapshot of the SQLite catalogue and immutable archive files only. It will never scan or read live Common Files. DuckDB alone owns normalized facts and source checkpoints, committed atomically in one DuckDB transaction. The two database files do not share an atomic transaction. A mismatch between the catalogue's current source head, the archive object and DuckDB checkpoint stops that source path for investigation.
+
+DuckDB 2.0's native CSV path supports gzip input and table-function WITH ORDINALITY; the latter is the candidate source-record ordinal. Map it to a physical line number only after verifying the collector's one-record-per-physical-line contract and BOM/newline/quoted-field behavior with the pinned runtime. Keep explicit field types and no schema inference. The composite tick index remains an integrity constraint; do not add a point-lookup index without a representative workload measurement.
+
+Required tests include append-only revision, idempotent same-hash replay, old-hash reversion, prefix mutation, truncation, missing/corrupt archive objects, malformed CSV, duplicate event occurrences, duplicate tick identities, cross-hour batch reassessment, repeated/conflicting completed bars, forming-bar observations, and process failure before/during/after DuckDB commit. The existing 60-second coexistence sample is preliminary, not acceptance. The collector's repository default still needs to be narrowed to XAUUSD for future launches without changing the active terminal instance.
+
+
 
 Source: `mt5/JollaXauusdSnapshotExporter.mq5` (EA version 1.00).
 
