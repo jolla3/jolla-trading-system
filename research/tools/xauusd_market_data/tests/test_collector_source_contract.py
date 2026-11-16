@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,14 @@ class CollectorSourceContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = COLLECTOR.read_text(encoding="utf-8")
+
+    def test_default_collection_scope_is_xauusd_only(self) -> None:
+        defaults = re.findall(
+            r'^\\s*input string InpSymbols\\s*=\\s*"([^"]*)";',
+            self.source,
+            flags=re.MULTILINE,
+        )
+        self.assertEqual(defaults, ["XAUUSD"])
 
     def test_csv_writer_uses_utf8_and_detects_bom_only_new_files(self) -> None:
         writer = self.source.split("int OpenAppendCsv(", 1)[1].split("bool IsNewFile(", 1)[0]
