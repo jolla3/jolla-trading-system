@@ -69,6 +69,20 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertNotIn(r"JollaResearch\\HFM", self.source)
         self.assertIn(r"JollaResearch\\QwenShadow", self.source)
 
+    def test_forming_bar_keeps_explicit_timezone_offset(self) -> None:
+        self.assertIn("forming?IsoTimeWithOffset(bar.time,offset_seconds):IsoTime(bar.time)", self.code)
+        self.assertIn("BarJson(current,true,offset_seconds)", self.code)
+        self.assertIn("BarJson(bar,false,offset_seconds)", self.code)
+
+    def test_snapshot_digest_is_bound_to_readiness_manifest(self) -> None:
+        self.assertIn("Sha256Text(payload)", self.code)
+        self.assertIn('"payload_sha256"', self.code)
+        self.assertIn('"created_at"', self.code)
+
+    def test_quote_builder_receives_capture_server_time(self) -> None:
+        self.assertIn("const MqlTick &tick,const datetime server_now,const long age_ms", self.code)
+        self.assertIn("BuildQuoteJson(quote_tick,server_now,quote_age_ms", self.code)
+
     def test_contract_fingerprint_algorithm_matches_existing_collector(self) -> None:
         collector = COLLECTOR_PATH.read_text(encoding="utf-8")
 
