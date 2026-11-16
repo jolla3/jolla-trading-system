@@ -307,7 +307,7 @@ string BuildInstrumentJson(const datetime observed_server)
    result+=",\"description\":"+JQ(SymbolInfoString(symbol,SYMBOL_DESCRIPTION));
    result+=",\"symbol_path\":"+JQ(SymbolInfoString(symbol,SYMBOL_PATH));
    result+=",\"instrument_class\":\"unknown\"";
-   result+=",\"quote_currency\":"+JQ(SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT));
+   result+=",\"quote_currency\":null";
    result+=",\"profit_currency\":"+JQ(SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT));
    result+=",\"margin_currency\":"+JQ(SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN));
    result+=",\"contract_fingerprint\":"+JQ(g_spec_fingerprint);
@@ -588,7 +588,7 @@ string BuildSnapshotJson(const string snapshot_id,
                          const datetime local_now,const long offset_seconds,
                          const MqlTick &quote_tick,
                          const long quote_age_ms,const double spread_price,
-                         const double spread_points,const string bars_json[],
+                         const double spread_points,const string &bars_json[],
                          const MqlTick &sample_ticks[],const int sample_count,
                          const bool sample_capped,const bool sample_failed,
                          const ulong copy_ticks_duration_us)
@@ -724,7 +724,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
       preflight_tick.ask<preflight_tick.bid)
       return false;
    datetime preflight_server=TimeTradeServer();
-   long preflight_age_ms=((long)preflight_server*1000-(long)preflight_tick.time_msc);
+   long preflight_age_ms=((long)preflight_server-(long)preflight_tick.time)*1000+999;
    if(preflight_server<=0 || preflight_age_ms<0 ||
       preflight_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
    {
@@ -796,7 +796,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
       return false;
    }
 
-   long quote_age_ms=((long)server_now*1000-(long)quote_tick.time_msc);
+   long quote_age_ms=((long)server_now-(long)quote_tick.time)*1000+999;
    if(quote_age_ms<0 || quote_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
    {
       PrintFormat("SNAPSHOT_SKIP reason=STALE_OR_FUTURE_QUOTE age_ms=%I64d",
