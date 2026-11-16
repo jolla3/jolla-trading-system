@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -24,8 +25,9 @@ def time_point(value: str, clock: str = "broker_server", quality: str = "observe
 
 
 def make_bar(index: int) -> dict:
+    bar_time = datetime(2026, 11, 16, 10, 0) + timedelta(minutes=index)
     return {
-        "bar_open_server_time": f"2026-11-16T10:{index:02d}:00",
+        "bar_open_server_time": bar_time.strftime("%Y-%m-%dT%H:%M:%S"),
         "open": 4000.0,
         "high": 4001.0,
         "low": 3999.0,
@@ -303,7 +305,7 @@ class SnapshotPublisherTests(unittest.TestCase):
         results, errors = publisher.publish_once(self.handoff, self.published)
 
         self.assertEqual(results, [])
-        self.assertTrue(any("additional properties" in error for error in errors))
+        self.assertTrue(any("additional properties" in error.casefold() for error in errors))
 
     def test_invalid_rfc3339_forming_bar_timestamp_is_rejected(self) -> None:
         packet = make_packet()
