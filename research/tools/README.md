@@ -124,7 +124,7 @@ PYTHONDONTWRITEBYTECODE=1 "$HOME/.venvs/jolla-xauusd-research/bin/python" -B -m 
 
 Source: \`xauusd_market_data/ingest.py\`
 
-It is standard-library-only and reads from the MT5 Common Files folder. It never deletes/edits source files. It skips files that changed recently or while a copy is being made, hashes source bytes, creates immutable gzip copies, and indexes run/chunk/symbol-spec/quality-event metadata in SQLite. This is the raw archive/catalogue path; it does not yet create or update the selected normalized DuckDB research database. It validates tick sequences across stable hourly chunks per run/symbol and persists run-level quality issues; affected symbol chunks are degraded. It accepts v1.04 tick files as legacy/unclassified while validating v1.05 batch metadata and poll metrics. Changed append-only CSVs receive a new content-addressed archive object. Duplicate quality-event rows are deduplicated.
+It is standard-library-only and reads from the MT5 Common Files folder. It never deletes/edits source files. It skips files that changed recently or while a copy is being made, hashes source bytes, creates immutable gzip copies, and indexes run/chunk/symbol-spec/quality-event metadata in SQLite. This is the raw archive/catalogue path; it does not yet create or update the selected normalized DuckDB research database. It validates tick sequences across stable hourly chunks per run/symbol and persists run-level quality issues; affected symbol chunks are degraded. It accepts v1.04 tick files as legacy/unclassified while validating v1.05 batch metadata and poll metrics. Changed CSV revisions receive new content-addressed archive objects and observed source-head transitions. The legacy quality_events table retains its historical content-fingerprint deduplication behavior; the hardening migration adds quality_event_occurrences with stable path-and-record identity, reconstructed from verified archived events.csv objects. Do not use the legacy table as the authoritative occurrence ledger.
 
 Example dry run:
 
@@ -143,29 +143,51 @@ Run unit tests:
 python3 -m unittest discover -s research/tools/xauusd_market_data/tests -v
 \`\`\`
 
-## Normalizer readiness: archive-catalogue work is still required
+## Normalizer readiness: catalogue hardening implemented; follow-up contracts remain open
 
-The DuckDB host benchmark is accepted for the tested 183,272-row analytical fixture. The production normalizer is not ready to run against the existing catalogue without further work.
+The SQLite archive-catalogue hardening is implemented and published. It is not the DuckDB normalizer.
 
-The current ingest.py remains the **raw CSV archiver/cataloguer**. It:
-- scans the MT5 Common Files source tree for stable CSV files;
-- hashes source bytes, creates gzip archive objects and records chunk metadata in SQLite;
-- records multiple content hashes for a path, but does not record every observation of a source-path revision or an explicit monotonic path head;
-- can skip a previously seen hash via INSERT OR IGNORE, so an old source version reappearing is not necessarily visible to a downstream normalizer;
-- deduplicates quality events by row content fingerprint, which can collapse identical event rows at distinct source row numbers;
-- does not archive/catalogue the snapshot publisher's final JSON outputs.
+The additive migration 0002_archive_catalogue_hardening preserves legacy tables and adds:
+- source_objects for immutable source-object inventory;
+- source_file_observations and source_path_heads for observed path revisions, including A→B→A;
+- quality_event_occurrences keyed by run + source-relative path + source record number, plus conflict and recovery-gap records;
+- source-set-fingerprinted quality assessments;
+- snapshot_objects and archive_integrity_findings;
+- integrity verification, safe path handling, immutable no-replace gzip publication, orphan discovery and explicit missing-object repair.
 
-Before normalized ingestion, the archive path must record append-only source-version observations and a per-path head, preserve quality-event occurrence identity as run + source-relative path + source-record number, with file hash retained as provenance, verify gzip objects on read, and add immutable JSON snapshot archival/catalogue records. Run/batch assessments must be versioned against the current source-version set rather than inferred from sticky historical issue rows.
+The final hardening implementation was published in commits c88f74bb6b5b61882113e25769cf49512b9a2550 and 1bcc3553f374cc513149ce7cfaddf46322d32739. The host test suite passed 113 tests after those commits. Two separate disposable probes on 2026-11-17 found follow-up defects not covered by that run.
 
-The normalizer will read a read-only snapshot of the SQLite catalogue and immutable archive files only. It will never scan or read live Common Files. DuckDB alone owns normalized facts and source checkpoints, committed atomically in one DuckDB transaction. The two database files do not share an atomic transaction. A mismatch between the catalogue's current source head, the archive object and DuckDB checkpoint stops that source path for investigation.
+### Current limitations that affect normalizer readiness
 
-DuckDB 2.0's native CSV path supports gzip input and table-function WITH ORDINALITY; the latter is the candidate source-record ordinal. Map it to a physical line number only after verifying the collector's one-record-per-physical-line contract and BOM/newline/quoted-field behavior with the pinned runtime. Keep explicit field types and no schema inference. Do not carry the benchmark's unique `(run_id, symbol, tick_sequence)` index into production; it would reject duplicate source occurrences that must be preserved. Production uniqueness belongs to `(run_id, source_relative_path, source_record_number)`. Treat market tick identity as a non-unique conflict-assessment key. Add a point-lookup index only after a representative multi-run workload measurement.
+1. **Observed source head is not accepted normalized state.** ingest.py records revision relationships and updates source_path_heads for changed hashes, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have chunks.validation_status='valid'. The normalizer must not use either field as its sole admission authority.
+2. **Assessment A→B→A identity is incomplete.** source_set_fingerprint uses sorted path/current-head-digest pairs only. With identical findings, A→B→A reuses the original A assessment ID. Include observation identity or a monotonic revision generation; unchanged scans remain no-ops.
+3. **Snapshot idempotency does not prove archive integrity.** archive_published_snapshot returns the existing object ID for matching snapshot ID/hash before verifying gzip. A deliberately corrupted archive remained GZIP_CORRUPT after a retry returned the same ID. Missing-object repair exists separately but is not called by this path; corrupt evidence must be preserved, not overwritten.
+4. **Snapshot archival is opt-in.** publish_snapshots.py only archives/registers snapshot JSON when --archive-root is provided. The publisher first publishes final JSON and then archives/registers it, so a failure can leave published JSON without a catalogue row. Orphan scanning records findings but does not auto-register snapshot identity.
 
-Required tests include append-only revision, idempotent same-hash replay, old-hash reversion, prefix mutation, truncation, missing/corrupt archive objects, malformed CSV, duplicate event occurrences, duplicate tick identities, cross-hour batch reassessment, repeated/conflicting completed bars, forming-bar observations, and process failure before/during/after DuckDB commit. The existing 60-second coexistence sample is preliminary, not acceptance. The repository source default is now XAUUSD-only; its static guard and clean MetaEditor compile still require host verification. The active collector instance was not changed.
+### Rules the future normalizer must enforce
 
+- SQLite records observed source history; DuckDB owns the accepted source checkpoint.
+- FIRST_SEEN is eligible only after full archive, identity and schema verification.
+- APPEND_ONLY is eligible only after exact prefix comparison with the accepted DuckDB checkpoint.
+- UNCHANGED is a no-op only when it matches that accepted checkpoint.
+- REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN are quarantined. MIGRATION_BOOTSTRAP requires explicit reconciliation.
+- Quarantine persists until an auditable reconciliation establishes a new baseline.
+- Never use chunks.validation_status alone to admit a source revision.
+- Source occurrence identity is (run_id, source_relative_path, source_record_number); market tick identity (run_id, symbol, tick_sequence) remains non-unique.
+- DuckDB facts, source-object metadata, quality state and checkpoint commit in one DuckDB transaction. SQLite is read-only upstream inventory during normalization; no cross-database atomicity is claimed.
+- Normalize snapshot facts only from verified catalogue rows and gzip objects for the exact published JSON bytes.
 
+### Snapshot publishing operations
 
-The production fact table must preserve duplicate source occurrences. Use `(run_id, source_relative_path, source_record_number)` as the stable occurrence identity; treat `(run_id, symbol, tick_sequence)` as a non-unique quality-assessment key, not a unique constraint. The benchmark fixture had no collision, but that does not justify rejecting source evidence if a future collector defect emits duplicate sequences.
+The --archive-root flag remains optional for backward compatibility. For any LIVE snapshot intended for normalized research, use --archive-root and audit catalogue coverage. A published JSON file by itself is not evidence that its bytes are in the raw archive catalogue. Retrying the same ready manifest can complete a missing registration if the handoff remains available, but this is not automatic reconciliation of all published files. The follow-up must verify existing archive bytes before idempotent success, repair only missing objects from exact matching bytes, and preserve/fail on corrupt objects.
+
+### Gzip and suffix processing
+
+DuckDB native read_csv over gzip with WITH ORDINALITY filtering may still decompress and parse the complete compressed object before filtering already-committed rows. Logical suffix-only insertion does not establish physical suffix-only processing. Benchmark the pinned DuckDB 2.0.0 behavior and prove BOM/newline/quoted-field/physical-row-number semantics before choosing the production append strategy. Do not split CSV by newline without a proven one-record-per-physical-line contract.
+
+### Required gates before implementation
+
+Fix snapshot retry/reconciliation and assessment A→B→A identity; specify observed-head versus accepted-checkpoint quarantine; add tests for snapshot missing/corrupt objects and publication/catalogue crash windows; verify snapshot catalogue coverage; finish exporter/collector coexistence and source-default host verification; measure gzip/ordinality processing cost. Only then implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production research.duckdb remains uncreated. XAUUSD247 remains excluded and separately preserved.
 
 ## One-symbol XAUUSD snapshot exporter
 
