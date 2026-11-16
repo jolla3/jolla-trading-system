@@ -1,11 +1,11 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Proposed product baseline; implementation is blocked on the V29 forensic audit and architecture review.  
-**Version:** 0.4  
+**Status:** Proposed product baseline; the first deliverable is a read-only Gold Research Workbench with a single-symbol Qwen shadow experiment. Broker execution remains separately gated.  
+**Version:** 0.5  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
-**Last updated:** 2026-11-14
+**Last updated:** 2026-11-16
 
 
 ## 1. Product definition
@@ -432,3 +432,82 @@ The initial case matrix is `research/benchmarks/xauusd-challenge-set-v1.yaml`. I
 The current local candidate remains `qwen3:4b-instruct`, but the exact installed digest, quantization, context, runtime and latency must be verified before any benchmark run. Structured output must be schema-constrained and strictly validated; malformed output has no free-text fallback. Score factual grounding, decision quality and economic outcomes separately. Compare Qwen with always-abstain and one transparent baseline. Synthetic cases test reasoning mechanics only and do not count as economic evidence. Use independent blinded annotations and an untouched chronological holdout.
 
 The detailed collector design, risk review and acceptance checks are in `research/xauusd-market-data-collector-and-qwen-benchmark.md`. Completion of this research work does not authorize order submission or claim profitability.
+
+
+## 16. Gold Research Workbench and early Qwen shadow programme
+
+### 16.1 Product decision
+
+The four-week LIVE XAUUSD collection is a data-coverage programme, not a waiting period before all AI work can begin. The project may develop and evaluate a read-only, one-symbol Qwen shadow path in parallel, provided that the shadow path uses validated snapshots and cannot issue broker commands.
+
+The initial workbench and shadow scope is:
+- Environment: LIVE as a read-only data source, with DEMO fixture data retained separately for engineering tests.
+- Broker/server: HFM Investments Ltd / HFMarketsKE-Live2 for the current LIVE capture.
+- Instrument: exact broker symbol `XAUUSD` only.
+- Model candidate: local Ollama 4B Qwen family candidate already recorded in the research design as `qwen3:4b-instruct`; exact local model name/digest/quantization/runtime must be verified before any benchmark. Do not pull, replace or retag a model to make the local inventory match the document.
+- Initial model task: entry-shadow assessment only. No position management, order construction, lot sizing, broker command or execution authority.
+- Output actions: `NO_NEW_EXPOSURE`, `PROPOSE_LONG`, `PROPOSE_SHORT`. Proposals are research records, not trading signals approved for execution.
+- Scheduling: one inference at a time, initially on eligible completed M15 snapshots with a bounded reassessment cadence. Newer eligible snapshots coalesce behind the active request; stale queued snapshots are not replayed.
+- Model availability, schema validity, factual grounding and inference latency are measured independently. A syntactically valid proposal is not evidence of decision quality or economic edge.
+
+### 16.2 One-symbol isolation
+
+Every snapshot and model request must bind to the exact tuple: broker/company, account environment, server, exact broker symbol and time-valid contract fingerprint. The initial runner rejects anything except the configured `LIVE / HFMarketsKE-Live2 / XAUUSD` tuple. It does not infer symbol identity from a chart title, display name, partial match or asset category.
+
+`XAUUSD247`, `XAUEUR`, indices, other commodities and any Demo symbol aliases are excluded from the initial Qwen request. Their records remain separate datasets. The older V29 multi-symbol error must be reproduced and traced to its exact source path before any decision is made to modify V29; single-symbol isolation in the new path is a containment measure, not proof that the legacy defect is fixed.
+
+### 16.3 Snapshot source and non-interference
+
+The shadow runner must not read the collector's actively appended CSV files. The four-week collector is not paused, restarted or reconfigured to serve model inference.
+
+The preferred initial snapshot source is a separate, read-only MT5 snapshot exporter running in its own EA/chart context, with its own output directory and explicit `XAUUSD` input. It reads broker/terminal market observations and the exact instrument properties needed for the packet; it has no trade APIs. It writes a complete self-contained snapshot to a temporary file, flushes/closes it, validates the completed artifact, and publishes it using a verified same-volume atomic publication mechanism. The Python runner consumes only published immutable snapshots. If atomic publication cannot be established on the actual MT5 Common Files and Ubuntu filesystem path, use a verified local IPC handoff or a closed-file protocol; do not pretend a normal append/write is atomic.
+
+The exporter must not write into the collector's run tree, alter Market Watch selection, change terminal permissions or share mutable cursors/state with the collector. It may add read-only history requests to the terminal; this interaction must be measured and kept bounded. The exporter and runner stop/fail closed on wrong server, wrong account environment, wrong symbol, stale quote, invalid contract metadata, failed bar synchronization or a partially published snapshot.
+
+### 16.4 Research journal and authorization
+
+Every shadow inference retains:
+- exact immutable snapshot bytes and SHA-256;
+- source/exporter build, schema version, timestamp and instrument fingerprint;
+- exact model tag and digest, Ollama version and runtime parameters;
+- system/user prompt hashes and output-schema hash;
+- raw model response, strictly parsed output and validation findings;
+- queue/start/end times, cold/warm status, prompt/output token counts where supported, duration, timeout and memory observations;
+- factual evidence references, missing/conflicting data, action, abstention reason and operator review annotation.
+
+The journal is a research record, not the future execution ledger. It cannot contain broker command, reservation or order states. The runner has no MT5 command channel, shell tool or network capability other than the explicitly configured loopback Ollama inference endpoint.
+
+### 16.5 Four-week collection and model evaluation
+
+The initial LIVE collection review target remains approximately four weeks from 2026-11-16. This is not an automatic research-sufficiency threshold. Evaluate verified scheduled-session coverage, unexplained gaps, data quality, sample sizes and question-specific representativeness. Continue collecting if coverage is inadequate.
+
+Qwen development may begin before four weeks using:
+1. synthetic schema/contract tests, clearly marked synthetic;
+2. the frozen, fully validated DEMO XAUUSD247 run for pipeline engineering only, never as an XAUUSD LIVE behavioural proxy;
+3. finalized, validated LIVE XAUUSD snapshots as they become available, without reading active collector files.
+
+Prompt/model/schema iteration consumes development data. Later decision-quality and economic tests require frozen chronological validation/test sets. No profitability or live-trading claim can be made from early shadow outputs.
+
+### 16.6 Delivery sequence
+
+1. Reconcile the implementation and documentation branches while preserving the 56-commit collector/ingestor history and its existing Gold research specification.
+2. Reproduce and audit the legacy V29 multi-symbol/commodity failure using exact source, runtime inputs and logs; no V29 edit before the cause is proven.
+3. Implement and test the read-only single-symbol MT5 snapshot exporter and immutable publication protocol.
+4. Add a strict, versioned Qwen entry-shadow output schema and local runner with one-inference-at-a-time scheduling.
+5. Verify and pin the locally installed 4B Qwen model, digest, quantization, Modelfile/parameters, Ollama version, context and memory/latency behaviour.
+6. Begin one-symbol XAUUSD shadow observations and journal every input/output. No order, deal, position-modification or close authority.
+
+### 16.7 Acceptance conditions
+
+- The new integration branch retains the complete implementation branch history and all existing collector, ingestor, schema and benchmark files.
+- Existing research documents are preserved; workbench requirements are integrated without replacing the detailed collector v1.05 contract.
+- The V29 multi-symbol failure has an evidence-backed root-cause report before any legacy edit.
+- The exporter proves exact instrument/server/environment binding and cannot emit multi-instrument packets.
+- Snapshot publication is atomic or uses an equally verified closed-file/IPC mechanism; readers never consume an artifact during mutation.
+- The exporter has no broker order/position API and does not use the collector's active CSV files.
+- Qwen output is strictly schema-validated; malformed, stale, missing-data or wrong-symbol inputs are rejected or result in an explicit abstention.
+- Model digest, prompts, schemas, Ollama/runtime configuration and latency/memory are pinned per run.
+- One inference is active at a time; queue coalescing prevents stale backlog.
+- All outputs are journalled with exact snapshot provenance. No output is sent to an MT5 execution path.
+- The running LIVE collector remains uninterrupted during development and initial shadow-system work.
+
