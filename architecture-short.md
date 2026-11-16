@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. An isolated DuckDB admission-state prototype now exists, but its 25 host tests and SQLite/archive integration remain pending. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. The isolated DuckDB admission-state prototype passed 25/25 focused tests and 142/142 full research tests on the host at commit `f136fa0`; SQLite/archive integration remains pending. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  

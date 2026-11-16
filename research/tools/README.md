@@ -181,7 +181,7 @@ PYTHONDONTWRITEBYTECODE=1 "$HOME/.venvs/jolla-xauusd-research/bin/python" -B -m 
   -p 'test_source_admission.py' -v
 ```
 
-The 25 tests have been authored; host execution is pending. Passing them will validate only the state prototype against synthetic snapshots, not the correctness of a future SQLite/archive adapter.
+Host acceptance on 2026-11-17 at commit `f136fa09d54e5472e96861d382d31d01b8e7ff03`: **25/25** isolated admission tests and **142/142** full research tests passed; the worktree was clean. Two non-failing `ResourceWarning`s from existing gzip test fixtures remain cleanup work. This validates only the state prototype against synthetic snapshots, not the correctness of a future SQLite/archive adapter.
 
 ### Rules the future normalizer must enforce
 
