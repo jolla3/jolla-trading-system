@@ -217,3 +217,18 @@ This is the current delivery position, not a replacement for the product destina
 ### Rules for future updates
 
 Keep the destination, dated milestone evidence and transition roadmap together. Do not replace future requirements with progress notes; do not label planned components as implemented. Historical XAUUSD247 broker evidence remains preserved and separate, even though it is excluded from the current active XAUUSD path.
+
+
+### Archive-to-normalized-store blockers (2026-11-16)
+
+The three-path host benchmark supports DuckDB for analytical research, but the normalizer is not ready to implement against the current archive catalogue.
+
+- The existing Python ingestor is the CSV raw archiver/cataloguer. It is not the DuckDB normalizer. The normalizer must consume only immutable, catalogued gzip archive objects.
+- The catalogue stores multiple hashes for a path but does not record every observed version event or a monotonic path head. A previously seen old hash can reappear and be skipped by INSERT OR IGNORE; add source-version observations and explicit head/revision state.
+- Quality events currently deduplicate by content fingerprint, collapsing identical event occurrences at different source rows. Correct identity is run + source hash + source record number.
+- The publisher's immutable JSON snapshots are not yet archived/catalogued with the CSV chunks. Archive and catalogue them before normalizing snapshot facts.
+- Recompute versioned batch/run quality assessments from the current source-version set. Do not treat sticky historical chunk status or old issue rows as the latest truth.
+- SQLite is read-only input to normalization. DuckDB owns normalized facts and checkpoints in one transaction. No cross-database atomicity is assumed.
+- The existing single 60-second coexistence sample does not close the collector/exporter interference gate. The collector source default still needs a repository-only correction to XAUUSD; do not change the active terminal instance.
+
+Implementation remains blocked until coexistence evidence, source-default reconciliation, archive-catalogue fixes and the full append/recovery failure contract are closed and documented.
