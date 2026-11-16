@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture
 
 **Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
-**Version:** 0.4  
+**Version:** 0.5  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
 **Last updated:** 2026-11-16
@@ -948,7 +948,7 @@ The observed LIVE topology is:
 
 - MetaEditor compile log: 0 errors, 0 warnings; EX5 installed. This is compile evidence, not full runtime proof.
 - Python tests: 64 passed, covering publisher/ingestion and static source contracts. They do not exercise the EA inside MT5.
-- Nine LIVE XAUUSD M15 snapshots (opens 15:45 through 17:45 broker time) were published and validated. The tested manifests, source/published bytes and SHA-256 values matched; all five timeframe series contained 64 sorted unique completed bars; tested M1/M5/M15 OHLC aggregations matched exactly.
+- Ten LIVE XAUUSD M15 snapshots (opens 15:45 through 18:00 broker time) were published and independently audited. All ten source/published payloads were byte-identical; readiness-manifest SHA-256 and byte counts matched; nine adjacent M15 intervals were exactly 15 minutes. Each snapshot contained 64 sorted unique completed bars per timeframe and one forming bar per timeframe. Across the ten snapshots, 3,200 completed bars and 50 forming bars passed OHLC and nonnegative volume/spread-field checks; all ten quotes passed Bid/Ask/mid/spread consistency checks. Complete overlapping OHLC aggregation had zero mismatches across 120 M1→M5, 210 M5→M15 and 40 M1→M15 parent candles.
 - One 60-second coexistence sample showed collector poll/file progression and no sign of degradation in the observed records. Sampled process CPU averaged 9.60% of one core, peaked at 17%, and RSS was approximately 152–154 MiB. This is not a before/after baseline, proof of zero impact or a guarantee against rare timer lag.
 - The current packet is degraded by design: tick sampling is disabled; external context and session schedule are not materialized; instrument class is unknown. It is not approved as an unqualified AI decision input.
 - Completed-bar timestamps are naive broker-server wall time. The observed server clock was UTC+2 and EAT UTC+3. Do not silently convert those values to UTC.
@@ -973,7 +973,7 @@ For the observed collector run, the manifest says XAUUSD only even though the so
 
 ### 16.5 Current implementation state
 
-**Implemented and evidenced:** exporter source/build, separate readiness handoff, publisher validation/atomic publication, 64 passing Python/static tests, nine validated snapshots, and one bounded coexistence observation.
+**Implemented and evidenced:** exporter source/build, separate readiness handoff, publisher validation/atomic publication, 64 passing Python/static tests, ten independently validated LIVE snapshots (3,200 completed bars, 50 forming bars and zero mismatches across 370 complete M1/M5/M15 aggregation comparisons), and one bounded coexistence observation.
 
 **Pending:** longer observation and acceptance review; collector configuration/documentation reconciliation; normalized research-store design and implementation; analytical dataset pipeline; Qwen output schema/runner/journal; exact local model pin and benchmark; four-week coverage assessment; V29 runtime root-cause reproduction.
 
