@@ -418,6 +418,98 @@ Every repeat passed exact ordered identity/provenance and non-floating field com
 
 Decision: use DuckDB for the normalized analytical research store on this tested host/workload, with native CSV ingestion as the initial bulk-load candidate. Retain SQLite for the raw archive catalogue and the independent account decision/risk/execution ledger. This is fixture-scoped host benchmark acceptance, not production-scale acceptance. Normalized schema implementation, immutable-source checkpoint/replay, rollback/recovery and multi-run tests remain required. The earlier preliminary comparator abort is still unexplained historically; the replacement comparator and repeated benchmark all passed.
 ### 11.5 Plan challenge
+ 
+- **Failure modes:** parser-work asymmetry, implicit numeric inference, float comparison errors, index cost hidden inside load timing, different durability/checkpoint accounting, warm-cache bias and accidental inclusion of the cross-hour terminal batch.
+- **Overkill to reject:** Kafka/Redis/streaming cluster, parallel DuckDB writers, multi-process DuckDB, permanent Parquet mirror, multi-symbol ingestion and dashboards before the analytical query contract is accepted.
+- **Previously missing controls now explicit:** source row lineage, three ingestion modes, rotated repeats, independent aggregate checks, detailed comparator diagnostics, post-load index timing, checkpoint timing and the exact 183,272-row fixture boundary.
+
+### 11.6 Normalized-store design review and archive prerequisites (2026-11-16)
+
+This review is based on the current repository implementation, not only the earlier architecture proposal. It does not authorize production normalization yet.
+
+#### Existing implementation boundary
+
+`research/tools/xauusd_market_data/ingest.py` is the raw collector CSV archiver/cataloguer. It detects files that have settled, validates CSV and cross-file tick metadata, hashes original bytes, writes deterministic gzip copies and records run/chunk/specification/quality metadata in SQLite. It is not the DuckDB normalizer. The future normalizer consumes only immutable archive objects referenced by a read-only SQLite catalogue snapshot. It never scans live MT5 Common Files, modifies the archive or writes to SQLite.
+
+The snapshot publisher writes immutable final JSON payloads with byte/hash validation and atomic same-filesystem publication. Those final JSON files are not currently scanned by `ingest.py`, archived as gzip source objects or indexed in the collector SQLite catalogue. Before any snapshot fields are normalized, add a content-addressed JSON archival/catalogue path. Preserve the exact published JSON bytes and publisher SHA-256 as canonical model-input evidence.
+
+#### Catalogue defects and required corrections
+
+1. **No source-path observation history.** The `chunks` table's unique key allows multiple content hashes for one run/path, but the archiver only inserts a chunk when that hash has not been seen. It does not record every observation of a path. If a source path regresses to an older, previously catalogued digest, `INSERT OR IGNORE` skips the chunk and the normalizer cannot know that the path head regressed. Add an append-only `source_file_observations` table with observation sequence/time, run/path, digest, size and source mtime metadata, plus an explicit `source_path_heads` record or equivalent monotonic revision pointer. Record repeat observations even when the digest is unchanged; this makes same-hash no-op distinguishable from a return to an older version after a newer one.
+2. **Quality-event occurrence loss.** Current `quality_events` has `UNIQUE(run_id, row_fingerprint)`. Two identical rows in one source file can therefore collapse. Correct the occurrence identity to `(run_id, source_sha256, source_record_number)`; keep the content fingerprint as a non-unique diagnostic. Historical duplicates must not be silently merged.
+3. **Stale run-quality assessments.** The archiver stores run issues and marks chunk status degraded, but current issue rows are not an append-only assessment history tied to a particular set of source versions. A later hourly file may complete a cross-hour batch or change the latest run assessment while old issue rows remain. Add source-set-fingerprinted, versioned assessments for run/symbol/batch quality. Keep earlier assessments as history and select the latest assessment for current eligibility; never delete old evidence or let a sticky old status decide current truth.
+4. **Archive-object verification.** A catalogue row is not proof that the gzip object still exists or is intact. Before normalization, resolve its archive-relative path beneath the configured archive root, reject symlinks/path escapes, decompress and verify original byte count and SHA-256. Missing/corrupt objects stop that source path and do not advance its DuckDB checkpoint.
+5. **JSON snapshot catalogue gap.** Published JSON must be content-addressed, archived and indexed alongside CSV objects before its facts are normalized. Keep snapshot ID, schema version, account environment, server, exact symbol, capture time, payload size/hash and archive path. Do not treat a publisher directory listing as a durable catalogue.
+
+These are archive prerequisites, not responsibilities to duplicate inside a second normalizer. The catalogue stays SQLite; normalized facts/checkpoints stay DuckDB.
+
+#### Cross-database consistency and ownership
+
+SQLite and DuckDB are independent database files. The normalizer reads a bounded catalogue snapshot from SQLite and closes that connection before heavy parsing/loading. It does not update SQLite processing status inside a DuckDB transaction and does not claim a distributed transaction. DuckDB documentation states that transactions are atomic per database file and cross-attached-database writes are not atomic; a transaction may write to only one attached database at a time.
+
+DuckDB alone owns the authoritative normalized source checkpoint. Facts, source-object metadata, versioned quality assessment and checkpoint update commit in the same explicit DuckDB transaction. The recovery rule is:
+- Catalogue object not present in DuckDB: pending candidate.
+- Same source hash and already accepted prefix in DuckDB: idempotent no-op.
+- New source version with unchanged committed prefix and additional complete records: ingest only the suffix.
+- Hash reversion, smaller row count, changed header/prefix, missing/corrupt archive, inconsistent source head or checkpoint regression: quarantine and stop that source path. Never roll normalized facts backward.
+- Crash before transaction: no DuckDB state changed.
+- Crash during transaction or before COMMIT: transaction rolls back; facts and checkpoint are both absent.
+- Crash after COMMIT: both facts and checkpoint are present; restart sees the same source version as committed and does not replay it.
+
+DuckDB 2.0 invalidates an explicit transaction after statement errors, so the implementation must execute an explicit rollback before retrying or starting another batch. The MVP is one owning writer process with an OS process-lifetime lock, two DuckDB threads and the existing 4 GiB memory cap. No second concurrent writer process or Quack service is introduced.
+
+#### Source identity and append protocol
+
+Create a deterministic immutable `source_object_id` from `run_id`, source-relative path and full decompressed source SHA-256. A `source_objects` table stores source type, run identity, relative path, archive path, byte size, schema/header fingerprint, record count, source hash and catalogue observation identity.
+
+Maintain `source_path_checkpoint` keyed by `(run_id, source_relative_path)`, with the latest accepted source-object ID, committed data-record count, schema/header fingerprint, exact raw-byte prefix SHA-256 and checkpoint state. Prefix bytes include the CSV header and the complete byte sequence through the end of the last committed data record. A source revision is append-only only when that exact prefix is byte-identical and the new source has additional complete records. A file that shrinks, changes any committed byte/header or returns to an earlier version is quarantined.
+
+Use explicit DuckDB `read_csv` column types and an explicit gzip compression setting. DuckDB 2.0 supports reading gzip-compressed CSV directly and supports `WITH ORDINALITY` on table functions. Use its generated record ordinal to preserve source row order rather than sorting by `tick_sequence`. The collector contract must continue to emit one CSV record per physical line with a header; only under that verified contract may `source_record_number = ordinality + 1` be described as the physical CSV line number. Test UTF-8 BOM, LF/CRLF, quoted commas, blank lines, final newline/no-final-newline and malformed/multiline records in the pinned DuckDB 2.0.0 runtime. Unsupported or ambiguous source layouts are quarantined, not assigned guessed row numbers.
+
+#### Normalized fact groups
+
+Use a source-object dimension and source occurrence key in every fact group. Each observation retains `source_object_id` and `source_record_number`; the source-object row resolves to the exact source path and full-file hash.
+
+- **Tick observations:** all source tick fields for explicit v1.04/v1.05 contracts. Source occurrence key is source object + record number. Candidate market identity remains `(run_id, symbol, tick_sequence)`, but is accepted only after run-level duplicate, gap, backwards-time and batch validation. Preserve parseable duplicate/conflicting occurrences and mark them ineligible; never choose one silently.
+- **Poll metrics:** each CopyTicks call including empty/error calls; preserve monotonic microseconds and poll sequence.
+- **Quotes and clocks:** quote/poll identity, broker/server/calculated/GMT raw clocks, millisecond times and clock quality. Do not synthesize UTC from one current offset.
+- **Completed bars:** separate source sightings from canonical identity `(broker/server/instrument, timeframe, broker-server open time)`. Identical OHLCV values are repeat sightings; conflicting values are preserved and reported, not overwritten.
+- **Forming bars:** append every sampled state with capture time; never coalesce into a completed bar.
+- **Sessions and instrument specifications:** timestamped schedule/specification observations and contract fingerprints. Absence of a later observation does not prove validity indefinitely.
+- **Collector events:** preserve every source row occurrence, including identical-looking content. Keep external calendar/news facts separate.
+- **Published snapshots:** retain exact packet ID/hash/schema/capture time and provenance as immutable model input. Extracted fields do not replace the original packet.
+
+#### Quality contract
+
+Never delete raw evidence or silently drop typed observations. Structural failures (archive integrity, path, header, unknown schema or CSV parsing) quarantine the complete source object with a row/file issue and do not advance the checkpoint. Parseable observations with `UNVERIFIED` boundaries, CopyTicks errors, cap/partial-batch conditions, duplicate identity, sequence gaps or backwards time remain stored with explicit quality status and are excluded from validated analytical views as appropriate. `INITIAL_WINDOW` means limited starting coverage; it is not equivalent to an error. No missing tick is synthesized.
+
+Version the run/symbol/batch assessment against the exact current set of archived source revisions. A later source revision can append a new assessment that supersedes a previous incomplete cross-hour batch assessment for current eligibility, while preserving the previous assessment as history.
+
+#### Index and query policy
+
+Keep the compound tick identity index as an integrity constraint; the host benchmark showed it does not accelerate the tested point lookups. Do not add a one-column `tick_sequence` index until the normalized multi-run workload shows a material benefit after accounting for index build, storage and incremental-write cost. Native CSV is the selected bulk-ingest candidate for this tested workload; the Python Appender is not the performance winner. SQLite remains the raw archive catalogue and separate future account decision/risk/execution ledger.
+
+#### Implementation slices and acceptance
+
+1. Repair archive catalogue revision observations, occurrence-safe event identity, source-object verification and immutable JSON snapshot archival.
+2. Implement the tick-observation normalizer and DuckDB-owned source checkpoint using only immutable archived files.
+3. Add poll metrics, quote/clock observations, completed/forming bars, sessions and instrument-specification observations.
+4. Add reproducible analytical dataset manifests and formula/version/units/source lineage.
+5. Only after the above, connect the normalized research layer to Qwen shadow and replay.
+
+Before creating the production `research.duckdb`, tests must cover first ingestion, same-hash rerun, valid append, old-hash reversion, prefix change, truncation, malformed header/row, gzip corruption, missing archive, path escape/symlink, duplicate event occurrences, duplicate ticks, repeated milliseconds, gaps, cap/error/partial batches, cross-hour batch reassessment, repeated/conflicting completed bars, forming-bar samples, multiple runs and both v1.04/v1.05 inputs. Inject process failure before BEGIN, during row load, before COMMIT and just after COMMIT. The 183,272-row fixture remains the first baseline; an incremental append fixture and a multi-run fixture are required next.
+
+#### Current gates
+
+The existing 60-second exporter/collector coexistence sample is preliminary, not acceptance. The collector source default remains XAUUSD,XAUUSD247 and needs a repository-only correction to XAUUSD; the active terminal instance must not be changed. The archive-catalogue and JSON snapshot gaps above must be corrected before normalization. This review is a design baseline, not evidence that the normalizer or production DuckDB database exists.
+
+**DuckDB 2.0 technical references used for this design:**
+- CSV import, explicit columns and gzip input: https://duckdb.org/docs/2.0/guides/file_formats/csv_import
+- Table-function WITH ORDINALITY: https://duckdb.org/docs/2.0/sql/query_syntax/from
+- Transaction semantics: https://duckdb.org/docs/2.0/sql/statements/transactions
+- Attached-database transaction limits: https://duckdb.org/docs/2.0/sql/statements/attach
+- DuckDB 2.0 transaction invalidation and storage-format migration notes: https://duckdb.org/docs/2.0/operations_manual/migration
+
 
 **DuckDB 2.0 technical references used for this design:**
 - CSV import, explicit columns and gzip input: https://duckdb.org/docs/2.0/guides/file_formats/csv_import
