@@ -814,6 +814,13 @@ bool DeletePendingSnapshotFiles(const string snapshot_id)
 
 bool BuildSnapshot(const datetime completed_m15_open)
 {
+   if(iTime(InpSymbol,PERIOD_M15,0)!=g_pending_m15_open ||
+      iTime(InpSymbol,PERIOD_M15,1)!=completed_m15_open)
+   {
+      Print("SNAPSHOT_SKIP reason=M15_BOUNDARY_CHANGED_BEFORE_BUILD");
+      return false;
+   }
+
    string snapshot_id=MakeSnapshotId(completed_m15_open);
    if(g_cached_snapshot_id==snapshot_id &&
       StringLen(g_cached_snapshot_payload)>0)
@@ -949,6 +956,13 @@ bool BuildSnapshot(const datetime completed_m15_open)
       return false;
    }
    double spread_points=spread_price/point;
+
+   if(iTime(InpSymbol,PERIOD_M15,0)!=g_pending_m15_open ||
+      iTime(InpSymbol,PERIOD_M15,1)!=completed_m15_open)
+   {
+      Print("SNAPSHOT_SKIP reason=M15_BOUNDARY_CHANGED_DURING_BUILD");
+      return false;
+   }
 
    long final_offset=(long)server_now-(long)gmt_now;
    string payload=BuildSnapshotJson(snapshot_id,server_now,gmt_now,local_now,
@@ -1119,8 +1133,22 @@ void OnTimer()
 
    if(g_pending_m15_open<=0) return;
 
+   datetime completed_m15=iTime(InpSymbol,PERIOD_M15,1);
+   if(completed_m15<=0 || completed_m15>=g_pending_m15_open)
+   {
+      g_pending_attempts++;
+      Print("SNAPSHOT_SKIP reason=PREVIOUS_M15_BAR_UNAVAILABLE");
+      if(g_pending_attempts>=InpMaxBuildAttempts)
+      {
+         PrintFormat("SNAPSHOT_ABANDONED m15_open=%s attempts=%d",
+                     ServerTime(g_pending_m15_open),g_pending_attempts);
+         g_pending_m15_open=0;
+         g_pending_attempts=0;
+      }
+      return;
+   }
+
    g_pending_attempts++;
-   datetime completed_m15=(datetime)((long)g_pending_m15_open-PeriodSeconds(PERIOD_M15));
    if(BuildSnapshot(completed_m15))
    {
       g_pending_m15_open=0;
