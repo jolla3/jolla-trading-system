@@ -64,7 +64,7 @@ This is a separate read-only exporter. It does not use or read the collector's C
 
 The EA checks that XAUUSD is already selected in Market Watch. It never calls `SymbolSelect`. Select the exact symbol manually before starting it, or it refuses to start.
 
-The timer runs every 5 seconds only to detect a new M15 bar. Each eligible snapshot requests 64 completed bars and one forming bar for M1/M5/M15/H1/H4. It rejects partial/unsynchronized bars and stale quotes and records the combined duration and request count for all CopyRates calls. The optional recent CopyTicks sample is **disabled by default** (`InpTickSampleCount=0`) because MT5 can wait during tick-history synchronization. Enable at most 64 ticks only in a controlled DEMO run after the baseline CopyRates/collector impact is measured. Any sample is descriptive only and is explicitly marked as non-continuous. The existing collector remains the only continuous tick capture.
+The timer runs every 5 seconds only to detect a new M15 bar. Each eligible snapshot requests 64 completed bars and one forming bar for M1/M5/M15/H1/H4. It rejects partial/unsynchronized bars and stale quotes and records the combined duration and request count for all CopyRates calls. The optional recent CopyTicks sample is **disabled by default** (`InpTickSampleCount=0`) and the EA refuses any nonzero value on LIVE. MT5 can wait during tick-history synchronization. Enable at most 64 ticks only in a controlled DEMO run after the baseline CopyRates/collector impact is measured. Any sample is descriptive only and is explicitly marked as non-continuous. The existing collector remains the only continuous tick capture.
 
 The Common Files handoff is separate:
 
