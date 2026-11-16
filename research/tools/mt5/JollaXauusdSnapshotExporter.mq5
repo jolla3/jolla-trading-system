@@ -1145,6 +1145,12 @@ void OnTimer()
       Print("SNAPSHOT_SKIP reason=PREVIOUS_M15_BAR_UNAVAILABLE");
       if(g_pending_attempts>=InpMaxBuildAttempts)
       {
+         if(g_cached_snapshot_id!="" &&
+            !DeletePendingSnapshotFiles(g_cached_snapshot_id))
+            return;
+         g_cached_snapshot_id="";
+         g_cached_snapshot_payload="";
+         g_cached_snapshot_server_time=0;
          PrintFormat("SNAPSHOT_ABANDONED m15_open=%s attempts=%d",
                      ServerTime(g_pending_m15_open),g_pending_attempts);
          g_pending_m15_open=0;
@@ -1163,6 +1169,12 @@ void OnTimer()
 
    if(g_pending_attempts>=InpMaxBuildAttempts)
    {
+      if(g_cached_snapshot_id!="" &&
+         !DeletePendingSnapshotFiles(g_cached_snapshot_id))
+         return;
+      g_cached_snapshot_id="";
+      g_cached_snapshot_payload="";
+      g_cached_snapshot_server_time=0;
       PrintFormat("SNAPSHOT_ABANDONED m15_open=%s attempts=%d",
                   ServerTime(completed_m15),g_pending_attempts);
       g_pending_m15_open=0;
@@ -1173,5 +1185,10 @@ void OnTimer()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   if(g_cached_snapshot_id!="" && g_pending_dir!="")
+   {
+      if(DeletePendingSnapshotFiles(g_cached_snapshot_id))
+         PrintFormat("SNAPSHOT_INCOMPLETE_HANDOFF_CLEANED id=%s",g_cached_snapshot_id);
+   }
    PrintFormat("READ-ONLY SNAPSHOT EXPORTER STOPPED reason=%d",reason);
 }
