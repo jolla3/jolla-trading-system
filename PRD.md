@@ -458,11 +458,21 @@ Every snapshot and model request must bind to the exact tuple: broker/company, a
 
 ### 16.3 Snapshot source and non-interference
 
-The shadow runner must not read the collector's actively appended CSV files. The four-week collector is not paused, restarted or reconfigured to serve model inference.
+The shadow runner must not read the collector's actively appended CSV files. The four-week collector is not paused, restarted, reconfigured or used as an inference feed.
 
-The preferred initial snapshot source is a separate, read-only MT5 snapshot exporter running in its own EA/chart context, with its own output directory and explicit `XAUUSD` input. It reads broker/terminal market observations and the exact instrument properties needed for the packet; it has no trade APIs. It writes a complete self-contained snapshot to a temporary file, flushes/closes it, validates the completed artifact, and publishes it using a verified same-volume atomic publication mechanism. The Python runner consumes only published immutable snapshots. If atomic publication cannot be established on the actual MT5 Common Files and Ubuntu filesystem path, use a verified local IPC handoff or a closed-file protocol; do not pretend a normal append/write is atomic.
+The preferred initial snapshot source is a separate, read-only MT5 exporter running in its own EA/chart context, with explicit inputs for the expected broker company (HFM), account mode (LIVE/real), server (`HFMarketsKE-Live2`) and exact symbol (`XAUUSD`). It verifies that XAUUSD is already selected in Market Watch and fails closed if not; it must not call `SymbolSelect`, infer the symbol from the chart, enumerate other instruments or change terminal permissions.
 
-The exporter must not write into the collector's run tree, alter Market Watch selection, change terminal permissions or share mutable cursors/state with the collector. It may add read-only history requests to the terminal; this interaction must be measured and kept bounded. The exporter and runner stop/fail closed on wrong server, wrong account environment, wrong symbol, stale quote, invalid contract metadata, failed bar synchronization or a partially published snapshot.
+The exporter observes only direct MT5 market APIs. It has no order, position or deal API. It samples on a new completed M15 boundary, checked by a low-frequency timer, rather than on every tick. It requests a fixed bounded number of completed bars for M1/M5/M15/H1/H4 plus one separate forming bar, and verifies series synchronization and exact requested counts. Partial/unsynchronized history is not presented as complete.
+
+A small bounded recent tick sample may be requested once per eligible snapshot. This is not a replacement for the existing collector's tick archive and does not claim continuous tick coverage. The first `CopyTicks` request can trigger history synchronization and wait for data; its duration is measured, the request count is capped, and the exporter abandons the snapshot if the operation makes the quote stale or the resource impact is unacceptable. The existing collector remains the authority for raw tick capture.
+
+The exporter writes a unique payload under its own namespace, separate from `JollaResearch/HFM/<mode>/<server>/<run-id>/`. It closes the payload before creating a small readiness manifest containing the snapshot ID, payload filename, byte length, exporter/schema versions and the exact environment/server/symbol identity. The publisher consumes only a valid readiness manifest and matching closed payload. It checks path containment, byte length, SHA-256, JSON structure, schema version and exact identity before accepting the snapshot.
+
+Do not rely on MQL5 `FileMove` as an atomic publication guarantee. The Python publisher writes verified bytes to a temporary file in the final local published directory, flushes and fsyncs it, verifies the digest, checks that the temporary and destination paths are on the same filesystem, and then uses POSIX `os.replace` to expose the final immutable filename. Only that final directory is visible to a future Qwen runner. If the local filesystem does not support the required same-filesystem atomic replace, publication fails closed.
+
+The exporter must not write into the collector's run tree, alter Market Watch selection, change terminal permissions, share mutable cursors/state, read collector files or access the execution ledger. It may add bounded history requests to the same terminal; this is not zero interference. CPU, memory, history-sync duration and collector timer-lag/poll metrics must be compared before increasing the cadence. Startup, identity, quote, bar, write, validation or publication failures never pause/stop/reconfigure the collector.
+
+The snapshot's input hash is recorded in the readiness manifest and the publisher's journal, not embedded in the bytes being hashed. This avoids a self-referential hash field. A snapshot with unavailable event/news/session enrichment must say so through explicit quality issues; empty arrays must not be represented as verified coverage.
 
 ### 16.4 Research journal and authorization
 
@@ -490,24 +500,28 @@ Prompt/model/schema iteration consumes development data. Later decision-quality 
 
 ### 16.6 Delivery sequence
 
-1. Reconcile the implementation and documentation branches while preserving the 56-commit collector/ingestor history and its existing Gold research specification.
-2. Reproduce and audit the legacy V29 multi-symbol/commodity failure using exact source, runtime inputs and logs; no V29 edit before the cause is proven.
-3. Implement and test the read-only single-symbol MT5 snapshot exporter and immutable publication protocol.
+1. **Repository reconciliation completed:** the integration history preserves all 56 implementation commits and the Gold-specific source/specification. The integrated audit branch is 61 commits ahead of `main`, zero behind; see the architecture branch record. The old documentation branch remains intact and is not merged wholesale.
+2. **V29 source audit completed, runtime root cause pending:** the source-level forensic report is committed. The historical multi-commodity failure still requires its exact error, runtime configuration and logs; no V29 patch is authorized by the source audit alone.
+3. **Current implementation task:** build and test the isolated read-only single-symbol MT5 snapshot exporter and the closed-file readiness/atomic-publication handoff.
 4. Add a strict, versioned Qwen entry-shadow output schema and local runner with one-inference-at-a-time scheduling.
 5. Verify and pin the locally installed 4B Qwen model, digest, quantization, Modelfile/parameters, Ollama version, context and memory/latency behaviour.
 6. Begin one-symbol XAUUSD shadow observations and journal every input/output. No order, deal, position-modification or close authority.
 
 ### 16.7 Acceptance conditions
 
-- The new integration branch retains the complete implementation branch history and all existing collector, ingestor, schema and benchmark files.
-- Existing research documents are preserved; workbench requirements are integrated without replacing the detailed collector v1.05 contract.
-- The V29 multi-symbol failure has an evidence-backed root-cause report before any legacy edit.
-- The exporter proves exact instrument/server/environment binding and cannot emit multi-instrument packets.
-- Snapshot publication is atomic or uses an equally verified closed-file/IPC mechanism; readers never consume an artifact during mutation.
-- The exporter has no broker order/position API and does not use the collector's active CSV files.
-- Qwen output is strictly schema-validated; malformed, stale, missing-data or wrong-symbol inputs are rejected or result in an explicit abstention.
+- The new integration branch retains the complete implementation branch history and all existing collector, ingestor, schema, benchmark and detailed Gold-specification files.
+- The integrated product/architecture docs preserve the existing Gold research contract; the older documentation branch is not merged wholesale.
+- The V29 multi-symbol failure has an evidence-backed runtime root-cause report before any legacy edit. The source-only audit is not described as a reproduced runtime fix.
+- The exporter starts only for the pinned HFM LIVE / HFMarketsKE-Live2 / XAUUSD identity, checks that XAUUSD is already in Market Watch and never changes selection or terminal permissions.
+- The exporter is read-only by static source audit: no trade request, CTrade, OrderSend, OrderSendAsync, OrderCheck, order/position/deal mutation or execution-ledger access.
+- The exporter uses its own EA/chart context and output namespace, never reads or writes the active collector's files, and samples only on eligible completed M15 boundaries.
+- Each snapshot contains exact broker/environment/server/symbol/contract identity, current quote and time provenance, synchronized completed bars and a distinct forming bar. The bar request is bounded and a partial series is rejected.
+- Tick sampling is bounded and described as a recent sample, not lossless history. Its duration and failure status are captured. A stale quote or failed critical read prevents publication.
+- A payload is closed before its readiness manifest is created. The publisher verifies manifest identity, safe filename, payload length, SHA-256, JSON structure and the existing input-schema version.
+- The publisher exposes a final immutable file only after writing/fsyncing a temporary file in the destination directory and completing same-filesystem `os.replace`. No atomicity claim is made for MQL5 `FileMove`.
+- The hash is external to the snapshot payload, preventing self-reference. Missing external context is explicitly marked unknown/degraded, never represented as verified.
+- Collector timer/poll impact is measured before any increase in export cadence. A failed exporter cannot stop, restart or reconfigure the LIVE collector.
+- Qwen output is strictly schema-validated; malformed, stale, missing-critical-data or wrong-symbol inputs are rejected or result in explicit abstention.
 - Model digest, prompts, schemas, Ollama/runtime configuration and latency/memory are pinned per run.
 - One inference is active at a time; queue coalescing prevents stale backlog.
 - All outputs are journalled with exact snapshot provenance. No output is sent to an MT5 execution path.
-- The running LIVE collector remains uninterrupted during development and initial shadow-system work.
-
