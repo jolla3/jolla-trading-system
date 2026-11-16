@@ -609,6 +609,8 @@ string BuildSnapshotJson(const string snapshot_id,
    string tick_json=BuildTicksJson(sample_ticks,sample_count,
                                    sample_capped,sample_failed);
 
+   string tick_measurement_quality=(InpTickSampleCount==0?"incomplete":
+                                    (sample_failed?"invalid":"valid"));
    string measurements="[";
    measurements+=MeasurementJson("last_price",
       JNullableDouble(quote_tick.last,digits,quote_tick.last>0.0),
@@ -623,11 +625,11 @@ string BuildSnapshotJson(const string snapshot_id,
    measurements+=","+MeasurementJson("copyticks_duration_ms",
       JNullableDouble((double)copy_ticks_duration_us/1000.0,3,InpTickSampleCount>0),"milliseconds",
       "one_bounded_snapshot_sample","mql5.copyticks.duration",
-      (InpTickSampleCount>0?"valid":"incomplete"),
+      tick_measurement_quality,
       server_now,"CopyTicks.duration");
    measurements+=","+MeasurementJson("copyticks_sample_count",JI(sample_count),
       "ticks","one_bounded_snapshot_sample","mql5.copyticks.count",
-      (InpTickSampleCount>0?"valid":"incomplete"),
+      tick_measurement_quality,
       server_now,"CopyTicks.returned_count");
    measurements+=","+MeasurementJson("copyrates_duration_ms",
       JD((double)g_copyrates_duration_us/1000.0,3),"milliseconds",
@@ -998,6 +1000,50 @@ bool BuildSnapshot(const datetime completed_m15_open)
    if(StringLen(payload)<=0 || StringLen(payload)>2000000)
    {
       Print("SNAPSHOT_SKIP reason=INVALID_PAYLOAD_SIZE");
+      return false;
+   }
+
+   // Final publication fence: serialization itself must not cross a new M15
+   // boundary, stale the captured quote or observe changed account/spec data.
+   datetime publish_server=TimeTradeServer();
+   if(publish_server<=0 ||
+      iTime(InpSymbol,PERIOD_M15,0)!=g_pending_m15_open ||
+      iTime(InpSymbol,PERIOD_M15,1)!=completed_m15_open)
+   {
+      Print("SNAPSHOT_SKIP reason=FINAL_M15_PUBLICATION_FENCE");
+      return false;
+   }
+
+   long publish_quote_age_ms=
+      ((long)publish_server-(long)quote_tick.time)*1000+999;
+   if(publish_quote_age_ms<0 ||
+      publish_quote_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
+   {
+      PrintFormat("SNAPSHOT_SKIP reason=FINAL_QUOTE_AGE_FENCE age_ms=%I64d",
+                  publish_quote_age_ms);
+      return false;
+   }
+
+   long publish_offset=(long)publish_server-(long)TimeGMT();
+   if(publish_offset!=final_offset)
+   {
+      Print("SNAPSHOT_SKIP reason=FINAL_SERVER_GMT_OFFSET_FENCE");
+      return false;
+   }
+
+   if(BuildSpecFingerprint(InpSymbol)!=g_spec_fingerprint)
+   {
+      Print("SNAPSHOT_REFUSE reason=FINAL_CONTRACT_FINGERPRINT_CHANGED");
+      g_ready=false;
+      EventKillTimer();
+      return false;
+   }
+
+   if(!RuntimeIdentityMatches())
+   {
+      Print("SNAPSHOT_REFUSE reason=FINAL_ACCOUNT_IDENTITY_CHANGED");
+      g_ready=false;
+      EventKillTimer();
       return false;
    }
 
