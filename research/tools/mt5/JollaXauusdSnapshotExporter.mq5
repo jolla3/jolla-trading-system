@@ -26,6 +26,9 @@ string   g_account_mode="";
 string   g_schema_account_mode="";
 string   g_spec_fingerprint="";
 string   g_run_id="";
+string   g_cached_snapshot_id="";
+string   g_cached_snapshot_payload="";
+datetime g_cached_snapshot_server_time=0;
 string   g_pending_dir="";
 datetime g_last_seen_m15_open=0;
 datetime g_pending_m15_open=0;
@@ -87,12 +90,6 @@ string JNullableDouble(const double value,const int digits,const bool valid)
 {
    if(!valid || !MathIsValidNumber(value)) return "null";
    return JD(value,digits);
-}
-
-string JNullableLong(const long value,const bool valid)
-{
-   if(!valid) return "null";
-   return JI(value);
 }
 
 string IsoTime(const datetime value)
@@ -160,7 +157,7 @@ string MakeSnapshotId(const datetime completed_m15_open)
    StringReplace(stamp,".","");
    StringReplace(stamp,":","");
    StringReplace(stamp," ","_");
-   return "XAUUSD_"+stamp+"_"+JU((ulong)ChartID())+"_"+StringFormat("%u",GetTickCount());
+   return "XAUUSD_"+stamp+"_"+g_run_id;
 }
 
 // -----------------------------------------------------------------------------
@@ -358,10 +355,10 @@ bool SeriesIsSynchronized(const ENUM_TIMEFRAMES timeframe)
    return (synchronized!=0);
 }
 
-string BarJson(const MqlRates &bar,const bool forming,const long offset_seconds)
+string BarJson(const MqlRates &bar,const long offset_seconds)
 {
    string result="{";
-   string bar_time=(forming?IsoTimeWithOffset(bar.time,offset_seconds):IsoTime(bar.time));
+   string bar_time=IsoTime(bar.time);
    result+="\"bar_open_server_time\":"+JQ(bar_time);
    result+=",\"open\":"+JD(bar.open,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
    result+=",\"high\":"+JD(bar.high,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
@@ -425,7 +422,7 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
          return false;
 
       if(i>0) bars+=",";
-      bars+=BarJson(bar,false,offset_seconds);
+      bars+=BarJson(bar,offset_seconds);
    }
 
    MqlRates current=forming[0];
@@ -436,7 +433,7 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
       return false;
 
    json="{\"status\":\"complete\",\"completed_bars\":"+bars+
-        "],\"forming_bar\":"+BarJson(current,true,offset_seconds)+
+        "],\"forming_bar\":"+BarJson(current,offset_seconds)+
         ",\"raw_chunk_refs\":[]}";
    return true;
 }
@@ -869,6 +866,21 @@ bool BuildSnapshot(const datetime completed_m15_open)
    double spread_points=spread_price/point;
 
    string snapshot_id=MakeSnapshotId(completed_m15_open);
+   if(g_cached_snapshot_id==snapshot_id &&
+      StringLen(g_cached_snapshot_payload)>0)
+   {
+      if(!WriteSnapshotHandoff(g_cached_snapshot_id,
+                               g_cached_snapshot_payload,
+                               g_cached_snapshot_server_time))
+         return false;
+      PrintFormat("SNAPSHOT_COMPLETE id=%s m15_open=%s retry=handoff_only",
+                  snapshot_id,ServerTime(completed_m15_open));
+      g_cached_snapshot_id="";
+      g_cached_snapshot_payload="";
+      g_cached_snapshot_server_time=0;
+      return true;
+   }
+
    long final_offset=(long)server_now-(long)gmt_now;
    string payload=BuildSnapshotJson(snapshot_id,server_now,gmt_now,local_now,
       final_offset,quote_tick,quote_age_ms,spread_price,spread_points,bars_json,
@@ -881,12 +893,18 @@ bool BuildSnapshot(const datetime completed_m15_open)
       return false;
    }
 
+   g_cached_snapshot_id=snapshot_id;
+   g_cached_snapshot_payload=payload;
+   g_cached_snapshot_server_time=server_now;
    if(!WriteSnapshotHandoff(snapshot_id,payload,server_now))
       return false;
 
    PrintFormat("SNAPSHOT_COMPLETE id=%s m15_open=%s bars_per_tf=%d ticks=%d",
                snapshot_id,ServerTime(completed_m15_open),
                InpBarsPerTimeframe,sample_count);
+   g_cached_snapshot_id="";
+   g_cached_snapshot_payload="";
+   g_cached_snapshot_server_time=0;
    return true;
 }
 
