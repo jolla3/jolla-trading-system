@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture Short
 
 **Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. Future execution remains separately gated.  
-**Version:** 0.6  
+**Version:** 0.7  
 **Last updated:** 2026-11-16  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
@@ -183,12 +183,20 @@ This is the current delivery position, not a replacement for the product destina
 - Data quality remains degraded: tick sample disabled, external context/session schedule absent, instrument class unknown. Not approved as unqualified AI input.
 - Completed bars use naive broker-server wall time; observed server clock UTC+2, EAT UTC+3.
 
+### Selected research-storage decision (not yet implemented)
+
+- Keep immutable gzip CSV/JSON as raw evidence and the existing SQLite `index.sqlite3` as the archive catalogue.
+- Add one persistent DuckDB `research.duckdb` for normalized analytical observations. Parquet is an on-demand export format for frozen datasets, not a second permanent copy.
+- Normalize only from archived bytes. Use append-only row checkpoints, prefix verification and atomic data/checkpoint transactions. Preserve run/source hash/row-number lineage.
+- Active scope is LIVE / HFMarketsKE-Live2 / XAUUSD only. The future execution/risk ledger remains separate SQLite.
+- DuckDB access is single-writer-process in this MVP; serialize ingestion and queries. Begin with two threads and 4 GiB memory, then benchmark archived data on the host. This is a decision, not implemented or performance-accepted evidence.
+
 ### What is still missing
 
 1. Finish and document bounded coexistence acceptance without modifying the active collector.
 2. Reconcile collector source default, actual runtime configuration, README and research docs.
-3. Design a normalized, queryable research database. Existing raw CSV archive/index metadata and JSON snapshot publisher are not that database.
-4. Define raw-to-normalized lineage, timestamp semantics, idempotency, deduplication, quality propagation and replay.
+3. Complete the typed DuckDB schema and host benchmark for the selected normalized research store. Existing raw CSV archive/index metadata and JSON snapshot publisher are not that database.
+4. Define and test raw-to-normalized lineage, broker-time semantics, append-only checkpoints, idempotency, duplicate/late-record handling, quality propagation and replay.
 5. Build reproducible analytical datasets: frequency, spread, quote gaps, volatility, sessions, regimes and price action.
 6. Build the strict XAUUSD entry-shadow schema/runner/journal; verify and pin the local model; benchmark grounding, decision quality and latency.
 7. Continue the four-week collection coverage review; duration alone does not prove sufficiency.
