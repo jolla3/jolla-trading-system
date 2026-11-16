@@ -582,7 +582,7 @@ Not yet implemented or not yet evidenced:
 - Four-week coverage review and any claim that the collected sample is representative.
 - V29 historical multi-symbol runtime root cause; the source audit is complete, runtime reproduction remains pending.
 
-### Selected research-storage architecture (host acceptance pending)
+### Selected research-storage architecture (host benchmark reviewed; implementation pending)
 
 The current XAUUSD research path uses four deliberately separate layers:
 
@@ -597,7 +597,7 @@ The normalizer must read only immutable archived source bytes, never actively ap
 
 Identity and time rules are explicit: ticks use the validated `(run_id, symbol, tick_sequence)` identity; same-millisecond ticks remain separate and timestamps or `batch_sequence` are not tick keys. Poll metrics use run/symbol/poll sequence; quote snapshots use run/symbol/poll sequence; clock samples use run/poll sequence. Completed bars retain a canonical symbol/timeframe/server-open-time identity plus their run/source observations; repeated bars inside overlapping snapshots are sightings, not additional market bars. Forming bars remain time-stamped observations. Event occurrences use source hash plus row number so identical-looking occurrences are not silently collapsed. Preserve broker-server wall times and raw millisecond values; derive UTC only when contemporaneous clock evidence supports it.
 
-DuckDB is an embedded analytical store, not a service. The MVP permits one owning writer process; ingestion and analysis access must be serialized with a process lock rather than allowing a second process to open a concurrent writer. Begin with two threads and a 4 GiB memory cap on the 16 GiB host, then accept or adjust it using a benchmark against archived copies on the verified local filesystem. This is a resource cap, not a reserved-memory allocation. The selected engine is an architecture decision, not evidence that normalization or performance acceptance has already been implemented.
+DuckDB is an embedded analytical store, not a service. The MVP permits one owning writer process; ingestion and analysis access must be serialized with a process lock rather than allowing a second process to open a concurrent writer. Begin with two threads and a 4 GiB memory cap on the 16 GiB host, then accept or adjust it using a benchmark against archived copies on the verified local filesystem. This is a resource cap, not a reserved-memory allocation. The three-path host benchmark completed on 2026-11-16 and supports DuckDB for the tested analytical workload; it does not mean normalization, production-scale behavior or the append/replay implementation has been completed.
 
 **Python runtime and dependency contract:** the host's Python 3.14.4 was verified with DuckDB Python 2.0.0. DuckDB 2.0.0 is the stable client selected for this milestone and requires Python 3.11 or newer. Pin it exactly as `duckdb==2.0.0` in `research/tools/xauusd_market_data/requirements-research.txt`; do not use an unbounded latest-version requirement. Use one persistent environment at `$HOME/.venvs/jolla-xauusd-research`, outside Git worktrees, so branch changes do not create duplicate environments or repeat the 24.4 MB wheel download. Create and install this environment once, then reuse its interpreter for publisher, database and benchmark commands. Never install DuckDB into system Python. The existing publisher-only requirements file remains available for minimal publisher-only installations; the combined research requirements file is the standard environment for the complete XAUUSD research toolchain.
 
@@ -612,7 +612,7 @@ All 25 CSV columns were checked across all 183,273 rows. The observed rows had n
 
 The host-side combined environment check passed with Python 3.14.4, DuckDB 2.0.0 and JSON Schema 4.26.0. `pip check` and a DuckDB Appender write/read smoke test passed. The existing publisher/ingestion/source-contract test suite passed 64 tests. Those tests do not implement or validate the normalized DuckDB research store.
 
-#### Benchmark protocol and plan challenge (acceptance pending)
+#### Benchmark protocol and plan challenge (host fixture completed; scaling and implementation pending)
 
 The first benchmark's generic `full_summary` comparator failure is unresolved. It must not be dismissed as floating-point noise merely because one reported average-spread difference was approximately 1.65e-14. The replacement comparator must identify the exact row/column/type mismatch, compare integer and text/provenance fields exactly, treat booleans explicitly rather than as integers, and use declared absolute/relative tolerances only for floating-point results. A small comparator self-test must prove that a known tiny float difference passes while a materially different value, key, null, type or row count fails.
 
@@ -628,7 +628,27 @@ Every path must use the same typed fields and carry `source_relative_path`, the 
 
 Correctness is a prerequisite to timing acceptance. Compare row count, min/max sequence, exact ordered identity/provenance, all non-floating fields and representative source-derived reference results. Floating-point comparisons use documented field-specific absolute/relative tolerances and print the actual mismatch on failure. The query mix must include a full-run summary, category/boundary aggregation, time-window spread/frequency aggregation and selective sequence lookups. Warm query latency is repeated and reported by median and spread; it is not to be confused with a cold-disk benchmark. A Python reference pass provides an independent check for core counts, bounds and spread aggregates.
 
-The harness implementation now exists as `research/tools/xauusd_market_data/benchmark_storage.py`, with comparator and DuckDB integration tests in `research/tools/xauusd_market_data/tests/test_benchmark_storage.py`. The DuckDB 2.0.0 self-test passed 16 checks, including explicit-schema native CSV ingestion, Appender flush, provenance row numbering and unique-index creation. The complete Python suite passed 75 tests. The three-repeat host benchmark has not yet run; no storage-engine performance acceptance or normalized-store implementation is claimed.
+The harness implementation exists at `research/tools/xauusd_market_data/benchmark_storage.py`, with focused tests in `research/tools/xauusd_market_data/tests/test_benchmark_storage.py`. The DuckDB 2.0.0 self-test passed 16 checks, and the complete Python suite passed 75 tests. The three-repeat host result and its limitations are recorded below.
+
+#### Three-path host benchmark results (2026-11-16; fixture-scoped acceptance)
+
+The replacement benchmark completed successfully on the audited 183,272-row LIVE XAUUSD prefix. It ran three fresh-database repetitions per path in rotated order on ext4, with Python 3.14.4, SQLite 3.46.1, DuckDB 2.0.0, DuckDB configured for two threads and a 4 GiB memory cap, and SQLite WAL plus synchronous=FULL. Each warm query was repeated five times per trial (15 observations per query).
+
+| Ingestion path | Median durable total | Median final database |
+|---|---:|---:|
+| SQLite executemany | 3.838 s | 67.54 MiB |
+| DuckDB Python Appender | 4.644 s | 6.26 MiB |
+| DuckDB native CSV | 0.887 s | 6.26 MiB |
+
+DuckDB native CSV was about 4.3 times faster end-to-end than SQLite on this fixture and produced a database about 10.8 times smaller. The native path includes DuckDB CSV parsing, so this is an end-to-end ingestion result, not a pure database-engine speed comparison. The shared-Python-parser Appender path was slower than SQLite (4.644 s versus 3.838 s).
+
+Warm analytical query medians also favored DuckDB: full summary was 99.10 ms in SQLite versus 2.76–2.79 ms in DuckDB; quality aggregation was 189.90 ms versus 5.74–6.94 ms; and the four time-window queries were about 40–47 ms versus 1.74–2.42 ms.
+
+The trade-off is selective point lookup. SQLite returned the tested points in roughly 0.018–0.030 ms median, while DuckDB took about 2.1–5.7 ms. EXPLAIN showed sequential scans for DuckDB lookups despite the compound unique index. The compound index therefore establishes key integrity but does not provide the expected composite lookup acceleration. Do not describe it as a lookup-performance index; a single-column tick_sequence index remains an optional measured follow-up, not an accepted schema change.
+
+All three stores passed full ordered-row and provenance equivalence for 183,272 rows on every repetition. Independent Python aggregate references and five source-derived point lookups passed for every store; cross-store query equivalence passed; source hashes before/after passed. Temporary databases were removed. The production research.duckdb was not created, the raw sources were not changed, and the active MT5 collector was not modified.
+
+Architecture decision: retain SQLite for the raw-archive catalogue and the separate future decision/risk/execution ledger; use DuckDB as the selected normalized analytical store, with native CSV ingestion as the first candidate bulk-load path. This is acceptance for the tested analytical workload and host fixture only. It does not implement the normalized store or accept a production ingestor, append/replay protocol, multi-run growth profile, cold-cache performance, or long-duration workload. The earlier one-shot comparator abort remains unexplained as a historical incident; the replacement harness passed its independent comparator and all three repeated equivalence checks.
 
 Do not overfit this one 183k-row sample, infer production performance from one run, or declare DuckDB accepted merely because its native CSV parser beats Python parsing. The native path and Appender path answer different operational questions. A materially faster load that creates disproportionate storage, memory use or poor analytical query latency is not a win. The benchmark may challenge the selected storage choice; it must not silently convert that choice into an assumed result. Raw CSV evidence and the active collector remain untouched.
 
@@ -641,7 +661,7 @@ Plan challenge:
 
 1. Complete exporter/coexistence observation without altering, restarting or reconfiguring the running collector; record the exact duration and limits of each observation.
 2. Reconcile the collector source default, runtime configuration, README, PRD and detailed research specification. Preserve XAUUSD247 historical evidence as a separate instrument and dataset; do not silently fold it into XAUUSD or delete historical records. The active XAUUSD milestone and Qwen input remain single-symbol.
-3. Complete the typed fact schema and reproducible host benchmark protocol for the selected SQLite archive-catalogue + DuckDB normalized-store architecture. Resolve the prior comparator failure; compare SQLite executemany, DuckDB Appender and DuckDB native CSV ingestion; validate identity/provenance exactly; measure index construction, checkpoints, durable load, storage footprint and representative analytical queries before accepting host performance.
+3. Complete the typed fact schema and reproducible host benchmark for the SQLite archive-catalogue + DuckDB normalized-store architecture. The three-path host benchmark is complete and supports DuckDB for the tested analytical workload; finalize the normalizer's typed schema, source checkpoints, prefix verification, atomic commit/recovery and multi-run behavior before implementing it.
 4. Implement and test normalization and analytical datasets only after the schema, append/replay protocol and benchmark acceptance are reviewed.
 5. Implement the strict one-symbol Qwen entry-shadow contract and runner using only validated immutable snapshots and normalized, point-in-time evidence. No broker command path.
 6. Verify and pin the installed local model and benchmark factual grounding, decision quality, latency and abstention against baselines.

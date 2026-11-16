@@ -71,7 +71,7 @@ The normalized path must read immutable archived bytes, never actively appended 
 
 The audited fixture is the first 183,272 rows (tick sequences 1–183,272) from eight closed LIVE XAUUSD hourly chunks. The physical sequence 183,273 belongs to a batch that crosses into the next hour, so that terminal batch is excluded from the benchmark prefix without altering the raw file. The audit checked all 25 source columns and verified unchanged source hashes.
 
-The replacement benchmark compares SQLite `executemany`, DuckDB Python Appender and DuckDB native `read_csv` ingestion with explicit column types. It repeats each path in rotated order, records comparator and exact mismatch details, measures uniqueness-index creation and checkpoint separately, and evaluates representative analytical queries. These are source-to-committed-store timings, not a pure CPU/engine microbenchmark. No storage-performance acceptance is claimed until correctness, provenance, durability, query behaviour and storage footprint all pass.
+The replacement benchmark compared SQLite `executemany`, DuckDB Python Appender and DuckDB native `read_csv` ingestion with explicit column types. It repeated each path three times in rotated order, measured uniqueness-index creation and checkpoint separately, and evaluated representative analytical queries. These are source-to-committed-store timings, not a pure CPU/engine microbenchmark. The completed result supports DuckDB for the tested analytical workload; limits are recorded below.
 
 
 
@@ -83,9 +83,11 @@ This is a host benchmark harness, not the normalized research ingestor. It reads
 
 The harness compares SQLite `executemany`, DuckDB Python Appender and DuckDB native `read_csv` with explicit field types. It checks complete ordered row/provenance equality, independent Python aggregate references, point lookups, unique-key construction, checkpoints and the representative query mix. It repeats the three paths in rotated order three times. It refuses non-ext4 home storage, fewer than 3 GiB free disk, mismatched source hashes, changed schema or any fixture drift.
 
-The source-to-store numbers include parsing and conversion where applicable; native DuckDB CSV parsing is an end-to-end ingestion path, not a pure engine-speed measurement. The benchmark uses temporary databases under the home directory and deletes them at exit. It does not create `research.duckdb`, modify raw CSVs, write benchmark logs/results, or touch the active MT5 collector. Performance acceptance remains a human architecture review after the output is examined.
+The source-to-store numbers include parsing and conversion where applicable; native DuckDB CSV parsing is an end-to-end ingestion path, not a pure engine-speed measurement. The benchmark used temporary databases under the home directory and deleted them at exit. It did not create `research.duckdb`, modify raw CSVs, write benchmark logs/results, or touch the active MT5 collector.
 
-Validation observed on 2026-11-16: the DuckDB 2.0.0 self-test passed 16 checks and the complete Python test suite passed 75 tests. The full three-repeat host benchmark remains unrun; performance acceptance is pending.
+Validation observed on 2026-11-16: the DuckDB 2.0.0 self-test passed 16 checks and the complete Python test suite passed 75 tests. The full three-repeat host benchmark passed. Median durable totals: SQLite executemany 3.838 s, DuckDB Appender 4.644 s, DuckDB native CSV 0.887 s. Final database sizes: SQLite 67.54 MiB; DuckDB 6.26 MiB. All three repetitions passed full ordered row/provenance equivalence, independent Python aggregate/point-reference checks and cross-store query equivalence; source hashes were unchanged.
+
+Warm analytical medians favored DuckDB (full summary about 2.8 ms versus 99.1 ms in SQLite; quality aggregate about 5.7–6.9 ms versus 189.9 ms; time windows about 1.7–2.4 ms versus 40–47 ms). SQLite point lookups were about 0.018–0.030 ms, versus about 2.1–5.7 ms in DuckDB. DuckDB EXPLAIN showed sequential scans despite the compound unique index. The benchmark therefore supports DuckDB as the analytical research store on this fixture, with native CSV as the initial bulk-ingest candidate, but not as a low-latency point-lookup store. The normalized ingestor and append/replay protocol are not implemented; larger multi-run and cold-cache behavior remain untested.
 
 Run the comparator/API integration self-test first:
 

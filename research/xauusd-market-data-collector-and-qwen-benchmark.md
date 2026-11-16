@@ -396,9 +396,27 @@ Native DuckDB CSV ingestion may be faster because parsing moves into DuckDB; tha
 For the native path, DuckDB 2.0's `read_csv` `columns` option defines types explicitly and disables autodetection. Retain the source filename, attach the precomputed full-file SHA-256 and deterministic physical CSV line number. The Appender buffers data; explicitly flush/close it within the owning transaction and roll back the transaction on any row conversion or append failure. SQLite WAL with `synchronous=FULL` is the comparison's durability profile; do not compare against WAL/NORMAL or OFF and call it equivalent.
 
 DuckDB 2.0 supports compound unique indexes for composite-key enforcement, but compound ART indexes are not eligible for ART index scans. The composite unique index must not be assumed to speed the selective lookup query. Capture the query plan. A separate one-column index on `tick_sequence` is an optional measured variant only; report its additional build time and file/memory cost and do not include it in the default schema without evidence.
-The benchmark uses temporary databases only. It does not create the production `research.duckdb`, modify source chunks, alter the active collector, ingest XAUUSD247, or create a second permanent Parquet mirror. No performance acceptance is claimed until the repeatable results are reviewed.
+The benchmark uses temporary databases only. It did not create the production `research.duckdb`, modify source chunks, alter the active collector, ingest XAUUSD247, or create a second permanent Parquet mirror.
 
-The harness implementation is committed as `research/tools/xauusd_market_data/benchmark_storage.py`; focused tests are in `research/tools/xauusd_market_data/tests/test_benchmark_storage.py`. The DuckDB 2.0.0 self-test passed 16 checks, including explicit-schema native CSV ingestion, Appender flush, provenance row numbering and compound unique-index creation. The full Python suite passed 75 tests. The three repeated host comparisons remain pending; no performance decision or normalized-store acceptance has been made.
+The harness implementation is committed as `research/tools/xauusd_market_data/benchmark_storage.py`; focused tests are in `research/tools/xauusd_market_data/tests/test_benchmark_storage.py`. The DuckDB 2.0.0 self-test passed 16 checks, the full Python suite passed 75 tests, and the three repeated host comparisons completed successfully. Results and scope limits follow.
+
+#### Three-repeat host results and scoped decision (2026-11-16)
+
+The replacement host benchmark ran three fresh-database repetitions per ingestion path in rotated order on ext4. Runtime: Python 3.14.4, SQLite 3.46.1, DuckDB 2.0.0; DuckDB two threads and 4 GiB memory cap; SQLite WAL with synchronous=FULL. Each warm query has 15 observations (five repeats in each of three trials).
+
+| Path | Median load/commit | Median index build | Median checkpoint | Median durable total | Final DB size |
+|---|---:|---:|---:|---:|---:|
+| SQLite executemany | 3.461 s | 0.243 s | 0.127 s | 3.838 s | 67.54 MiB |
+| DuckDB Appender | 4.574 s | 0.066 s | 0.005 s | 4.644 s | 6.26 MiB |
+| DuckDB native CSV | 0.832 s | 0.047 s | 0.005 s | 0.887 s | 6.26 MiB |
+
+DuckDB native CSV was about 4.3× faster end-to-end than SQLite and the final database was about 10.8× smaller. That native path includes CSV parsing inside DuckDB and is not a pure engine-throughput comparison. With the same Python parsing/conversion path, DuckDB Appender was slower than SQLite.
+
+Warm analytical medians: full summary 99.10 ms in SQLite versus 2.76–2.79 ms in DuckDB; quality aggregation 189.90 ms versus 5.74–6.94 ms; four time-window queries 40–47 ms versus 1.74–2.42 ms. SQLite point lookups were about 0.018–0.030 ms median; DuckDB point lookups were about 2.1–5.7 ms. DuckDB EXPLAIN plans showed sequential scans for those point lookups despite the compound unique index. The index is therefore a key-integrity constraint, not a composite point-lookup accelerator. A single-column tick_sequence index remains optional and unmeasured.
+
+Every repeat passed exact ordered identity/provenance and non-floating field comparison, declared floating-point tolerances, independent Python aggregate references and five source point lookups. All three stores were query-equivalent; source hashes before/after were unchanged. Temporary databases were removed; no production research.duckdb was created; the live MT5 collector and raw source files were untouched.
+
+Decision: use DuckDB for the normalized analytical research store on this tested host/workload, with native CSV ingestion as the initial bulk-load candidate. Retain SQLite for the raw archive catalogue and the independent account decision/risk/execution ledger. This is fixture-scoped host benchmark acceptance, not production-scale acceptance. Normalized schema implementation, immutable-source checkpoint/replay, rollback/recovery and multi-run tests remain required. The earlier preliminary comparator abort is still unexplained historically; the replacement comparator and repeated benchmark all passed.
 ### 11.5 Plan challenge
 
 - **Failure modes:** parser-work asymmetry, implicit numeric inference, float comparison errors, index cost hidden inside load timing, different durability/checkpoint accounting, warm-cache bias and accidental inclusion of the cross-hour terminal batch.

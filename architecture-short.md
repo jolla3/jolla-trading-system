@@ -133,15 +133,14 @@ Read PRD.md, architecture.md and this file. Challenge assumptions against source
 
 
 
-### Current XAUUSD research storage (selected; benchmark acceptance pending)
+### Current XAUUSD research storage (DuckDB host benchmark reviewed; implementation pending)
 
 - Active research tuple: HFM LIVE / HFMarketsKE-Live2 / exact symbol XAUUSD. XAUUSD247 remains a separate historical CFD and is excluded from the current research input.
 - Preserve the immutable source CSV/JSON archive. SQLite `index.sqlite3` remains the raw-archive catalogue only. The selected normalized analytical store is one persistent local DuckDB `research.duckdb`; Parquet is exported only for frozen datasets. The separate future account decision/risk/execution ledger remains SQLite.
 - The normalizer and normalized DuckDB store are not implemented yet. Read only immutable archived bytes; preserve source hash/path/row lineage, broker-server time semantics, and append-only checkpoint/replay safety. DuckDB MVP access is one writer process, two threads initially, 4 GiB memory cap.
 - Host fixture: eight closed LIVE XAUUSD chunks, 183,273 physical rows; sequence 183,273 is excluded because its batch crosses the hourly boundary. Benchmark prefix is exactly 183,272 rows, sequences 1–183,272. All eight source hashes remained unchanged during schema audit.
-- Benchmark three source-to-store paths: SQLite executemany, DuckDB Appender and DuckDB native CSV ingestion. Repeat in rotated order; measure index/checkpoint cost, source-to-commit time, storage footprint and representative queries separately. Exact integer/key/text/provenance comparison; tolerance only for floats; independent aggregate reference. The old generic comparator failure remains unresolved until the replacement diagnostic explains it. No performance acceptance is claimed.
-
-- The three-path harness now exists at `research/tools/xauusd_market_data/benchmark_storage.py`, with focused tests. Its DuckDB 2.0.0 self-test passed 16 checks and the complete Python suite passed 75 tests. The full host benchmark remains pending; no storage performance acceptance or normalized-store implementation is claimed.
+- The three-path host benchmark completed on 2026-11-16: median durable ingestion was 3.838 s for SQLite executemany, 4.644 s for DuckDB Appender and 0.887 s for DuckDB native CSV. Final database size was 67.54 MiB for SQLite and 6.26 MiB for either DuckDB path. All three stores passed full ordered row/provenance equivalence and independent Python query references on three rotated repetitions.
+- DuckDB analytical aggregates and time windows were substantially faster, but point lookups were roughly 100–300× slower than SQLite; DuckDB EXPLAIN showed sequential scans despite the compound unique index. The benchmark supports DuckDB for the normalized analytical store on this fixture, with native CSV as the initial bulk-ingest candidate. It does not validate a production normalizer, multi-run growth, cold-cache performance or the append/replay protocol. The prior one-shot comparator abort remains unexplained; the replacement harness passed.
 
 ## 12. Gold-first research data path
 
@@ -200,15 +199,15 @@ This is the current delivery position, not a replacement for the product destina
 - Add one persistent DuckDB `research.duckdb` for normalized analytical observations. Parquet is an on-demand export format for frozen datasets, not a second permanent copy.
 - Normalize only from archived bytes. Use append-only row checkpoints, prefix verification and atomic data/checkpoint transactions. Preserve run/source hash/row-number lineage.
 - Active scope is LIVE / HFMarketsKE-Live2 / XAUUSD only. The future execution/risk ledger remains separate SQLite.
-- DuckDB access is single-writer-process in this MVP; serialize ingestion and queries. Begin with two threads and a 4 GiB memory cap, then benchmark archived data on the host. This is a decision, not performance-accepted evidence.
+- DuckDB access is single-writer-process in this MVP; serialize ingestion and queries. The host benchmark used two threads and a 4 GiB memory cap and supports them as initial settings for this fixture, subject to later scale testing.
 - Pin `duckdb==2.0.0` for Python 3.11+; the host's Python 3.14.4 was verified. Reuse one persistent environment at `$HOME/.venvs/jolla-xauusd-research` across worktrees. Never reinstall per benchmark or install into system Python.
-- Preliminary diagnostic only: 183,272 LIVE XAUUSD ticks passed the repository's per-file and cross-chunk validators after excluding the cross-hour terminal batch. A single SQLite/DuckDB load timing and a floating-point summary discrepancy were observed; the comparator failure remains unresolved, so no performance acceptance is claimed.
+- Historical note: the earlier one-shot comparator failure remains unexplained. The replacement three-path harness independently passed full row/provenance and query equivalence on all three repetitions.
 
 ### What is still missing
 
 1. Finish and document bounded coexistence acceptance without modifying the active collector.
 2. Reconcile collector source default, actual runtime configuration, README and research docs.
-3. Complete the typed DuckDB schema and host benchmark for the selected normalized research store. Existing raw CSV archive/index metadata and JSON snapshot publisher are not that database.
+3. Finalize the typed DuckDB schema and append/replay/checkpoint design for the selected normalized research store. The host benchmark is complete for the audited fixture; existing raw CSV archive/index metadata and JSON snapshot publisher are not that database.
 4. Define and test raw-to-normalized lineage, broker-time semantics, append-only checkpoints, idempotency, duplicate/late-record handling, quality propagation and replay.
 5. Build reproducible analytical datasets: frequency, spread, quote gaps, volatility, sessions, regimes and price action.
 6. Build the strict XAUUSD entry-shadow schema/runner/journal; verify and pin the local model; benchmark grounding, decision quality and latency.
