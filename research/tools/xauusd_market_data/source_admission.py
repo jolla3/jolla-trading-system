@@ -898,7 +898,7 @@ def apply_catalogue_failure(
     if (
         path.is_absolute()
         or ".." in path.parts
-        or "\\\\" in key.source_relative_path
+        or "\\" in key.source_relative_path
         or not path.name.startswith("ticks_XAUUSD_")
         or not path.name.endswith(".csv")
     ):

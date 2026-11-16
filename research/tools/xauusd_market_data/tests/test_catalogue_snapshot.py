@@ -22,6 +22,7 @@ from source_admission import (
     AdmissionAction,
     SourcePathKey,
     apply_catalogue_failure,
+    evaluate_source_path,
     initialize_state,
 )
 
@@ -293,6 +294,54 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self.assertTrue(bundle.exact_prefix_matches_checkpoint)
         self.assertEqual(bundle.accepted_prefix_sha256, checkpoint.prefix_sha256)
         self.assertEqual(bundle.snapshot.head.record_count, 2)
+
+    def test_unchanged_accepted_head_is_a_verified_noop_snapshot(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        initial = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(initial)
+        bundle = adapter.build_path_snapshot(
+            self.catalogue_path, self.archive_root, KEY, checkpoint
+        )
+        self.assertEqual(bundle.snapshot.observations, ())
+        self.assertTrue(bundle.snapshot.head.archive_verified)
+        self.assertTrue(bundle.exact_prefix_matches_checkpoint)
+        decision = evaluate_source_path(
+            bundle.snapshot,
+            checkpoint,
+            exact_prefix_matches_checkpoint=bundle.exact_prefix_matches_checkpoint,
+        )
+        self.assertEqual(decision.action, AdmissionAction.NOOP)
+
+    def test_catalogue_append_label_cannot_hide_prefix_mismatch(self) -> None:
+        first = self._first_data()
+        self._add_revision(first, "FIRST_SEEN", None)
+        initial = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(initial)
+        replaced_first_row = sample_row(1)
+        replaced_first_row[7] = "4100.00"
+        non_append = csv_bytes([replaced_first_row, sample_row(2)])
+        self._add_revision(
+            non_append, "APPEND_ONLY", checkpoint.sha256
+        )
+        bundle = adapter.build_path_snapshot(
+            self.catalogue_path, self.archive_root, KEY, checkpoint
+        )
+        self.assertFalse(bundle.exact_prefix_matches_checkpoint)
+        decision = evaluate_source_path(
+            bundle.snapshot,
+            checkpoint,
+            exact_prefix_matches_checkpoint=bundle.exact_prefix_matches_checkpoint,
+        )
+        self.assertEqual(decision.action, AdmissionAction.QUARANTINE)
+        self.assertEqual(decision.reason_code, "ACCEPTED_PREFIX_MISMATCH")
+
+    def test_missing_chunk_metadata_is_an_integrity_failure(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute("DELETE FROM chunks WHERE run_id=?", (RUN_ID,))
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CHUNK_METADATA_MISSING")
 
     def test_accepted_cursor_missing_on_path_fails_closed(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)

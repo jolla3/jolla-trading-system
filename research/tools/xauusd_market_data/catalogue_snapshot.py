@@ -155,6 +155,11 @@ def _classify_sqlite_error(exc: sqlite3.Error) -> CatalogueSnapshotError:
 
 
 def _validate_key(key: SourcePathKey) -> str:
+    if key.source_namespace != SOURCE_NAMESPACE:
+        raise CatalogueIntegrityError(
+            "SOURCE_NAMESPACE_NOT_ALLOWED",
+            f"Source namespace must be {SOURCE_NAMESPACE!r}",
+        )
     parts = key.run_id.split("|", 2)
     if len(parts) != 3:
         raise CatalogueIntegrityError(
@@ -546,8 +551,14 @@ def _read_metadata_snapshot(
 def _archive_path(archive_root: Path, metadata: _ObjectMetadata) -> Path:
     try:
         parts = PurePosixPath(metadata.archive_path).parts
-        if not parts or PurePosixPath(metadata.archive_path).is_absolute():
-            raise ValueError("archive path must be relative")
+        relative = PurePosixPath(metadata.archive_path)
+        if (
+            not parts
+            or relative.is_absolute()
+            or "\\" in metadata.archive_path
+            or relative.as_posix() != metadata.archive_path
+        ):
+            raise ValueError("archive path must be a normalized safe relative POSIX path")
         return safe_join(archive_root, *parts)
     except (ValueError, OSError) as exc:
         raise _integrity(
