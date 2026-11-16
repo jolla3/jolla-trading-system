@@ -143,25 +143,51 @@ Run unit tests:
 python3 -m unittest discover -s research/tools/xauusd_market_data/tests -v
 \`\`\`
 
-## Normalizer readiness: catalogue hardening implemented; follow-up contracts remain open
+## Normalizer readiness: archive hardening implemented; admission and coverage gates remain
 
-The SQLite archive-catalogue hardening is implemented and published. It is not the DuckDB normalizer.
+SQLite archive-catalogue hardening is implemented and published. It is not the DuckDB normalizer.
 
-The additive migration 0002_archive_catalogue_hardening preserves legacy tables and adds:
-- source_objects for immutable source-object inventory;
-- source_file_observations and source_path_heads for observed path revisions, including A→B→A;
-- quality_event_occurrences keyed by run + source-relative path + source record number, plus conflict and recovery-gap records;
-- source-set-fingerprinted quality assessments;
-- snapshot_objects and archive_integrity_findings;
+The additive migration \`0002_archive_catalogue_hardening\` preserves legacy tables and adds:
+- \`source_objects\` for immutable source-object inventory;
+- \`source_file_observations\` and \`source_path_heads\` for observed path revisions, including A→B→A;
+- \`quality_event_occurrences\` keyed by run + source-relative path + source record number, plus conflict and recovery-gap records;
+- versioned source-set-fingerprinted quality assessments;
+- \`snapshot_objects\` and \`archive_integrity_findings\`;
 - integrity verification, safe path handling, immutable no-replace gzip publication, orphan discovery and explicit missing-object repair.
 
-The final hardening implementation was published in commits c88f74bb6b5b61882113e25769cf49512b9a2550 and 1bcc3553f374cc513149ce7cfaddf46322d32739. Snapshot retry integrity was subsequently fixed in commit 01585c4216987cb57dc7a065486e5a21c4ad47b4. On the host, 40 archive-catalogue tests and 116 tests across the complete research suite passed after that fix. Existing non-failing ResourceWarnings remain in test fixtures/connection handling.
+The final hardening implementation was published in commits c88f74bb6b5b61882113e25769cf49512b9a2550 and 1bcc3553f374cc513149ce7cfaddf46322d32739. Snapshot retry integrity is fixed in commit \`01585c4216987cb57dc7a065486e5a21c4ad47b4\`. Assessment A→B→A identity is fixed in commit \`e05052232b5e5a584da39e90b570cc1d989a5c0e\`. Host acceptance on 2026-11-17: **41 archive-catalogue tests and 117 complete research tests passed**. The worktree was clean at the remote branch head. Non-failing ResourceWarnings from existing test fixtures/connection handling remain cleanup work.
 
 ### Current limitations that affect normalizer readiness
 
-1. **Observed source head is not accepted normalized state.** ingest.py records revision relationships and updates source_path_heads for changed hashes, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have chunks.validation_status='valid'. The normalizer must not use either field as its sole admission authority.
-2. **Assessment A→B→A identity remains open.** source_set_fingerprint currently uses path/current-head-digest pairs only. The planned fix adds head_source_object_id and monotonic source_path_heads.observation_count to the fingerprint; unchanged scans must not advance the counter. Supersession ordering will use created_utc DESC, rowid DESC to resolve same-second timestamp ties. Regression acceptance requires A1 → B → A2 with the correct supersedes chain and unchanged scans remaining no-ops.
-4. **Snapshot archival is opt-in.** publish_snapshots.py only archives/registers snapshot JSON when --archive-root is provided. The publisher first publishes final JSON and then archives/registers it, so a failure can leave published JSON without a catalogue row. Orphan scanning records findings but does not auto-register snapshot identity.
+1. **Observed source head is not accepted normalized state.** \`ingest.py\` records every changed relationship and advances \`source_path_heads\` even for REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have \`chunks.validation_status='valid'\`. These fields preserve raw observations; neither is an admission authority.
+2. **Persistent admission/quarantine is designed, not implemented.** DuckDB must inspect all SQLite source transitions after the last accepted observation cursor, persist quarantine across restart, and require explicit reconciliation into a new source epoch. A later APPEND_ONLY event must not hide an unsafe intermediate revision. See \`architecture.md\` §16.8.8.
+3. **Snapshot archival is opt-in and coverage remains unproven.** \`publish_snapshots.py\` archives/registers JSON only when \`--archive-root\` is provided. A failure can leave published JSON without a catalogue row; orphan scanning does not infer/register snapshot identity.
+4. **Gzip suffix cost and record numbering remain open.** DuckDB 2.0.0 may parse/decompress a complete gzip file despite ordinal filtering. BOM, LF/CRLF, quoted fields, blank records and terminal-newline behavior need a measured contract.
+
+### Rules the future normalizer must enforce
+
+- SQLite records observed source history; DuckDB owns accepted checkpoints, quarantine and source epochs.
+- FIRST_SEEN is eligible only after full archive, exact environment/server/symbol and schema verification, and a history without unsafe transitions.
+- APPEND_ONLY is only a candidate; prove exact byte-prefix equality with the accepted checkpoint.
+- UNCHANGED is a no-op only when it agrees with the accepted object and prefix.
+- REVERSION, SHRUNK, PREFIX_CHANGED, PREFIX_UNKNOWN, MIGRATION_BOOTSTRAP, missing/corrupt archives and inconsistent observation history block the path.
+- Quarantine persists through restart and later scans. Only an auditable operator reconciliation can create a new source epoch from the current verified observed head.
+- Normalized occurrence identity is \`(source_epoch_id, source_record_number)\`; epochs are not silently stitched together.
+- Never use \`chunks.validation_status\` or the latest \`source_path_heads\` row alone to admit a revision.
+- Facts, quality state, admission events and checkpoints commit in one DuckDB transaction. SQLite remains a read-only upstream catalogue; no cross-database atomicity is claimed.
+- Normalize snapshots only from verified catalogue rows and gzip objects for the exact published JSON bytes.
+
+### Snapshot publishing operations
+
+The \`--archive-root\` flag remains optional for backward compatibility. Every LIVE snapshot intended for normalized research must use it and pass a catalogue-coverage audit. The snapshot retry implementation verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. The JSON publish, gzip archive and SQLite registration remain separate durability steps; unindexed published JSON still requires identity-aware reconciliation.
+
+### Gzip and suffix processing
+
+DuckDB native \`read_csv\` over gzip with \`WITH ORDINALITY\` filtering may still decompress and parse the complete object before skipping committed rows. Benchmark the pinned DuckDB 2.0.0 behavior and prove BOM/newline/quoted-field/physical-row-number semantics before choosing the append strategy. Do not split CSV by newline without a proven one-record-per-physical-line contract.
+
+### Required gates before implementation
+
+Implement and test the persistent DuckDB admission/quarantine/source-epoch protocol; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; finish exporter/collector coexistence and source-default host verification with a clean MetaEditor compile; measure gzip/ordinality processing cost and prove source record numbering. Only then implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production \`research.duckdb\` remains uncreated. XAUUSD247 remains excluded and separately preserved.
 
 ### Rules the future normalizer must enforce
 
@@ -178,7 +204,7 @@ The final hardening implementation was published in commits c88f74bb6b5b61882113
 
 ### Snapshot publishing operations
 
-The --archive-root flag remains optional for backward compatibility. For any LIVE snapshot intended for normalized research, use --archive-root and audit catalogue coverage. A published JSON file by itself is not evidence that its bytes are in the raw archive catalogue. Retrying the same ready manifest can complete a missing registration if the handoff remains available, but this is not automatic reconciliation of all published files. The snapshot retry implementation now verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. These cases are covered by the 116-test host acceptance run.
+The --archive-root flag remains optional for backward compatibility. For any LIVE snapshot intended for normalized research, use --archive-root and audit catalogue coverage. A published JSON file by itself is not evidence that its bytes are in the raw archive catalogue. Retrying the same ready manifest can complete a missing registration if the handoff remains available, but this is not automatic reconciliation of all published files. The snapshot retry implementation now verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. These cases are covered by the 117-test full research host acceptance run (41 focused archive-catalogue tests).
 
 ### Gzip and suffix processing
 

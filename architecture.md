@@ -1198,6 +1198,7 @@ Admission rules:
 - UNCHANGED is a no-op only when the observed object agrees with the accepted checkpoint.
 - REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN must quarantine the source path. MIGRATION_BOOTSTRAP requires explicit reconciliation because legacy chronology is unknown.
 - Quarantine is durable and cannot be cleared merely because a later observation appears append-compatible. An explicit, auditable reconciliation decision must establish a new accepted baseline.
+- Evaluate the complete `source_file_observations` history after the last accepted catalogue-observation cursor, not only the latest `source_path_heads` relationship. A later `APPEND_ONLY` event cannot hide an earlier unsafe transition. Persist the accepted observation cursor and source-path generation in the DuckDB checkpoint; a missing cursor or inconsistent history fails closed. The detailed protocol is specified in §16.8.8.
 - Never use chunks.validation_status alone as an admission gate. Structural validity, source-revision compatibility and analytical eligibility are separate dimensions.
 
 Facts, source-object metadata, versioned quality state and checkpoint position must commit together in one DuckDB transaction. If the transaction fails, explicitly roll back. A crash before commit leaves neither facts nor checkpoint; a crash after commit leaves both. A restart must determine state from the DuckDB transaction, not guess from SQLite scan status.
@@ -1208,7 +1209,7 @@ Snapshot archival is implemented as an optional publisher integration through --
 
 The publisher's durability order is: publish final JSON, publish gzip archive, insert snapshot catalogue row, commit SQLite. These steps are not one atomic transaction. A failure can leave a published JSON file without a catalogue row or a gzip orphan. A retrying process can use the original ready manifest with archive integration enabled to attempt registration again, but recover_unreferenced_archive_objects currently records orphan findings rather than registering snapshot identities. It cannot infer canonical snapshot identity from an orphan gzip path alone.
 
-On an existing snapshot ID and identical payload hash, archive_published_snapshot currently returns before verifying the existing gzip object. The follow-up must verify before idempotent success. Missing archive objects may be repaired from exact hash/size-verified payload bytes; corrupt objects must be preserved and quarantined, not overwritten. A reconciliation operation must cover published JSON without catalogue entries and catalogue rows whose archive object is missing/corrupt. LIVE snapshots intended for normalization must be published with --archive-root and subjected to an explicit catalogue-coverage audit.
+The snapshot retry correction is implemented in commit 01585c4216987cb57dc7a065486e5a21c4ad47b4. On an existing snapshot ID and identical payload hash, the publisher verifies the existing gzip object before idempotent success. A missing object may be repaired only from exact hash/size-verified payload bytes; a corrupt object is preserved and causes failure rather than being overwritten. The remaining reconciliation gap is broader: published JSON without a catalogue row and orphan gzip objects still require identity-aware reconciliation; orphan scanning records findings but does not infer/register a snapshot identity. LIVE snapshots intended for normalization must be published with --archive-root and subjected to an explicit catalogue-coverage audit.
 
 #### 16.8.5 Native gzip CSV and suffix-ingestion uncertainty
 
@@ -1218,33 +1219,63 @@ Before implementation chooses the append mechanism, benchmark the pinned DuckDB 
 
 #### 16.8.6 Remaining gates and delivery sequence
 
-Before the normalizer is implementation-ready:
+The following gates remain before the normalized ingestor is implementation-ready:
 
-1. Fix snapshot idempotency verification and specify retry/reconciliation for publication-to-catalogue interruption.
-2. Make quality-assessment identity distinguish A→B→A source transitions without producing assessments for unchanged scans.
-3. Define persistent source quarantine, accepted-head/checkpoint reconciliation and explicit release semantics.
-4. Add failure tests for missing/corrupt snapshot objects, retries, publication/catalogue crash windows, A→B→A assessment history, non-append revisions and quarantine persistence.
-5. Establish catalogue coverage for all JSON snapshots intended for normalization; the optional publisher flag does not prove coverage.
-6. Complete the exporter/collector coexistence acceptance and host verification of the XAUUSD-only source patch with a clean MetaEditor compile. Do not change the active collector.
-7. Measure DuckDB gzip/ordinality suffix-ingestion cost and prove CSV record-number mapping with the pinned runtime.
-8. Implement narrow slices, starting with archived LIVE / HFMarketsKE-Live2 / XAUUSD tick observations and a DuckDB-owned transactional checkpoint, then add other fact groups.
+1. Implement the persistent DuckDB source-admission/quarantine and source-epoch protocol in §16.8.8, with restart, history-cursor and explicit-reconciliation tests.
+2. Reconcile published JSON packets that lack catalogue rows and distinguish them from anonymous gzip orphans. The snapshot retry integrity correction is implemented, but the optional \`--archive-root\` flag does not establish complete LIVE snapshot catalogue coverage.
+3. Add failure tests for missing/corrupt snapshot objects, publication/catalogue crash windows, non-append revisions, quarantine persistence and reconciliation atomicity.
+4. Complete exporter/collector coexistence acceptance and host verification of the repository's XAUUSD-only source patch using a clean MetaEditor compile. Do not alter the active collector.
+5. Measure DuckDB gzip/ordinality suffix-ingestion cost and prove CSV record-number mapping under the pinned runtime.
+6. Only after these gates, implement narrow slices beginning with archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and the DuckDB-owned transactional checkpoint; add other fact groups later.
 
-The raw evidence source remains the immutable archive. SQLite records observed archive inventory/history. DuckDB owns accepted normalized facts and checkpoints. The active research scope remains LIVE / HFMarketsKE-Live2 / XAUUSD; XAUUSD247 remains excluded and separately preserved. No production database, Qwen decision authority or broker-command path is authorized by this section.
+The raw evidence source remains the immutable archive. SQLite records observed archive inventory/history. DuckDB owns accepted normalized facts, checkpoints, quarantine and source epochs. The active research scope remains LIVE / HFMarketsKE / XAUUSD; XAUUSD247 remains excluded and separately preserved. No production database, Qwen decision authority or broker-command path is authorized by this section.
 
 
-#### 16.8.7 Assessment revision identity — implementation decision (2026-11-17)
+#### 16.8.7 Assessment revision identity — implemented and host-verified (2026-11-17)
 
-The remaining A→B→A assessment defect is addressed without changing the catalogue schema. source_set_fingerprint will hash the sorted per-path tuple:
+The A→B→A assessment identity defect is fixed in commit \`e05052232b5e5a584da39e90b570cc1d989a5c0e\` on \`work/xauusd-snapshot-exporter-20261116\`.
 
-- relative_path;
-- head_sha256;
-- head_source_object_id;
-- observation_count.
+\`source_set_fingerprint\` hashes the sorted per-path tuple \`(relative_path, head_sha256, head_source_object_id, observation_count)\`. A changed source observation advances the path generation; an unchanged scan does not. This distinguishes a later return to previously seen content without changing immutable source-object identity or adding a schema migration.
 
-observation_count is the monotonic source-path revision generation maintained by commit_source_observation. A real changed observation advances it; an unchanged scan does not. The source-object ID preserves exact immutable content identity, while the generation distinguishes a later return to previously seen content. This avoids timestamp-based identity and requires no new migration.
+Assessment supersession uses \`ORDER BY created_utc DESC, rowid DESC\`. The second-resolution timestamp is retained; rowid is the deterministic insertion-order tie-breaker. Historical assessments remain immutable.
 
-Assessment supersession will use ORDER BY created_utc DESC, rowid DESC. created_utc is stored at one-second precision, so rowid is the deterministic insertion-order tie-breaker when multiple assessments share a timestamp. The assessment table remains append-only; historical assessment IDs and findings are not rewritten.
+Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **117/117** complete research tests passed. The local branch matched the remote commit and the working tree was clean. Non-failing ResourceWarnings from existing test fixtures/connection handling remain cleanup work. The regression test proves A1 → B → A2, correct supersession, and unchanged-rescan idempotency after reversion.
 
-Regression acceptance: A1 → B → A2 yields three distinct IDs with B.supersedes=A1 and A2.supersedes=B. Repeated unchanged scans before and after the reversion must return the existing ID and must not increment source_path_heads.observation_count or append an assessment. A ruleset change still creates a new assessment. Rapid same-second inserts must preserve the exact supersession chain.
+This correction affects assessment identity only. It does not change normalized admission or quarantine semantics.
 
-The choice deliberately avoids a schema migration, global sequence table, timestamp precision change or service dependency. The normalizer's persistent quarantine and DuckDB-owned accepted checkpoint remain separate gates; this fingerprint does not authorize non-append source revisions.
+
+#### 16.8.8 Persistent source admission, quarantine and source epochs — design only (2026-11-17)
+
+The current raw ingestor intentionally records every changed observed source head, including unsafe relationships. \`commit_source_observation\` updates \`source_path_heads\` for \`REVERSION\`, \`SHRUNK\`, \`PREFIX_CHANGED\` and \`PREFIX_UNKNOWN\`; it does not act as an accepted-checkpoint gate. \`chunks.validation_status\` describes structural/collector validation and may be \`valid\` for a non-append revision. This separation preserves raw evidence and must remain unchanged.
+
+**Authority and key.** SQLite \`index.sqlite3\` is read-only upstream inventory during normalization. DuckDB alone owns normalized admission, accepted checkpoints, quarantine and source epochs. The logical source key is \`(source_namespace, run_id, source_relative_path)\`. The active research allowlist remains LIVE / HFMarketsKE-Live2 / XAUUSD.
+
+**DuckDB state model.**
+
+- \`source_path_control\`: one current row per logical source key, pointing to the active epoch and its \`ACTIVE\` or \`QUARANTINED\` state, active quarantine event and last observed catalogue cursor.
+- \`source_path_epochs\`: one lineage identity per continuous source history, with opening/closing decision references and lifecycle state.
+- \`source_path_checkpoints\`: one accepted checkpoint per epoch, containing accepted source-object ID/hash, accepted data-record count, header/schema fingerprint, exact raw-byte prefix SHA-256, last accepted SQLite \`source_file_observations.id\` and accepted \`source_path_heads.observation_count\`.
+- \`source_admission_events\`: append-only candidate, acceptance, no-op, quarantine and reconciliation decisions with source identity, observed relationship, reason, ruleset, timestamp and decision reference.
+
+These are normalized DuckDB state tables, not SQLite catalogue additions. The accepted checkpoint advances only in the same DuckDB transaction as its new facts.
+
+**Admission sequence.**
+
+1. Read all source transition rows for the logical path in one bounded SQLite read snapshot. With an accepted epoch, begin after its accepted observation cursor. Persist the cursor and path generation; missing cursor, generation regression or inconsistent history fails closed.
+2. Verify each candidate immutable gzip object's catalogue identity, decompressed SHA-256 and byte size. Validate exact LIVE / HFMarketsKE-Live2 / XAUUSD identity, source schema/header and row-count semantics. Never use the live Common Files tree as normalizer input.
+3. Without an accepted epoch, \`FIRST_SEEN\` can establish a baseline only if the complete observation history contains no unsafe transition and the current object passes full verification. \`MIGRATION_BOOTSTRAP\` always requires explicit reconciliation because legacy chronology is unknown.
+4. With an accepted checkpoint, inspect every observed transition since its accepted cursor. Any \`REVERSION\`, \`SHRUNK\`, \`PREFIX_CHANGED\`, \`PREFIX_UNKNOWN\`, \`MIGRATION_BOOTSTRAP\`, missing/corrupt archive object, missing cursor or inconsistent history quarantines the path. Inspecting only the current/latest relationship is insufficient.
+5. \`APPEND_ONLY\` is a candidate signal, not admission proof. Compare the current immutable source byte-for-byte against the checkpoint's exact accepted raw-byte prefix; verify schema and source-record mapping; then insert only records after the accepted data-record count. \`UNCHANGED\` is a no-op only when object identity and accepted prefix match.
+6. Keep structural validity, revision compatibility and analytical eligibility separate. Never use \`chunks.validation_status\` as the sole admission gate.
+
+On detection, a DuckDB transaction appends the quarantine event and changes the control row to \`QUARANTINED\`; it inserts no candidate facts and advances no accepted checkpoint. Later raw observations may continue in SQLite, but ordinary normalization refuses the path even when a newer event looks append-compatible. Quarantine survives restart.
+
+**Explicit reconciliation.** Only an auditable operator action can release quarantine. Require a unique decision ID, operator, timestamp, reason, evidence references, prior quarantine event, and selected **current observed head** from the bounded catalogue snapshot, identified by immutable object ID/hash/size/schema/record count. Verify archive integrity and exact environment/server/symbol identity. A successful rebase creates a new source epoch and a full baseline from that object. The prior epoch and its checkpoint/facts are closed but never deleted or rewritten. New-epoch facts, quality state, checkpoint, reconciliation event and control transition commit in one DuckDB transaction. Failure leaves the old epoch and active quarantine intact.
+
+Normalized occurrence identity is \`(source_epoch_id, source_record_number)\`; the epoch retains its logical source key. Ordinary appends stay within one epoch and do not duplicate accepted prefixes. A rebase can retain the same record number or previously seen content as a distinct occurrence without colliding with the closed epoch. Default analytical views do not silently stitch across epochs; a cross-epoch dataset must name its epoch set and reconciliation-aware policy. A manual SQL checkpoint reset is not reconciliation.
+
+**Acceptance tests required.** Test FIRST_SEEN baseline and unchanged no-op; safe append history before initial baseline; multiple append observations after one accepted cursor; every unsafe relationship before and after baseline; unsafe intermediate event followed by a safe-looking head; \`chunks.validation_status='valid'\` bypass refusal; missing/corrupt archives and observation cursors; generation regression; quarantine persistence across restart; audited/idempotent rebase into a new epoch; old-fact preservation; duplicate record numbers across epochs; default view isolation; and crash atomicity for facts, quality, admission events, checkpoint and control state.
+
+**Plan challenge.** Latest-head-only checks can miss an unsafe intermediate revision. In-memory quarantine is lost on restart. Clearing a flag or rebasing a checkpoint in place can silently corrupt lineage. A second SQLite quarantine ledger, distributed lock/service or cross-database transaction would be overkill: DuckDB is the normalized-state authority and SQLite already records observed history. The missing pieces were a persistent observation cursor, durable quarantine and an explicit source-epoch boundary for rebase.
+
+This is a design, not implementation evidence. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, clean MetaEditor compile, gzip/ordinality cost and record-number semantics remain open. Do not create production \`research.duckdb\` yet.
