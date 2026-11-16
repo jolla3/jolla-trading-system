@@ -706,15 +706,48 @@ bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
    string payload_path=g_pending_dir+"\\"+payload_file;
    string ready_path=g_pending_dir+"\\"+ready_file;
 
-   if(FileIsExist(payload_path,FILE_COMMON) ||
-      FileIsExist(ready_path,FILE_COMMON))
+   // Remove a partial ready marker left by a failed write attempt. The payload
+   // remains cached in memory and is reused unchanged for this M15 interval.
+   if(FileIsExist(ready_path,FILE_COMMON))
    {
-      PrintFormat("EXPORTER_SNAPSHOT_ID_COLLISION id=%s",snapshot_id);
-      return false;
+      ResetLastError();
+      if(!FileDelete(ready_path,FILE_COMMON))
+      {
+         PrintFormat("EXPORTER_READY_RETRY_DELETE_FAILED id=%s error=%d",
+                     snapshot_id,GetLastError());
+         return false;
+      }
    }
 
    long actual_payload_bytes=0;
-   if(!WriteClosedUtf8File(payload_path,payload,actual_payload_bytes))
+   if(FileIsExist(payload_path,FILE_COMMON))
+   {
+      ResetLastError();
+      int existing=FileOpen(payload_path,FILE_READ|FILE_BIN|FILE_COMMON);
+      if(existing==INVALID_HANDLE)
+      {
+         PrintFormat("EXPORTER_EXISTING_PAYLOAD_OPEN_FAILED id=%s error=%d",
+                     snapshot_id,GetLastError());
+         return false;
+      }
+      ulong existing_size=FileSize(existing);
+      FileClose(existing);
+      if(existing_size!=(ulong)StringLen(payload))
+      {
+         ResetLastError();
+         if(!FileDelete(payload_path,FILE_COMMON))
+         {
+            PrintFormat("EXPORTER_EXISTING_PAYLOAD_DELETE_FAILED id=%s error=%d",
+                        snapshot_id,GetLastError());
+            return false;
+         }
+      }
+      else
+         actual_payload_bytes=(long)existing_size;
+   }
+
+   if(actual_payload_bytes==0 &&
+      !WriteClosedUtf8File(payload_path,payload,actual_payload_bytes))
       return false;
    string manifest="{";
    manifest+="\"protocol_version\":"+JQ(HANDOFF_PROTOCOL_VERSION);
