@@ -8,7 +8,7 @@ input string InpExpectedServer       = "HFMarketsKE-Live2";
 input string InpSymbol               = "XAUUSD";
 input int    InpTimerSeconds         = 5;
 input int    InpBarsPerTimeframe     = 64;
-input int    InpTickSampleCount      = 64;
+input int    InpTickSampleCount      = 0;
 input int    InpMaxQuoteAgeSeconds   = 30;
 input int    InpMaxBuildAttempts     = 3;
 
@@ -30,6 +30,13 @@ string   g_pending_dir="";
 datetime g_last_seen_m15_open=0;
 datetime g_pending_m15_open=0;
 datetime g_last_tick_sample_m15_open=0;
+MqlTick  g_cached_sample_ticks[];
+int      g_cached_sample_count=0;
+bool     g_cached_sample_capped=false;
+bool     g_cached_sample_failed=false;
+ulong    g_cached_copyticks_duration_us=0;
+ulong    g_copyrates_duration_us=0;
+int      g_copyrates_request_count=0;
 int      g_pending_attempts=0;
 bool     g_ready=false;
 
@@ -50,8 +57,8 @@ string JsonEscape(const string value)
       else if(ch==10)  result+="\\n";
       else if(ch==12)  result+="\\f";
       else if(ch==13)  result+="\\r";
-      else if(ch<32)   result+=StringFormat("\\u%04X",(int)ch);
-      else             result+=StringSubstr(value,i,1);
+      else if(ch<32 || ch>126) result+=StringFormat("\\u%04X",(int)ch);
+      else                  result+=StringSubstr(value,i,1);
    }
    return result;
 }
@@ -375,18 +382,24 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
    ArrayResize(completed,InpBarsPerTimeframe);
    ArraySetAsSeries(completed,false);
 
+   ulong started_us=GetMicrosecondCount();
    ResetLastError();
    int copied=CopyRates(InpSymbol,timeframe,1,InpBarsPerTimeframe,completed);
    int copy_error=GetLastError();
+   g_copyrates_duration_us+=GetMicrosecondCount()-started_us;
+   g_copyrates_request_count++;
    if(copied!=InpBarsPerTimeframe || copy_error!=0) return false;
    if(!SeriesIsSynchronized(timeframe)) return false;
 
    MqlRates forming[];
    ArrayResize(forming,1);
    ArraySetAsSeries(forming,false);
+   started_us=GetMicrosecondCount();
    ResetLastError();
    int forming_copied=CopyRates(InpSymbol,timeframe,0,1,forming);
    int forming_error=GetLastError();
+   g_copyrates_duration_us+=GetMicrosecondCount()-started_us;
+   g_copyrates_request_count++;
    if(forming_copied!=1 || forming_error!=0) return false;
    if(!SeriesIsSynchronized(timeframe)) return false;
 
@@ -560,8 +573,8 @@ string BuildClockJson(const datetime server_now,const datetime gmt_now,
    return result;
 }
 
-string BuildQuoteJson(const MqlTick &tick,const datetime server_now,
-                      const long age_ms,const double spread_price,
+string BuildQuoteJson(const MqlTick &tick,const long age_ms,
+                      const double spread_price,
                       const double spread_points,const int digits,
                       const long offset_seconds)
 {
@@ -610,11 +623,21 @@ string BuildSnapshotJson(const string snapshot_id,
       server_now,"quote_tick.volume");
    measurements+=","+MeasurementJson("copyticks_duration_ms",
       JD((double)copy_ticks_duration_us/1000.0,3),"milliseconds",
-      "one_bounded_snapshot_sample","mql5.copyticks.duration","valid",
+      "one_bounded_snapshot_sample","mql5.copyticks.duration",
+      (InpTickSampleCount>0?"valid":"incomplete"),
       server_now,"CopyTicks.duration");
    measurements+=","+MeasurementJson("copyticks_sample_count",JI(sample_count),
-      "ticks","one_bounded_snapshot_sample","mql5.copyticks.count","valid",
+      "ticks","one_bounded_snapshot_sample","mql5.copyticks.count",
+      (InpTickSampleCount>0?"valid":"incomplete"),
       server_now,"CopyTicks.returned_count");
+   measurements+=","+MeasurementJson("copyrates_duration_ms",
+      JD((double)g_copyrates_duration_us/1000.0,3),"milliseconds",
+      "one_snapshot_build","mql5.copyrates.duration","valid",
+      server_now,"CopyRates.duration");
+   measurements+=","+MeasurementJson("copyrates_request_count",
+      JI(g_copyrates_request_count),"requests",
+      "one_snapshot_build","mql5.copyrates.request_count","valid",
+      server_now,"CopyRates.request_count");
    measurements+="]";
 
    string issues="[";
@@ -651,7 +674,7 @@ string BuildSnapshotJson(const string snapshot_id,
    root+=",\"decision_scope\":{\"kind\":\"entry\",\"symbol\":\"XAUUSD\",\"horizon\":\"M15\",\"position_ref\":null}";
    root+=",\"instrument\":"+BuildInstrumentJson(server_now);
    root+=",\"clock\":"+BuildClockJson(server_now,gmt_now,local_now);
-   root+=",\"quote\":"+BuildQuoteJson(quote_tick,server_now,quote_age_ms,
+   root+=",\"quote\":"+BuildQuoteJson(quote_tick,quote_age_ms,
                                         spread_price,spread_points,digits,offset_seconds);
    root+=",\"bars\":"+bars;
    root+=",\"ticks\":"+tick_json;
@@ -744,39 +767,56 @@ bool BuildSnapshot(const datetime completed_m15_open)
       }
    }
 
+   g_copyrates_duration_us=0;
+   g_copyrates_request_count=0;
+
    MqlTick sample_ticks[];
    int sample_count=0;
    bool sample_failed=false;
    bool sample_capped=false;
    ulong copy_ticks_duration_us=0;
 
-   if(InpTickSampleCount>0 &&
-      g_last_tick_sample_m15_open!=completed_m15_open)
+   if(InpTickSampleCount>0)
    {
-      g_last_tick_sample_m15_open=completed_m15_open;
-      ArrayResize(sample_ticks,InpTickSampleCount);
-      ulong started=GetMicrosecondCount();
-      ResetLastError();
-      int copied=CopyTicks(InpSymbol,sample_ticks,COPY_TICKS_ALL,0,
-                           (uint)InpTickSampleCount);
-      int copy_error=GetLastError();
-      copy_ticks_duration_us=GetMicrosecondCount()-started;
-      if(copied<0)
+      if(g_last_tick_sample_m15_open!=completed_m15_open)
       {
-         sample_failed=true;
-         PrintFormat("SNAPSHOT_TICK_SAMPLE_FAILED error=%d duration_ms=%.3f",
-                     copy_error,(double)copy_ticks_duration_us/1000.0);
+         g_last_tick_sample_m15_open=completed_m15_open;
+         g_cached_sample_count=0;
+         g_cached_sample_capped=false;
+         g_cached_sample_failed=false;
+         g_cached_copyticks_duration_us=0;
+         ArrayResize(g_cached_sample_ticks,InpTickSampleCount);
+
+         ulong started=GetMicrosecondCount();
+         ResetLastError();
+         int copied=CopyTicks(InpSymbol,g_cached_sample_ticks,COPY_TICKS_ALL,0,
+                              (uint)InpTickSampleCount);
+         int copy_error=GetLastError();
+         g_cached_copyticks_duration_us=GetMicrosecondCount()-started;
+
+         if(copied<0)
+         {
+            g_cached_sample_failed=true;
+            PrintFormat("SNAPSHOT_TICK_SAMPLE_FAILED error=%d duration_ms=%.3f",
+                        copy_error,(double)g_cached_copyticks_duration_us/1000.0);
+         }
+         else
+         {
+            g_cached_sample_count=copied;
+            g_cached_sample_capped=(copied>=InpTickSampleCount);
+            ArrayResize(g_cached_sample_ticks,g_cached_sample_count);
+            if(copy_error!=0) g_cached_sample_failed=true;
+         }
       }
-      else
-      {
-         sample_count=copied;
-         sample_capped=(copied>=InpTickSampleCount);
-         ArrayResize(sample_ticks,sample_count);
-         if(copy_error!=0) sample_failed=true;
-      }
+
+      sample_count=g_cached_sample_count;
+      sample_capped=g_cached_sample_capped;
+      sample_failed=g_cached_sample_failed;
+      copy_ticks_duration_us=g_cached_copyticks_duration_us;
+      ArrayResize(sample_ticks,sample_count);
+      if(sample_count>0)
+         ArrayCopy(sample_ticks,g_cached_sample_ticks,0,0,sample_count);
    }
-   else if(InpTickSampleCount>0)
-      sample_failed=true;
 
    MqlTick quote_tick;
    ResetLastError();
