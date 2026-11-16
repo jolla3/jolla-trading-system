@@ -640,7 +640,6 @@ string BuildSnapshotJson(const string snapshot_id,
    bars+=",\"H4\":"+bars_json[4];
    bars+="}";
 
-   long sample_count_long=sample_count;
    string root="{";
    root+="\"schema_version\":"+JQ(INPUT_SCHEMA_VERSION);
    root+=",\"snapshot_id\":"+JQ(snapshot_id);
@@ -815,8 +814,9 @@ bool BuildSnapshot(const datetime completed_m15_open)
    double spread_points=spread_price/point;
 
    string snapshot_id=MakeSnapshotId(completed_m15_open);
+   long final_offset=(long)server_now-(long)gmt_now;
    string payload=BuildSnapshotJson(snapshot_id,server_now,gmt_now,local_now,
-      local_now,initial_offset,quote_tick,quote_age_ms,spread_price,spread_points,bars_json,
+      final_offset,quote_tick,quote_age_ms,spread_price,spread_points,bars_json,
       sample_ticks,sample_count,sample_capped,sample_failed,
       copy_ticks_duration_us);
 
