@@ -1,0 +1,959 @@
+#property strict
+#property version   "1.00"
+#property description "Jolla XAUUSD Snapshot Exporter - read-only MT5 market observations."
+
+input string InpExpectedCompanyToken = "HFM";
+input string InpExpectedAccountMode  = "LIVE";
+input string InpExpectedServer       = "HFMarketsKE-Live2";
+input string InpSymbol               = "XAUUSD";
+input int    InpTimerSeconds         = 5;
+input int    InpBarsPerTimeframe     = 64;
+input int    InpTickSampleCount      = 64;
+input int    InpMaxQuoteAgeSeconds   = 30;
+input int    InpMaxBuildAttempts     = 3;
+
+#define EXPORTER_VERSION "1.0.0"
+#define INPUT_SCHEMA_VERSION "xauusd.market-state.v1"
+#define HANDOFF_PROTOCOL_VERSION "jolla.snapshot-handoff.v1"
+
+ENUM_TIMEFRAMES g_timeframes[5] =
+  {PERIOD_M1,PERIOD_M5,PERIOD_M15,PERIOD_H1,PERIOD_H4};
+
+string   g_company="";
+string   g_server="";
+string   g_account_currency="";
+string   g_spec_fingerprint="";
+string   g_run_id="";
+string   g_pending_dir="";
+datetime g_last_seen_m15_open=0;
+datetime g_pending_m15_open=0;
+int      g_pending_attempts=0;
+bool     g_ready=false;
+
+// -----------------------------------------------------------------------------
+// JSON and time helpers
+// -----------------------------------------------------------------------------
+string JsonEscape(const string value)
+{
+   string result="";
+   int length=StringLen(value);
+   for(int i=0;i<length;i++)
+   {
+      ushort ch=(ushort)StringGetCharacter(value,i);
+      if(ch==34)       result+="\\\"";
+      else if(ch==92)  result+="\\\\";
+      else if(ch==8)   result+="\\b";
+      else if(ch==9)   result+="\\t";
+      else if(ch==10)  result+="\\n";
+      else if(ch==12)  result+="\\f";
+      else if(ch==13)  result+="\\r";
+      else if(ch<32)   result+=StringFormat("\\u%04X",(int)ch);
+      else             result+=StringSubstr(value,i,1);
+   }
+   return result;
+}
+
+string JQ(const string value)
+{
+   return "\""+JsonEscape(value)+"\"";
+}
+
+string JI(const long value)
+{
+   return StringFormat("%I64d",value);
+}
+
+string JU(const ulong value)
+{
+   return StringFormat("%I64u",value);
+}
+
+string JD(const double value,const int digits)
+{
+   return DoubleToString(value,digits);
+}
+
+string JNullableDouble(const double value,const int digits,const bool valid)
+{
+   if(!valid || !MathIsValidNumber(value)) return "null";
+   return JD(value,digits);
+}
+
+string JNullableLong(const long value,const bool valid)
+{
+   if(!valid) return "null";
+   return JI(value);
+}
+
+string IsoTime(const datetime value)
+{
+   MqlDateTime dt;
+   TimeToStruct(value,dt);
+   return StringFormat("%04d-%02d-%02dT%02d:%02d:%02d",
+                       dt.year,dt.mon,dt.day,dt.hour,dt.min,dt.sec);
+}
+
+string ServerTime(const datetime value)
+{
+   return TimeToString(value,TIME_DATE|TIME_SECONDS);
+}
+
+string TimePointJson(const string value,const string clock,
+                     const string quality,const string source)
+{
+   return "{\"value\":"+JQ(value)+
+          ",\"clock\":"+JQ(clock)+
+          ",\"quality\":"+JQ(quality)+
+          ",\"source\":"+JQ(source)+"}";
+}
+
+string ServerTimePoint(const datetime value,const string source)
+{
+   return TimePointJson(IsoTime(value),"broker_server","observed",source);
+}
+
+string SafeComponent(string value)
+{
+   StringReplace(value,"\\","_");
+   StringReplace(value,"/","_");
+   StringReplace(value,":","_");
+   StringReplace(value," ","_");
+   StringReplace(value,".","_");
+   StringReplace(value,"#","_");
+   StringReplace(value,"?","_");
+   StringReplace(value,"*","_");
+   return value;
+}
+
+string MakeRunId()
+{
+   string stamp=TimeToString(TimeLocal(),TIME_DATE|TIME_MINUTES);
+   StringReplace(stamp,".","");
+   StringReplace(stamp,":","");
+   StringReplace(stamp," ","_");
+   return "run_"+stamp+"_"+StringFormat("%u",GetTickCount());
+}
+
+string MakeSnapshotId(const datetime completed_m15_open)
+{
+   string stamp=TimeToString(completed_m15_open,TIME_DATE|TIME_MINUTES);
+   StringReplace(stamp,".","");
+   StringReplace(stamp,":","");
+   StringReplace(stamp," ","_");
+   return "XAUUSD_"+stamp+"_"+StringFormat("%u",GetTickCount());
+}
+
+// -----------------------------------------------------------------------------
+// Filesystem helpers. The directory tree is exporter-owned and separate from
+// the collector's JollaResearch/HFM tree.
+// -----------------------------------------------------------------------------
+bool EnsureCommonFolder(const string path)
+{
+   ResetLastError();
+   if(FolderCreate(path,FILE_COMMON)) return true;
+
+   ResetLastError();
+   bool exists_as_file=FileIsExist(path,FILE_COMMON);
+   int error=GetLastError();
+   if(!exists_as_file && error==5018) return true;
+
+   PrintFormat("EXPORTER_FOLDER_ERROR path=%s error=%d",path,error);
+   return false;
+}
+
+bool EnsureOutputTree()
+{
+   string parts[7];
+   parts[0]="JollaResearch";
+   parts[1]="JollaResearch\\QwenShadow";
+   parts[2]="JollaResearch\\QwenShadow\\LIVE";
+   parts[3]="JollaResearch\\QwenShadow\\LIVE\\HFMarketsKE-Live2";
+   parts[4]="JollaResearch\\QwenShadow\\LIVE\\HFMarketsKE-Live2\\XAUUSD";
+   parts[5]="JollaResearch\\QwenShadow\\LIVE\\HFMarketsKE-Live2\\XAUUSD\\"+g_run_id;
+   parts[6]=parts[5]+"\\pending";
+
+   for(int i=0;i<ArraySize(parts);i++)
+      if(!EnsureCommonFolder(parts[i])) return false;
+
+   g_pending_dir=parts[6];
+   return true;
+}
+
+bool WriteClosedUtf8File(const string relative_path,const string content,
+                         long &bytes_written)
+{
+   bytes_written=0;
+   if(FileIsExist(relative_path,FILE_COMMON))
+   {
+      PrintFormat("EXPORTER_REFUSE_OVERWRITE path=%s",relative_path);
+      return false;
+   }
+
+   ResetLastError();
+   int handle=FileOpen(relative_path,
+                       FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON,
+                       0,CP_UTF8);
+   if(handle==INVALID_HANDLE)
+   {
+      PrintFormat("EXPORTER_FILE_OPEN_ERROR path=%s error=%d",
+                  relative_path,GetLastError());
+      return false;
+   }
+
+   uint written=FileWriteString(handle,content);
+   FileFlush(handle);
+   ulong file_size=FileSize(handle);
+   FileClose(handle);
+
+   if(written==0 || file_size==0 || (ulong)written!=file_size)
+   {
+      PrintFormat("EXPORTER_FILE_WRITE_ERROR path=%s written=%u size=%I64u",
+                  relative_path,written,file_size);
+      return false;
+   }
+
+   bytes_written=(long)file_size;
+   return true;
+}
+
+// -----------------------------------------------------------------------------
+// Contract fingerprint. This uses the same input fields/order as the v1.05
+// collector's BuildSpecFingerprint; no collector file is read.
+// -----------------------------------------------------------------------------
+string Sha256Text(const string value)
+{
+   uchar data[];
+   uchar key[];
+   uchar digest[];
+   int copied=StringToCharArray(value,data,0,StringLen(value),CP_UTF8);
+   if(copied<=0) return "";
+   int bytes=CryptEncode(CRYPT_HASH_SHA256,data,key,digest);
+   if(bytes!=32 || ArraySize(digest)!=32) return "";
+
+   string hex="";
+   for(int i=0;i<32;i++)
+      hex+=StringFormat("%02X",(int)digest[i]);
+   return hex;
+}
+
+string BuildSpecFingerprint(const string symbol)
+{
+   string s=symbol;
+   s+="|"+SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
+   s+="|"+SymbolInfoString(symbol,SYMBOL_PATH);
+   s+="|"+SymbolInfoString(symbol,SYMBOL_CURRENCY_BASE);
+   s+="|"+SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT);
+   s+="|"+SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN);
+   s+="|digits="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_DIGITS));
+   s+="|point="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_POINT),10);
+   s+="|contract="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE),10);
+   s+="|tick_size="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE),10);
+   s+="|volume_min="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN),8);
+   s+="|volume_max="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX),8);
+   s+="|volume_step="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP),8);
+   s+="|volume_limit="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_LIMIT),8);
+   s+="|calc_mode="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE));
+   s+="|trade_mode="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE));
+   s+="|execution="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE));
+   s+="|filling="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE));
+   s+="|order_modes="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_ORDER_MODE));
+   s+="|expiration_modes="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_EXPIRATION_MODE));
+   s+="|stops="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL));
+   s+="|freeze="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL));
+   s+="|swap_mode="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE));
+   s+="|swap_long="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG),10);
+   s+="|swap_short="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT),10);
+   s+="|swap_rollover3days="+IntegerToString((int)SymbolInfoInteger(symbol,SYMBOL_SWAP_ROLLOVER3DAYS));
+   s+="|margin_initial="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_MARGIN_INITIAL),10);
+   s+="|margin_maintenance="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_MARGIN_MAINTENANCE),10);
+   s+="|margin_hedged="+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_MARGIN_HEDGED),10);
+   return Sha256Text(s);
+}
+
+string BuildInstrumentJson(const datetime observed_server)
+{
+   string symbol=InpSymbol;
+   int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+   double point=SymbolInfoDouble(symbol,SYMBOL_POINT);
+   double contract_size=SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE);
+   double tick_size=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE);
+   double volume_min=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
+   double volume_max=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX);
+   double volume_step=SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP);
+   double volume_limit=SymbolInfoDouble(symbol,SYMBOL_VOLUME_LIMIT);
+
+   string result="{";
+   result+="\"broker_company\":"+JQ(g_company);
+   result+=",\"server\":"+JQ(g_server);
+   result+=",\"account_mode\":\"real\"";
+   result+=",\"account_currency\":"+JQ(g_account_currency);
+   result+=",\"symbol\":"+JQ(symbol);
+   result+=",\"description\":"+JQ(SymbolInfoString(symbol,SYMBOL_DESCRIPTION));
+   result+=",\"symbol_path\":"+JQ(SymbolInfoString(symbol,SYMBOL_PATH));
+   result+=",\"instrument_class\":\"unknown\"";
+   result+=",\"quote_currency\":"+JQ(SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT));
+   result+=",\"profit_currency\":"+JQ(SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT));
+   result+=",\"margin_currency\":"+JQ(SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN));
+   result+=",\"contract_fingerprint\":"+JQ(g_spec_fingerprint);
+   result+=",\"digits\":"+JI(digits);
+   result+=",\"point\":"+JNullableDouble(point,10,point>0.0);
+   result+=",\"contract_size\":"+JD(contract_size,10);
+   result+=",\"tick_size\":"+JD(tick_size,10);
+   result+=",\"tick_value_profit_account_currency\":"+
+             JNullableDouble(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_PROFIT),10,
+                             SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_PROFIT)!=0.0);
+   result+=",\"tick_value_loss_account_currency\":"+
+             JNullableDouble(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_LOSS),10,
+                             SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_LOSS)!=0.0);
+   result+=",\"volume_min\":"+JNullableDouble(volume_min,8,volume_min>0.0);
+   result+=",\"volume_max\":"+JNullableDouble(volume_max,8,volume_max>0.0);
+   result+=",\"volume_step\":"+JNullableDouble(volume_step,8,volume_step>0.0);
+   result+=",\"volume_limit\":"+JNullableDouble(volume_limit,8,volume_limit>0.0);
+   result+=",\"trade_mode\":"+JQ(EnumToString((ENUM_SYMBOL_TRADE_MODE)SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE)));
+   result+=",\"execution_mode\":"+JQ(EnumToString((ENUM_SYMBOL_TRADE_EXECUTION)SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE)));
+   result+=",\"filling_mode_flags\":"+JI(SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE));
+   result+=",\"swap_mode\":"+JQ(EnumToString((ENUM_SYMBOL_SWAP_MODE)SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE)));
+   result+=",\"swap_long\":"+JD(SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG),8);
+   result+=",\"swap_short\":"+JD(SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT),8);
+   result+=",\"stops_level_points\":"+JI(SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL));
+   result+=",\"freeze_level_points\":"+JI(SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL));
+   result+=",\"spec_observed_at\":"+ServerTimePoint(observed_server,"SymbolInfo*");
+   result+="}";
+   return result;
+}
+
+// -----------------------------------------------------------------------------
+// Bounded bars. CopyRates returns oldest records first in physical array order.
+// The snapshot is rejected unless all requested records and the forming bar
+// are available and the series reports synchronized.
+// -----------------------------------------------------------------------------
+bool SeriesIsSynchronized(const ENUM_TIMEFRAMES timeframe)
+{
+   long synchronized=0;
+   if(!SeriesInfoInteger(InpSymbol,timeframe,SERIES_SYNCHRONIZED,synchronized))
+      return false;
+   return (synchronized!=0);
+}
+
+string BarJson(const MqlRates &bar,const bool forming)
+{
+   string result="{";
+   result+="\"bar_open_server_time\":"+JQ(IsoTime(bar.time));
+   result+=",\"open\":"+JD(bar.open,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
+   result+=",\"high\":"+JD(bar.high,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
+   result+=",\"low\":"+JD(bar.low,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
+   result+=",\"close\":"+JD(bar.close,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
+   result+=",\"tick_volume\":"+JI(bar.tick_volume);
+   result+=",\"real_volume\":"+JI(bar.real_volume);
+   result+=",\"spread_points\":"+JI(bar.spread);
+   result+="}";
+   return result;
+}
+
+bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json)
+{
+   json="";
+   if(!SeriesIsSynchronized(timeframe)) return false;
+
+   MqlRates completed[];
+   ArrayResize(completed,InpBarsPerTimeframe);
+   ArraySetAsSeries(completed,false);
+
+   ResetLastError();
+   int copied=CopyRates(InpSymbol,timeframe,1,InpBarsPerTimeframe,completed);
+   int copy_error=GetLastError();
+   if(copied!=InpBarsPerTimeframe || copy_error!=0) return false;
+   if(!SeriesIsSynchronized(timeframe)) return false;
+
+   MqlRates forming[];
+   ArrayResize(forming,1);
+   ArraySetAsSeries(forming,false);
+   ResetLastError();
+   int forming_copied=CopyRates(InpSymbol,timeframe,0,1,forming);
+   int forming_error=GetLastError();
+   if(forming_copied!=1 || forming_error!=0) return false;
+   if(!SeriesIsSynchronized(timeframe)) return false;
+
+   string bars="[";
+   for(int i=0;i<copied;i++)
+   {
+      MqlRates bar=completed[i];
+      if(bar.time<=0 || bar.open<=0 || bar.high<=0 || bar.low<=0 || bar.close<=0 ||
+         bar.high<MathMax(bar.open,bar.close) || bar.low>MathMin(bar.open,bar.close) ||
+         bar.low>bar.high || bar.tick_volume<0 || bar.real_volume<0 || bar.spread<0)
+         return false;
+
+      if(i>0) bars+=",";
+      bars+=BarJson(bar,false);
+   }
+
+   MqlRates current=forming[0];
+   if(current.time<=0 || current.open<=0 || current.high<=0 || current.low<=0 ||
+      current.close<=0 || current.high<MathMax(current.open,current.close) ||
+      current.low>MathMin(current.open,current.close) || current.low>current.high ||
+      current.tick_volume<0 || current.real_volume<0 || current.spread<0)
+      return false;
+
+   json="{\"status\":\"complete\",\"completed_bars\":"+bars+
+        "],\"forming_bar\":"+BarJson(current,true)+
+        ",\"raw_chunk_refs\":[]}";
+   return true;
+}
+
+string TimeframeKey(const ENUM_TIMEFRAMES timeframe)
+{
+   if(timeframe==PERIOD_M1) return "M1";
+   if(timeframe==PERIOD_M5) return "M5";
+   if(timeframe==PERIOD_M15) return "M15";
+   if(timeframe==PERIOD_H1) return "H1";
+   if(timeframe==PERIOD_H4) return "H4";
+   return "";
+}
+
+// -----------------------------------------------------------------------------
+// Recent bounded tick sample. This is deliberately not a rolling cursor.
+// A successful sample is still marked incomplete because continuity is not
+// established by a small tail sample.
+// -----------------------------------------------------------------------------
+double Quantile(double &values[],const double percentile)
+{
+   int count=ArraySize(values);
+   if(count<=0) return 0.0;
+
+   double sorted[];
+   ArrayResize(sorted,count);
+   ArrayCopy(sorted,values);
+   ArraySort(sorted);
+
+   int index=(int)MathCeil(percentile*(double)count)-1;
+   if(index<0) index=0;
+   if(index>=count) index=count-1;
+   return sorted[index];
+}
+
+string NullableQuantile(double &values[],const double percentile)
+{
+   if(ArraySize(values)<=0) return "null";
+   return JD(Quantile(values,percentile),6);
+}
+
+string BuildTicksJson(const MqlTick &ticks[],const int copied,
+                      const bool batch_capped,const bool call_failed)
+{
+   string from_server="null";
+   string to_server="null";
+   if(copied>0)
+   {
+      from_server=JQ(IsoTime((datetime)(ticks[0].time_msc/1000)));
+      to_server=JQ(IsoTime((datetime)(ticks[copied-1].time_msc/1000)));
+   }
+
+   double intervals[];
+   double spreads[];
+   ArrayResize(intervals,0);
+   ArrayResize(spreads,0);
+
+   for(int i=0;i<copied;i++)
+   {
+      if(ticks[i].bid>0.0 && ticks[i].ask>=ticks[i].bid)
+      {
+         int n=ArraySize(spreads);
+         ArrayResize(spreads,n+1);
+         spreads[n]=ticks[i].ask-ticks[i].bid;
+      }
+      if(i>0 && ticks[i].time_msc>=ticks[i-1].time_msc)
+      {
+         int n=ArraySize(intervals);
+         ArrayResize(intervals,n+1);
+         intervals[n]=(double)(ticks[i].time_msc-ticks[i-1].time_msc);
+      }
+   }
+
+   string cursor_status=(copied>0?"incomplete":(call_failed?"stalled":"not_started"));
+   string summary="{";
+   summary+="\"median_intertick_ms\":"+NullableQuantile(intervals,0.50);
+   summary+=",\"p95_intertick_ms\":"+NullableQuantile(intervals,0.95);
+   summary+=",\"p99_intertick_ms\":"+NullableQuantile(intervals,0.99);
+   summary+=",\"median_spread_price\":"+NullableQuantile(spreads,0.50);
+   summary+=",\"p95_spread_price\":"+NullableQuantile(spreads,0.95);
+   summary+=",\"p99_spread_price\":"+NullableQuantile(spreads,0.99);
+
+   double update_rate=0.0;
+   bool rate_valid=(copied>1 && ticks[copied-1].time_msc>ticks[0].time_msc);
+   if(rate_valid)
+      update_rate=(double)(copied-1)/
+                  (((double)(ticks[copied-1].time_msc-ticks[0].time_msc))/60000.0);
+   summary+=",\"quote_update_rate_per_minute\":"+
+            JNullableDouble(update_rate,6,rate_valid);
+   summary+="}";
+
+   return "{\"from_server\":"+from_server+
+          ",\"to_server\":"+to_server+
+          ",\"count\":"+JI(copied)+
+          ",\"last_sequence\":null"+
+          ",\"batch_cap_hit\":"+(batch_capped?"true":"false")+
+          ",\"cursor_status\":"+JQ(cursor_status)+
+          ",\"summary\":"+summary+
+          ",\"raw_chunk_refs\":[]}";
+}
+
+string MeasurementJson(const string name,const string value_json,
+                       const string unit,const string window,
+                       const string formula_id,const string quality,
+                       const datetime observed_server,const string input_ref)
+{
+   return "{\"name\":"+JQ(name)+
+          ",\"value\":"+value_json+
+          ",\"unit\":"+JQ(unit)+
+          ",\"window\":"+JQ(window)+
+          ",\"formula_id\":"+JQ(formula_id)+
+          ",\"formula_version\":\"1\""+
+          ",\"observed_at\":"+ServerTimePoint(observed_server,"MT5 direct observation")+
+          ",\"input_refs\":["+JQ(input_ref)+"]"+
+          ",\"quality\":"+JQ(quality)+"}";
+}
+
+string QualityIssueJson(const string code,const string field,
+                        const string detail,const datetime observed_server)
+{
+   return "{\"code\":"+JQ(code)+
+          ",\"severity\":\"warning\""+
+          ",\"field\":"+JQ(field)+
+          ",\"observed_at\":"+ServerTimePoint(observed_server,"MT5 direct observation")+
+          ",\"detail\":"+JQ(detail)+"}";
+}
+
+string BuildClockJson(const datetime server_now,const datetime gmt_now,
+                      const datetime local_now)
+{
+   long offset_seconds=(long)server_now-(long)gmt_now;
+   datetime utc_estimate=(datetime)((long)server_now-offset_seconds);
+   string result="{";
+   result+="\"server_time\":"+ServerTimePoint(server_now,"TimeTradeServer");
+   result+=",\"utc_estimate\":"+
+           TimePointJson(IsoTime(utc_estimate),"utc","estimated",
+                         "TimeTradeServer minus TimeGMT");
+   result+=",\"local_time\":"+
+           TimePointJson(IsoTime(local_now),"system_local","observed","TimeLocal");
+   result+=",\"server_minus_gmt_seconds\":"+JI(offset_seconds);
+   result+=",\"offset_quality\":\"estimated\"";
+   result+=",\"offset_observed_at\":"+
+           ServerTimePoint(server_now,"TimeTradeServer and TimeGMT");
+   result+=",\"offset_history_ref\":null";
+   result+="}";
+   return result;
+}
+
+string BuildQuoteJson(const MqlTick &tick,const datetime server_now,
+                      const long age_ms,const double spread_price,
+                      const double spread_points,const int digits)
+{
+   long tick_time_msc=(long)tick.time_msc;
+   datetime utc_tick=(datetime)((long)tick.time-
+                     ((long)server_now-(long)TimeGMT()));
+   string result="{";
+   result+="\"bid\":"+JD(tick.bid,digits);
+   result+=",\"ask\":"+JD(tick.ask,digits);
+   result+=",\"mid\":"+JD((tick.bid+tick.ask)/2.0,digits);
+   result+=",\"spread_price\":"+JD(spread_price,digits);
+   result+=",\"spread_points\":"+JD(spread_points,4);
+   result+=",\"tick_time_server\":"+JQ(IsoTime(tick.time));
+   result+=",\"tick_time_msc_server\":"+JI(tick_time_msc);
+   result+=",\"tick_time_utc_estimate\":"+JQ(IsoTime(utc_tick));
+   result+=",\"received_at\":"+ServerTimePoint(server_now,"TimeTradeServer");
+   result+=",\"age_ms\":"+JI(age_ms);
+   result+=",\"status\":\"fresh\"";
+   result+="}";
+   return result;
+}
+
+string BuildSnapshotJson(const string snapshot_id,
+                         const datetime server_now,const datetime gmt_now,
+                         const datetime local_now,const MqlTick &quote_tick,
+                         const long quote_age_ms,const double spread_price,
+                         const double spread_points,const string bars_json[],
+                         const MqlTick &sample_ticks[],const int sample_count,
+                         const bool sample_capped,const bool sample_failed,
+                         const ulong copy_ticks_duration_us)
+{
+   int digits=(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS);
+   string tick_json=BuildTicksJson(sample_ticks,sample_count,
+                                   sample_capped,sample_failed);
+
+   string measurements="[";
+   measurements+=MeasurementJson("last_price",
+      JNullableDouble(quote_tick.last,digits,quote_tick.last>0.0),
+      "price","latest_quote","mql5.mqltick.last",
+      (quote_tick.last>0.0?"observed":"unknown"),server_now,"quote_tick.last");
+   measurements+=","+MeasurementJson("quote_tick_flags",JI((long)quote_tick.flags),
+      "bitmask","latest_quote","mql5.mqltick.flags","observed",
+      server_now,"quote_tick.flags");
+   measurements+=","+MeasurementJson("quote_tick_volume",JU(quote_tick.volume),
+      "lots_or_contracts","latest_quote","mql5.mqltick.volume","observed",
+      server_now,"quote_tick.volume");
+   measurements+=","+MeasurementJson("copyticks_duration_ms",
+      JD((double)copy_ticks_duration_us/1000.0,3),"milliseconds",
+      "one_bounded_snapshot_sample","mql5.copyticks.duration","observed",
+      server_now,"CopyTicks.duration");
+   measurements+=","+MeasurementJson("copyticks_sample_count",JI(sample_count),
+      "ticks","one_bounded_snapshot_sample","mql5.copyticks.count","observed",
+      server_now,"CopyTicks.returned_count");
+   measurements+="]";
+
+   string issues="[";
+   issues+=QualityIssueJson("TICK_SAMPLE_NOT_CONTINUOUS","ticks",
+      "The bounded recent sample is descriptive and does not prove continuous tick coverage.",
+      server_now);
+   issues+=","+QualityIssueJson("EXTERNAL_CONTEXT_NOT_CONFIGURED","external_context",
+      "No macro, economic-event or news provider is connected to this exporter.",
+      server_now);
+   issues+=","+QualityIssueJson("SESSION_SCHEDULE_NOT_MATERIALIZED","sessions",
+      "The v1 snapshot stores schedule references; no verified schedule reference is configured.",
+      server_now);
+   issues+=","+QualityIssueJson("INSTRUMENT_CLASS_UNCLASSIFIED","instrument.instrument_class",
+      "The instrument class is not inferred from the symbol name; it remains unknown.",
+      server_now);
+   if(sample_failed)
+      issues+=","+QualityIssueJson("COPYTICKS_SAMPLE_FAILED","ticks",
+         "CopyTicks failed or returned no usable history during this snapshot attempt.",
+         server_now);
+   issues+="]";
+
+   string bars="{";
+   bars+="\"M1\":"+bars_json[0];
+   bars+=",\"M5\":"+bars_json[1];
+   bars+=",\"M15\":"+bars_json[2];
+   bars+=",\"H1\":"+bars_json[3];
+   bars+=",\"H4\":"+bars_json[4];
+   bars+="}";
+
+   long sample_count_long=sample_count;
+   string root="{";
+   root+="\"schema_version\":"+JQ(INPUT_SCHEMA_VERSION);
+   root+=",\"snapshot_id\":"+JQ(snapshot_id);
+   root+=",\"captured_at\":"+ServerTimePoint(server_now,"TimeTradeServer");
+   root+=",\"decision_scope\":{\"kind\":\"entry\",\"symbol\":\"XAUUSD\",\"horizon\":\"M15\",\"position_ref\":null}";
+   root+=",\"instrument\":"+BuildInstrumentJson(server_now);
+   root+=",\"clock\":"+BuildClockJson(server_now,gmt_now,local_now);
+   root+=",\"quote\":"+BuildQuoteJson(quote_tick,server_now,quote_age_ms,
+                                        spread_price,spread_points,digits);
+   root+=",\"bars\":"+bars;
+   root+=",\"ticks\":"+tick_json;
+   root+=",\"measurements\":"+measurements;
+   root+=",\"sessions\":{\"quote_schedule_ref\":null,\"trade_schedule_ref\":null,"+
+         "\"empirical_state\":\"not_measured\",\"session_label\":null}";
+   root+=",\"external_context\":{\"macro\":[],\"events\":[],\"news\":[]}";
+   root+=",\"data_quality\":{\"status\":\"degraded\",\"issues\":"+issues+"}";
+   root+=",\"provenance\":{\"collector_build\":\"not_applicable_independent_exporter\","+
+         "\"source_refs\":[\"MT5_DIRECT_API\"],"+
+         "\"calculation_versions\":[\"snapshot-exporter-v1.0.0\",\"bars-64-v1\",\"recent-ticks-64-v1\"],"+
+         "\"model_input_hash\":null}";
+   root+="}";
+   return root;
+}
+
+// -----------------------------------------------------------------------------
+// Snapshot construction and closed-file handoff
+// -----------------------------------------------------------------------------
+bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
+                          const datetime server_now,const long payload_bytes)
+{
+   string payload_file=snapshot_id+".pending.json";
+   string ready_file=snapshot_id+".ready.json";
+   string payload_path=g_pending_dir+"\\"+payload_file;
+   string ready_path=g_pending_dir+"\\"+ready_file;
+
+   if(FileIsExist(payload_path,FILE_COMMON) ||
+      FileIsExist(ready_path,FILE_COMMON))
+   {
+      PrintFormat("EXPORTER_SNAPSHOT_ID_COLLISION id=%s",snapshot_id);
+      return false;
+   }
+
+   long actual_payload_bytes=0;
+   if(!WriteClosedUtf8File(payload_path,payload,actual_payload_bytes))
+      return false;
+   if(actual_payload_bytes!=payload_bytes)
+   {
+      PrintFormat("EXPORTER_PAYLOAD_SIZE_MISMATCH id=%s expected=%I64d actual=%I64d",
+                  snapshot_id,payload_bytes,actual_payload_bytes);
+      return false;
+   }
+
+   string manifest="{";
+   manifest+="\"protocol_version\":"+JQ(HANDOFF_PROTOCOL_VERSION);
+   manifest+=",\"status\":\"READY\"";
+   manifest+=",\"snapshot_id\":"+JQ(snapshot_id);
+   manifest+=",\"payload_file\":"+JQ(payload_file);
+   manifest+=",\"payload_bytes\":"+JI(actual_payload_bytes);
+   manifest+=",\"schema_version\":"+JQ(INPUT_SCHEMA_VERSION);
+   manifest+=",\"exporter_version\":"+JQ(EXPORTER_VERSION);
+   manifest+=",\"account_environment\":\"LIVE\"";
+   manifest+=",\"server\":"+JQ(g_server);
+   manifest+=",\"symbol\":\"XAUUSD\"";
+   manifest+=",\"contract_fingerprint\":"+JQ(g_spec_fingerprint);
+   manifest+=",\"created_at\":"+JQ(IsoTime(server_now));
+   manifest+="}";
+
+   long manifest_bytes=0;
+   if(!WriteClosedUtf8File(ready_path,manifest,manifest_bytes))
+   {
+      PrintFormat("EXPORTER_READY_MANIFEST_FAILED id=%s",snapshot_id);
+      return false;
+   }
+
+   PrintFormat("SNAPSHOT_READY id=%s bytes=%I64d manifest_bytes=%I64d",
+               snapshot_id,actual_payload_bytes,manifest_bytes);
+   return true;
+}
+
+bool BuildSnapshot(const datetime completed_m15_open)
+{
+   string bars_json[5];
+   for(int i=0;i<5;i++)
+   {
+      if(!BuildBarSeriesJson(g_timeframes[i],bars_json[i]))
+      {
+         PrintFormat("SNAPSHOT_SKIP reason=BAR_SERIES_NOT_READY timeframe=%s",
+                     EnumToString(g_timeframes[i]));
+         return false;
+      }
+   }
+
+   MqlTick sample_ticks[];
+   int sample_count=0;
+   bool sample_failed=false;
+   bool sample_capped=false;
+   ulong copy_ticks_duration_us=0;
+
+   if(InpTickSampleCount>0)
+   {
+      ArrayResize(sample_ticks,InpTickSampleCount);
+      ulong started=GetMicrosecondCount();
+      ResetLastError();
+      int copied=CopyTicks(InpSymbol,sample_ticks,COPY_TICKS_ALL,0,
+                           (uint)InpTickSampleCount);
+      int copy_error=GetLastError();
+      copy_ticks_duration_us=GetMicrosecondCount()-started;
+      if(copied<0)
+      {
+         sample_failed=true;
+         PrintFormat("SNAPSHOT_TICK_SAMPLE_FAILED error=%d duration_ms=%.3f",
+                     copy_error,(double)copy_ticks_duration_us/1000.0);
+      }
+      else
+      {
+         sample_count=copied;
+         sample_capped=(copied>=InpTickSampleCount);
+         ArrayResize(sample_ticks,sample_count);
+         if(copy_error!=0) sample_failed=true;
+      }
+   }
+
+   MqlTick quote_tick;
+   ResetLastError();
+   if(!SymbolInfoTick(InpSymbol,quote_tick))
+   {
+      PrintFormat("SNAPSHOT_SKIP reason=SYMBOL_INFO_TICK_ERROR error=%d",GetLastError());
+      return false;
+   }
+
+   datetime server_now=TimeTradeServer();
+   datetime gmt_now=TimeGMT();
+   datetime local_now=TimeLocal();
+   if(server_now<=0 || quote_tick.time<=0 || quote_tick.time_msc<=0 ||
+      quote_tick.bid<=0.0 || quote_tick.ask<quote_tick.bid)
+   {
+      Print("SNAPSHOT_SKIP reason=INVALID_QUOTE_OR_CLOCK");
+      return false;
+   }
+
+   long quote_age_ms=((long)server_now-(long)quote_tick.time)*1000;
+   if(quote_age_ms<0 || quote_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
+   {
+      PrintFormat("SNAPSHOT_SKIP reason=STALE_OR_FUTURE_QUOTE age_ms=%I64d",
+                  quote_age_ms);
+      return false;
+   }
+
+   string current_fingerprint=BuildSpecFingerprint(InpSymbol);
+   if(StringLen(current_fingerprint)!=64 || current_fingerprint!=g_spec_fingerprint)
+   {
+      Print("SNAPSHOT_REFUSE reason=CONTRACT_FINGERPRINT_CHANGED");
+      g_ready=false;
+      return false;
+   }
+
+   double point=SymbolInfoDouble(InpSymbol,SYMBOL_POINT);
+   double spread_price=quote_tick.ask-quote_tick.bid;
+   if(point<=0.0 || spread_price<0.0)
+   {
+      Print("SNAPSHOT_SKIP reason=INVALID_SPREAD_OR_POINT");
+      return false;
+   }
+   double spread_points=spread_price/point;
+
+   string snapshot_id=MakeSnapshotId(completed_m15_open);
+   string payload=BuildSnapshotJson(snapshot_id,server_now,gmt_now,local_now,
+      quote_tick,quote_age_ms,spread_price,spread_points,bars_json,
+      sample_ticks,sample_count,sample_capped,sample_failed,
+      copy_ticks_duration_us);
+
+   if(StringLen(payload)<=0 || StringLen(payload)>2000000)
+   {
+      Print("SNAPSHOT_SKIP reason=INVALID_PAYLOAD_SIZE");
+      return false;
+   }
+
+   long estimated_bytes=StringLen(payload);
+   if(!WriteSnapshotHandoff(snapshot_id,payload,server_now,estimated_bytes))
+      return false;
+
+   PrintFormat("SNAPSHOT_COMPLETE id=%s m15_open=%s bars_per_tf=%d ticks=%d",
+               snapshot_id,ServerTime(completed_m15_open),
+               InpBarsPerTimeframe,sample_count);
+   return true;
+}
+
+// -----------------------------------------------------------------------------
+// Lifecycle. Timer cadence is intentionally low; no OnTick handler is used.
+// -----------------------------------------------------------------------------
+int OnInit()
+{
+   if(InpExpectedCompanyToken!="HFM" ||
+      InpExpectedAccountMode!="LIVE" ||
+      InpExpectedServer!="HFMarketsKE-Live2" ||
+      InpSymbol!="XAUUSD")
+   {
+      Print("REFUSED: exporter identity inputs must remain pinned to HFM LIVE HFMarketsKE-Live2 XAUUSD.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+
+   if(InpTimerSeconds!=5 || InpBarsPerTimeframe!=64 ||
+      InpTickSampleCount<0 || InpTickSampleCount>64 ||
+      InpMaxQuoteAgeSeconds<5 || InpMaxQuoteAgeSeconds>60 ||
+      InpMaxBuildAttempts<1 || InpMaxBuildAttempts>3)
+   {
+      Print("REFUSED: timer, bar count, tick cap, quote age or retry bounds are outside the approved contract.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+   {
+      Print("REFUSED: terminal is not connected.");
+      return INIT_FAILED;
+   }
+
+   g_company=AccountInfoString(ACCOUNT_COMPANY);
+   g_server=AccountInfoString(ACCOUNT_SERVER);
+   g_account_currency=AccountInfoString(ACCOUNT_CURRENCY);
+
+   string company_upper=g_company;
+   StringToUpper(company_upper);
+   if(StringFind(company_upper,"HFM")<0 || g_server!=InpExpectedServer)
+   {
+      PrintFormat("REFUSED: company/server mismatch company=%s server=%s",
+                  g_company,g_server);
+      return INIT_FAILED;
+   }
+
+   ENUM_ACCOUNT_TRADE_MODE account_mode=
+      (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(account_mode!=ACCOUNT_TRADE_MODE_REAL)
+   {
+      PrintFormat("REFUSED: expected LIVE/real account mode; observed=%s",
+                  EnumToString(account_mode));
+      return INIT_FAILED;
+   }
+
+   if(!SymbolInfoInteger(InpSymbol,SYMBOL_SELECT))
+   {
+      Print("REFUSED: XAUUSD is not already selected in Market Watch. Exporter will not change selection.");
+      return INIT_FAILED;
+   }
+
+   double contract_size=SymbolInfoDouble(InpSymbol,SYMBOL_TRADE_CONTRACT_SIZE);
+   double tick_size=SymbolInfoDouble(InpSymbol,SYMBOL_TRADE_TICK_SIZE);
+   double point=SymbolInfoDouble(InpSymbol,SYMBOL_POINT);
+   if(contract_size<=0.0 || tick_size<=0.0 || point<=0.0)
+   {
+      Print("REFUSED: required contract size, tick size or point is unavailable.");
+      return INIT_FAILED;
+   }
+
+   g_spec_fingerprint=BuildSpecFingerprint(InpSymbol);
+   if(StringLen(g_spec_fingerprint)!=64)
+   {
+      Print("REFUSED: contract fingerprint could not be computed.");
+      return INIT_FAILED;
+   }
+
+   g_run_id=MakeRunId();
+   if(!EnsureOutputTree())
+      return INIT_FAILED;
+
+   g_last_seen_m15_open=iTime(InpSymbol,PERIOD_M15,0);
+   if(g_last_seen_m15_open<=0)
+   {
+      Print("REFUSED: M15 history is not ready.");
+      return INIT_FAILED;
+   }
+
+   if(!EventSetTimer(InpTimerSeconds))
+   {
+      PrintFormat("REFUSED: timer could not be started error=%d",GetLastError());
+      return INIT_FAILED;
+   }
+
+   g_ready=true;
+   PrintFormat("READ-ONLY SNAPSHOT EXPORTER READY run=%s server=%s symbol=%s timer=%ds",
+               g_run_id,g_server,InpSymbol,InpTimerSeconds);
+   Print("Exporter waits for the next completed M15 boundary; current collector files and settings are not accessed.");
+   return INIT_SUCCEEDED;
+}
+
+void OnTimer()
+{
+   if(!g_ready) return;
+
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+   {
+      Print("EXPORTER_WAIT reason=TERMINAL_DISCONNECTED");
+      return;
+   }
+
+   datetime current_m15_open=iTime(InpSymbol,PERIOD_M15,0);
+   if(current_m15_open<=0) return;
+
+   if(current_m15_open>g_last_seen_m15_open)
+   {
+      g_last_seen_m15_open=current_m15_open;
+      g_pending_m15_open=current_m15_open;
+      g_pending_attempts=0;
+   }
+
+   if(g_pending_m15_open<=0) return;
+
+   g_pending_attempts++;
+   datetime completed_m15=(datetime)((long)g_pending_m15_open-PeriodSeconds(PERIOD_M15));
+   if(BuildSnapshot(completed_m15))
+   {
+      g_pending_m15_open=0;
+      g_pending_attempts=0;
+      return;
+   }
+
+   if(g_pending_attempts>=InpMaxBuildAttempts)
+   {
+      PrintFormat("SNAPSHOT_ABANDONED m15_open=%s attempts=%d",
+                  ServerTime(completed_m15),g_pending_attempts);
+      g_pending_m15_open=0;
+      g_pending_attempts=0;
+   }
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+   PrintFormat("READ-ONLY SNAPSHOT EXPORTER STOPPED reason=%d",reason);
+}
