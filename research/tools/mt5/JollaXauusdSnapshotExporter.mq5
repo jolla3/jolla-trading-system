@@ -641,9 +641,14 @@ string BuildSnapshotJson(const string snapshot_id,
    measurements+="]";
 
    string issues="[";
-   issues+=QualityIssueJson("TICK_SAMPLE_NOT_CONTINUOUS","ticks",
-      "The bounded recent sample is descriptive and does not prove continuous tick coverage.",
-      server_now);
+   if(InpTickSampleCount==0)
+      issues+=QualityIssueJson("TICK_SAMPLE_DISABLED","ticks",
+         "CopyTicks sampling is disabled by default to minimize shared-terminal history load.",
+         server_now);
+   else
+      issues+=QualityIssueJson("TICK_SAMPLE_NOT_CONTINUOUS","ticks",
+         "The bounded recent sample is descriptive and does not prove continuous tick coverage.",
+         server_now);
    issues+=","+QualityIssueJson("EXTERNAL_CONTEXT_NOT_CONFIGURED","external_context",
       "No macro, economic-event or news provider is connected to this exporter.",
       server_now);
@@ -756,6 +761,8 @@ bool BuildSnapshot(const datetime completed_m15_open)
    }
 
    long initial_offset=(long)preflight_server-(long)TimeGMT();
+   g_copyrates_duration_us=0;
+   g_copyrates_request_count=0;
    string bars_json[5];
    for(int i=0;i<5;i++)
    {
@@ -766,9 +773,6 @@ bool BuildSnapshot(const datetime completed_m15_open)
          return false;
       }
    }
-
-   g_copyrates_duration_us=0;
-   g_copyrates_request_count=0;
 
    MqlTick sample_ticks[];
    int sample_count=0;
