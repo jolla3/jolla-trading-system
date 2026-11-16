@@ -466,6 +466,34 @@ Maintain `source_path_checkpoint` keyed by `(run_id, source_relative_path)`, wit
 
 Use explicit DuckDB `read_csv` column types and an explicit gzip compression setting. DuckDB 2.0 supports reading gzip-compressed CSV directly and supports `WITH ORDINALITY` on table functions. Use its generated record ordinal to preserve source row order rather than sorting by `tick_sequence`. The collector contract must continue to emit one CSV record per physical line with a header; only under that verified contract may `source_record_number = ordinality + 1` be described as the physical CSV line number. Test UTF-8 BOM, LF/CRLF, quoted commas, blank lines, final newline/no-final-newline and malformed/multiline records in the pinned DuckDB 2.0.0 runtime. Unsupported or ambiguous source layouts are quarantined, not assigned guessed row numbers.
 
+#### Logical DuckDB table map (v1 proposal, not implemented)
+
+The following is the proposed logical boundary. Exact SQL types and column nullability are finalized against the pinned v1.04/v1.05 source contracts before DDL is written.
+
+| Table | One row represents | Stable primary/unique identity | Important contents |
+|---|---|---|---|
+| `source_objects` | One immutable archived byte object | `source_object_id`; unique `(source_namespace, run_id, source_relative_path, full_sha256)` | source kind, archive-relative path, decompressed size, full SHA-256, schema/header fingerprint, record count, environment/server/symbol, catalogue observation reference |
+| `source_path_checkpoints` | Normalizer's committed position for one logical source path | `(source_namespace, run_id, source_relative_path)` | accepted source object, committed data-record ordinal, header fingerprint, exact raw-byte prefix SHA-256, checkpoint state |
+| `tick_observations` | One source tick row occurrence | `(run_id, source_relative_path, source_record_number)` | all source tick fields, source object ID, source quality fields and derived eligibility reference |
+| `tick_poll_observations` | One CopyTicks API call, including empty/error calls | logical source path + source record number | poll sequence, monotonic start/end/duration, request/cursor fields, result/error/status/cap/persistence outcome |
+| `quote_observations` | One captured quote row | logical source path + source record number | symbol, poll sequence, Bid/Ask, tick time, receipt/capture clocks, quote age and status |
+| `clock_observations` | One clock sample row | logical source path + source record number | broker-calculated, last-quote, GMT/local strings, millisecond/offset observations and quality |
+| `bar_observations` | One completed or forming bar sighting | logical source path + source record number | symbol/timeframe, bar-open time, capture time, OHLCV/spread, completion state |
+| `session_observations` | One broker session schedule row | logical source path + source record number | symbol, session type/day, raw seconds and source clock context |
+| `instrument_spec_observations` | One symbol-contract observation | logical source path + source record number | contract fingerprint, raw row/spec fields, observed clock and reason |
+| `collector_event_observations` | One diagnostic event occurrence | logical source path + source record number | event code/detail, batch/interval context and source provenance |
+| `market_state_snapshots` | One immutable published JSON packet | snapshot ID plus payload SHA-256 | exact packet identity/schema/environment/symbol/capture time and source object |
+| `quality_assessments` / `quality_findings` | One versioned assessment and its findings | assessment ID; findings by assessment + occurrence + issue code | source-set fingerprint, ruleset version, scope, status, superseded assessment and eligibility |
+| `dataset_manifests` | One frozen analytical dataset definition/output | dataset ID + content digest | query/formula version, input source-set fingerprint, time range, row count, units, export path and creation time |
+
+Logical source occurrence identity is path-and-record based, while `source_object_id` identifies the exact immutable file version that supplied the bytes. For an append-only file revision, already committed prefix occurrences are not reinserted or reassigned to the newer full-file hash; only suffix records receive the newer source-object provenance. This prevents old rows from being duplicated whenever the full-file hash changes.
+
+For ticks, uniqueness is enforced on the source occurrence, never on the market identity. The market key `(run_id, symbol, tick_sequence)` is non-unique in the fact table and is used to detect gaps, duplicates and conflicting payloads. When a collision exists, preserve every occurrence and publish a versioned quality finding that excludes all occurrences for that market key from validated analytical views. The disposable benchmark's unique market-key index was valid only because its audited fixture had no collisions.
+
+For bars, `bar_observations` is a sightings table. A derived canonical completed-bar view groups by broker/server, exact instrument, timeframe and broker-server open time. Repeated identical values are additional sightings; conflicting OHLCV observations remain present and are flagged. Forming rows remain distinct observations and never overwrite or become completed bars automatically.
+
+The existing `quality_events` table has already collapsed some duplicate rows by content fingerprint. The catalogue migration must build a new occurrence-safe table from the archived immutable `events.csv` objects, not merely copy the surviving legacy SQLite rows. Preserve the old table as migration evidence until row counts and source reconstruction are reconciled. If an archived events object needed for reconstruction is missing or corrupt, record that historical recovery gap; do not invent the lost occurrences.
+
 #### Normalized fact groups
 
 Use a source-object dimension and stable source-occurrence key in every fact group. Stable occurrence identity is `(run_id, source_relative_path, source_record_number)`. Each observation also retains the exact `source_object_id`/full hash of the immutable version from which it was first admitted; this preserves byte provenance without making prior rows appear new when a file is appended.
