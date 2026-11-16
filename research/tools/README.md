@@ -27,6 +27,35 @@ All collector outputs must be UTF-8 CSV files with an explicit header row; the w
 
 Attach it to one chart in the intended Wine 10 MT5 terminal. The two configured symbols must already be selected in Market Watch; the EA does not call SymbolSelect or alter the user's Market Watch state. Compile with that terminal's MetaEditor. **Do not enable terminal trade permissions for this collector.** Compile success is not runtime completeness proof. First run a short Demo test, inspect all files and events, then test Live only while terminal trade permission remains disabled. The code has not been compiled in this repository environment.
 
+## Persistent Python research environment
+
+The complete XAUUSD research toolchain uses one persistent virtual environment outside the repository:
+
+```bash
+VENV="$HOME/.venvs/jolla-xauusd-research"
+mkdir -p "$HOME/.venvs"
+
+if [[ ! -x "$VENV/bin/python" ]]; then
+  python3 -m venv "$VENV"
+fi
+
+"$VENV/bin/python" -m pip install \
+  --timeout 120 --retries 10 --resume-retries 10 \
+  -r research/tools/xauusd_market_data/requirements-research.txt
+
+"$VENV/bin/python" -c 'import duckdb, jsonschema; print("DuckDB", duckdb.__version__); print("JSON Schema", jsonschema.__version__ if hasattr(jsonschema, "__version__") else "available")'
+```
+
+The combined requirements pin DuckDB at `2.0.0` and include the snapshot publisher dependency. Create this environment once and reuse it across branches and worktrees. Re-running the requirements command checks the declared dependencies and does not download/reinstall packages that already satisfy them. Do not create a temporary venv per benchmark, remove this environment during ordinary cleanup, or install into system Python. The publisher-only `requirements-snapshot-publisher.txt` remains available for a minimal publisher installation; DuckDB 2.0.0 requires Python 3.11 or newer.
+
+Use the environment's interpreter for research tools and tests:
+
+```bash
+"$HOME/.venvs/jolla-xauusd-research/bin/python" research/tools/xauusd_market_data/ingest.py --help
+"$HOME/.venvs/jolla-xauusd-research/bin/python" -m unittest discover \
+  -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
+```
+
 ## Python ingestor
 
 Source: \`xauusd_market_data/ingest.py\`
@@ -87,19 +116,23 @@ Only after compile and DEMO handoff validation should the LIVE tuple be consider
 
 ### Python publisher
 
-The publisher requires Python 3.10+ and the JSON Schema dependency listed in `xauusd_market_data/requirements-snapshot-publisher.txt`. Install it in a dedicated virtual environment; no hosted service or paid API is used.
+The publisher-only dependency set supports Python 3.10+ and is listed in `xauusd_market_data/requirements-snapshot-publisher.txt`. For the complete research toolchain, use the persistent Python 3.11+ environment above, which also installs the pinned DuckDB dependency. No hosted service or paid API is used.
 
 Example DEMO publication (use a separate destination):
 
 ```bash
-python3 -m venv "$HOME/.venvs/jolla-snapshot-publisher"
-"$HOME/.venvs/jolla-snapshot-publisher/bin/pip" install \
-  -r research/tools/xauusd_market_data/requirements-snapshot-publisher.txt
+VENV="$HOME/.venvs/jolla-xauusd-research"
+if [[ ! -x "$VENV/bin/python" ]]; then
+  python3 -m venv "$VENV"
+fi
+"$VENV/bin/python" -m pip install \
+  --timeout 120 --retries 10 --resume-retries 10 \
+  -r research/tools/xauusd_market_data/requirements-research.txt
 
 COMMON="$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
 HANDOFF="$COMMON/JollaResearch/QwenShadow/DEMO/HFMarketsKE-Demo2/XAUUSD/<exporter-run-id>/pending"
 
-"$HOME/.venvs/jolla-snapshot-publisher/bin/python" \
+"$HOME/.venvs/jolla-xauusd-research/bin/python" \
   research/tools/xauusd_market_data/publish_snapshots.py \
   --handoff-dir "$HANDOFF" \
   --published-dir "$HOME/jolla-market-research/snapshots/DEMO" \
@@ -112,7 +145,7 @@ Example LIVE publication has a separate destination (LIVE is the default environ
 COMMON="$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
 HANDOFF="$COMMON/JollaResearch/QwenShadow/LIVE/HFMarketsKE-Live2/XAUUSD/<exporter-run-id>/pending"
 
-"$HOME/.venvs/jolla-snapshot-publisher/bin/python" \
+"$HOME/.venvs/jolla-xauusd-research/bin/python" \
   research/tools/xauusd_market_data/publish_snapshots.py \
   --handoff-dir "$HANDOFF" \
   --published-dir "$HOME/jolla-market-research/snapshots/LIVE"
@@ -123,7 +156,7 @@ The publisher validates the existing `xauusd.market-state.v1` schema, duplicate 
 Run the publisher tests and existing research-tool tests with:
 
 ```bash
-"$HOME/.venvs/jolla-snapshot-publisher/bin/python" -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
+"$HOME/.venvs/jolla-xauusd-research/bin/python" -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
 ```
 
 These tests validate the Python handoff and source-level read-only contract. They do not prove MQL5 compilation, Wine Common Files visibility, runtime history behavior, atomicity of MQL5 writes, or absence of terminal-load impact. Those require the controlled DEMO run.
