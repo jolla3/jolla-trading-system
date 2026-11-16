@@ -814,6 +814,22 @@ bool DeletePendingSnapshotFiles(const string snapshot_id)
 
 bool BuildSnapshot(const datetime completed_m15_open)
 {
+   string snapshot_id=MakeSnapshotId(completed_m15_open);
+   if(g_cached_snapshot_id==snapshot_id &&
+      StringLen(g_cached_snapshot_payload)>0)
+   {
+      if(!WriteSnapshotHandoff(g_cached_snapshot_id,
+                               g_cached_snapshot_payload,
+                               g_cached_snapshot_server_time))
+         return false;
+      PrintFormat("SNAPSHOT_COMPLETE id=%s m15_open=%s retry=handoff_only",
+                  snapshot_id,ServerTime(completed_m15_open));
+      g_cached_snapshot_id="";
+      g_cached_snapshot_payload="";
+      g_cached_snapshot_server_time=0;
+      return true;
+   }
+
    MqlTick preflight_tick;
    if(!SymbolInfoTick(InpSymbol,preflight_tick) ||
       preflight_tick.time<=0 || preflight_tick.bid<=0.0 ||
@@ -933,22 +949,6 @@ bool BuildSnapshot(const datetime completed_m15_open)
       return false;
    }
    double spread_points=spread_price/point;
-
-   string snapshot_id=MakeSnapshotId(completed_m15_open);
-   if(g_cached_snapshot_id==snapshot_id &&
-      StringLen(g_cached_snapshot_payload)>0)
-   {
-      if(!WriteSnapshotHandoff(g_cached_snapshot_id,
-                               g_cached_snapshot_payload,
-                               g_cached_snapshot_server_time))
-         return false;
-      PrintFormat("SNAPSHOT_COMPLETE id=%s m15_open=%s retry=handoff_only",
-                  snapshot_id,ServerTime(completed_m15_open));
-      g_cached_snapshot_id="";
-      g_cached_snapshot_payload="";
-      g_cached_snapshot_server_time=0;
-      return true;
-   }
 
    long final_offset=(long)server_now-(long)gmt_now;
    string payload=BuildSnapshotJson(snapshot_id,server_now,gmt_now,local_now,
