@@ -50,6 +50,8 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn("InpTimerSeconds!=5", self.code)
         self.assertIn("InpBarsPerTimeframe!=64", self.code)
         self.assertIn("InpTickSampleCount>64", self.code)
+        self.assertIn("InpTickSampleCount      = 0", self.code)
+        self.assertIn("g_copyrates_duration_us+=GetMicrosecondCount()-started_us", self.code)
         self.assertIn("EventSetTimer(InpTimerSeconds)", self.code)
         self.assertIn("CopyRates(InpSymbol,timeframe,1,InpBarsPerTimeframe,completed)", self.code)
         self.assertIn("CopyTicks(InpSymbol,sample_ticks,COPY_TICKS_ALL,0,", self.code)
