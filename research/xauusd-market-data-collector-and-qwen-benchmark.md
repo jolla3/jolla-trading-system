@@ -393,6 +393,9 @@ Correctness comes before latency. Compare row count and sequence bounds, exact o
 
 Native DuckDB CSV ingestion may be faster because parsing moves into DuckDB; that does not prove the engine itself is faster than SQLite. The SQLite executemany vs DuckDB Appender comparison shares the Python parser path and is the closer comparison of database insertion under that pipeline. A storage decision is accepted only if correctness, provenance, durability, indexing, storage footprint and the actual analytical query mix are acceptable. The benchmark can reject or revise the current engine choice; it is not designed to manufacture a DuckDB victory.
 
+For the native path, DuckDB 2.0's `read_csv` `columns` option defines types explicitly and disables autodetection. Retain the source filename, attach the precomputed full-file SHA-256 and deterministic physical CSV line number. The Appender buffers data; explicitly flush/close it within the owning transaction and roll back the transaction on any row conversion or append failure. SQLite WAL with `synchronous=FULL` is the comparison's durability profile; do not compare against WAL/NORMAL or OFF and call it equivalent.
+
+DuckDB 2.0 supports compound unique indexes for composite-key enforcement, but compound ART indexes are not eligible for ART index scans. The composite unique index must not be assumed to speed the selective lookup query. Capture the query plan. A separate one-column index on `tick_sequence` is an optional measured variant only; report its additional build time and file/memory cost and do not include it in the default schema without evidence.
 The benchmark uses temporary databases only. It does not create the production `research.duckdb`, modify source chunks, alter the active collector, ingest XAUUSD247, or create a second permanent Parquet mirror. No performance acceptance is claimed until the repeatable results are reviewed.
 
 ### 11.5 Plan challenge
