@@ -1629,7 +1629,9 @@ def self_test() -> None:
     with tempfile.TemporaryDirectory(prefix="jolla-xauusd-benchmark-selftest-") as tmp:
         root = Path(tmp)
         source_path = root / "ticks_self_test.csv"
-        with source_path.open("w", encoding="utf-8", newline="") as target:
+        # Collector files may be UTF-8 with or without a BOM. Exercise
+        # DuckDB's native CSV reader against the BOM form explicitly.
+        with source_path.open("w", encoding="utf-8-sig", newline="") as target:
             writer = csv.DictWriter(target, fieldnames=RAW_FIELDS)
             writer.writeheader()
             writer.writerow(sample)
