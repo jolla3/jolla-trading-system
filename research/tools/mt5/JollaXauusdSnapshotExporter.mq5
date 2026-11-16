@@ -355,10 +355,10 @@ bool SeriesIsSynchronized(const ENUM_TIMEFRAMES timeframe)
    return (synchronized!=0);
 }
 
-string BarJson(const MqlRates &bar,const long offset_seconds)
+string BarJson(const MqlRates &bar,const bool forming,const long offset_seconds)
 {
    string result="{";
-   string bar_time=IsoTime(bar.time);
+   string bar_time=(forming?IsoTimeWithOffset(bar.time,offset_seconds):IsoTime(bar.time));
    result+="\"bar_open_server_time\":"+JQ(bar_time);
    result+=",\"open\":"+JD(bar.open,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
    result+=",\"high\":"+JD(bar.high,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
@@ -422,7 +422,7 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
          return false;
 
       if(i>0) bars+=",";
-      bars+=BarJson(bar,offset_seconds);
+      bars+=BarJson(bar,false,offset_seconds);
    }
 
    MqlRates current=forming[0];
@@ -433,7 +433,7 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
       return false;
 
    json="{\"status\":\"complete\",\"completed_bars\":"+bars+
-        "],\"forming_bar\":"+BarJson(current,offset_seconds)+
+        "],\"forming_bar\":"+BarJson(current,true,offset_seconds)+
         ",\"raw_chunk_refs\":[]}";
    return true;
 }
