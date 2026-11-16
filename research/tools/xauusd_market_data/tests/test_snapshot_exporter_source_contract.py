@@ -128,6 +128,10 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn("FINAL_CONTRACT_FINGERPRINT_CHANGED", self.code)
         self.assertIn("FINAL_ACCOUNT_IDENTITY_CHANGED", self.code)
 
+    def test_quote_update_rate_counts_only_bid_ask_flag_changes(self) -> None:
+        self.assertIn("TICK_FLAG_BID|TICK_FLAG_ASK", self.code)
+        self.assertIn("(double)quote_update_count", self.code)
+
     def test_failed_optional_tick_sample_is_not_marked_valid(self) -> None:
         self.assertIn('(sample_failed?"invalid":"valid")', self.code)
         self.assertIn("tick_measurement_quality", self.code)
