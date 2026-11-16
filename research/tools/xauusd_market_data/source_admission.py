@@ -82,11 +82,11 @@ class SourcePathKey:
 class ObservedRevision:
     observation_id: int
     relationship: str
-    source_object_id: str
+    source_object_id: str | None
     sha256: str
     original_size: int
-    record_count: int
-    header_fingerprint: str
+    record_count: int | None
+    header_fingerprint: str | None
     previous_sha256: str | None
     archive_verified: bool
     chunk_validation_status: str | None = None  # Structural status only; never an admission signal.
@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS source_admission_events (
     run_id VARCHAR NOT NULL,
     source_relative_path VARCHAR NOT NULL,
     source_epoch_id VARCHAR,
-    observed_observation_id BIGINT NOT NULL,
+    observed_observation_id BIGINT,
     source_object_id VARCHAR,
     observed_relationship VARCHAR,
     reason_code VARCHAR NOT NULL,
@@ -862,6 +862,159 @@ def apply_snapshot(
             return AdmissionResult(decision.action, decision.reason_code, decision.detail, checkpoint.source_epoch_id)
 
         raise RuntimeError(f"Unhandled admission action {decision.action}")
+
+
+
+def apply_catalogue_failure(
+    db: duckdb.DuckDBPyConnection,
+    key: SourcePathKey,
+    *,
+    decision_id: str,
+    reason_code: str,
+    detail: str,
+    observed_observation_id: int | None = None,
+    source_object_id: str | None = None,
+    observed_relationship: str | None = None,
+) -> AdmissionResult:
+    """Persist an integrity quarantine when no honest PathSnapshot can be built.
+
+    This path deliberately accepts no synthetic ObservedHead. Nullable event
+    fields are used when catalogue corruption means the observed cursor/object
+    cannot be trusted. Existing accepted epochs/checkpoints are left untouched.
+    """
+    if not isinstance(decision_id, str) or not decision_id.strip():
+        raise ValueError("decision_id must be non-empty")
+    if not isinstance(reason_code, str) or not reason_code.strip():
+        raise ValueError("reason_code must be non-empty")
+    if not isinstance(detail, str) or not detail.strip():
+        raise ValueError("detail must be non-empty")
+    if not key.run_id.startswith(f"{EXPECTED_ACCOUNT_MODE}|{EXPECTED_SERVER}|"):
+        return AdmissionResult(
+            AdmissionAction.REJECTED_SCOPE,
+            "SOURCE_SCOPE_NOT_ALLOWED",
+            "Catalogue failure is outside LIVE / HFMarketsKE-Live2",
+        )
+    path = PurePosixPath(key.source_relative_path)
+    if (
+        path.is_absolute()
+        or ".." in path.parts
+        or "\\\\" in key.source_relative_path
+        or not path.name.startswith("ticks_XAUUSD_")
+        or not path.name.endswith(".csv")
+    ):
+        return AdmissionResult(
+            AdmissionAction.REJECTED_SCOPE,
+            "SOURCE_PATH_NOT_ALLOWED",
+            "Catalogue failure path is not a safe XAUUSD tick CSV path",
+        )
+    if observed_observation_id is not None and (
+        not isinstance(observed_observation_id, int)
+        or isinstance(observed_observation_id, bool)
+        or observed_observation_id <= 0
+    ):
+        observed_observation_id = None
+    if not isinstance(source_object_id, str) or not source_object_id.strip():
+        source_object_id = None
+    if not isinstance(observed_relationship, str) or not observed_relationship.strip():
+        observed_relationship = None
+
+    with _transaction(db):
+        control = _load_control(db, key)
+        if control is not None and control[1] == "QUARANTINED":
+            return AdmissionResult(
+                AdmissionAction.BLOCKED,
+                "SOURCE_ALREADY_QUARANTINED",
+                "Existing quarantine remains active; repeated scans do not append duplicate quarantine events",
+                control[0],
+                control[2],
+            )
+
+        if control is not None:
+            active_epoch_id = control[0]
+            last_observed_id = control[3]
+        else:
+            active_rows = db.execute(
+                """
+                SELECT source_epoch_id FROM source_path_epochs
+                WHERE source_namespace=? AND run_id=? AND source_relative_path=? AND state='ACTIVE'
+                ORDER BY source_epoch_id
+                """,
+                _key_tuple(key),
+            ).fetchall()
+            if len(active_rows) > 1:
+                raise RuntimeError(
+                    "DuckDB has multiple active epochs for this source path; "
+                    "catalogue quarantine cannot safely choose one"
+                )
+            active_epoch_id = active_rows[0][0] if active_rows else None
+            last_observed_id = 0
+
+        existing = db.execute(
+            """
+            SELECT event_type, source_namespace, run_id, source_relative_path,
+                   source_epoch_id, observed_observation_id, source_object_id,
+                   observed_relationship, reason_code, detail
+            FROM source_admission_events WHERE decision_id=?
+            """,
+            (decision_id,),
+        ).fetchone()
+        expected = (
+            "QUARANTINED", *_key_tuple(key), active_epoch_id,
+            observed_observation_id, source_object_id, observed_relationship,
+            reason_code, detail,
+        )
+        if existing is not None:
+            if tuple(existing) != expected:
+                raise ValueError("decision_id already exists with different catalogue-failure evidence")
+            return AdmissionResult(
+                AdmissionAction.NOOP,
+                "CATALOGUE_FAILURE_ALREADY_RECORDED",
+                "The same catalogue-integrity quarantine was already committed",
+                active_epoch_id,
+                decision_id,
+            )
+
+        now = _now_utc_naive()
+        db.execute(
+            """
+            INSERT INTO source_admission_events
+            (decision_id, event_type, source_namespace, run_id, source_relative_path,
+             source_epoch_id, observed_observation_id, source_object_id,
+             observed_relationship, reason_code, detail, prior_quarantine_event_id,
+             operator_id, operator_reason, evidence_json, ruleset_version, occurred_at)
+            VALUES (?, 'QUARANTINED', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+            """,
+            (
+                decision_id, *_key_tuple(key), active_epoch_id,
+                observed_observation_id, source_object_id, observed_relationship,
+                reason_code, detail, STATE_RULESET_VERSION, now,
+            ),
+        )
+        db.execute(
+            """
+            INSERT INTO source_path_control
+            (source_namespace, run_id, source_relative_path, active_source_epoch_id,
+             state, active_quarantine_event_id, last_observed_observation_id, updated_at)
+            VALUES (?, ?, ?, ?, 'QUARANTINED', ?, ?, ?)
+            ON CONFLICT (source_namespace, run_id, source_relative_path) DO UPDATE SET
+                active_source_epoch_id=COALESCE(
+                    source_path_control.active_source_epoch_id,
+                    excluded.active_source_epoch_id
+                ),
+                state='QUARANTINED',
+                active_quarantine_event_id=excluded.active_quarantine_event_id,
+                last_observed_observation_id=source_path_control.last_observed_observation_id,
+                updated_at=excluded.updated_at
+            """,
+            (*_key_tuple(key), active_epoch_id, decision_id, last_observed_id, now),
+        )
+        return AdmissionResult(
+            AdmissionAction.QUARANTINE,
+            reason_code,
+            detail,
+            active_epoch_id,
+            decision_id,
+        )
 
 
 def _validate_reconciliation_snapshot(snapshot: PathSnapshot) -> None:

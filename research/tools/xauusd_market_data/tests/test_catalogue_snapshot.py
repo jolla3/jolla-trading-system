@@ -1,0 +1,426 @@
+from __future__ import annotations
+
+import csv
+import gzip
+import hashlib
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+TOOL_DIR = Path(__file__).resolve().parents[1]
+if str(TOOL_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOL_DIR))
+
+import catalogue_snapshot as adapter
+import duckdb
+from archive_catalogue import header_fingerprint, source_object_id
+from source_admission import (
+    AcceptedCheckpoint,
+    AdmissionAction,
+    SourcePathKey,
+    apply_catalogue_failure,
+    initialize_state,
+)
+
+
+RUN_ID = "LIVE|HFMarketsKE-Live2|run-1"
+SOURCE_RUN_ID = "run-1"
+RELATIVE = "ticks_XAUUSD_20261117_1000.csv"
+KEY = SourcePathKey(adapter.SOURCE_NAMESPACE, RUN_ID, RELATIVE)
+HEADERS = [
+    "symbol", "run_id", "batch_sequence", "tick_sequence",
+    "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask",
+]
+
+
+def csv_bytes(rows: list[list[str]]) -> bytes:
+    import io
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(HEADERS)
+    writer.writerows(rows)
+    return buffer.getvalue().encode("utf-8")
+
+
+def sample_row(sequence: int) -> list[str]:
+    return [
+        "XAUUSD", SOURCE_RUN_ID, "1", str(sequence),
+        "2026.11.17 10:00:00", str(1794909600000 + sequence),
+        "3", "4000.00", "4000.10",
+    ]
+
+
+class CatalogueSnapshotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="xauusd-catalogue-snapshot-")
+        self.root = Path(self.temp.name)
+        self.catalogue_path = self.root / "index.sqlite3"
+        self.archive_root = self.root / "archive"
+        self.archive_root.mkdir()
+        self._create_catalogue()
+        self.db = sqlite3.connect(self.catalogue_path)
+        self.db.execute(
+            """
+            INSERT INTO runs (run_id, account_mode, server)
+            VALUES (?, 'LIVE', 'HFMarketsKE-Live2')
+            """,
+            (RUN_ID,),
+        )
+        self.db.commit()
+        self.db.close()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def _create_catalogue(self) -> None:
+        db = sqlite3.connect(self.catalogue_path)
+        db.executescript(
+            """
+            CREATE TABLE runs (
+                run_id TEXT PRIMARY KEY, account_mode TEXT, server TEXT
+            );
+            CREATE TABLE source_objects (
+                source_object_id TEXT PRIMARY KEY, run_id TEXT, relative_path TEXT,
+                sha256 TEXT, original_size INTEGER, archive_path TEXT,
+                record_count INTEGER, header_fingerprint TEXT
+            );
+            CREATE TABLE source_file_observations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, relative_path TEXT,
+                observed_sha256 TEXT, observed_size INTEGER, relationship TEXT,
+                previous_sha256 TEXT, source_object_id TEXT
+            );
+            CREATE TABLE source_path_heads (
+                run_id TEXT, relative_path TEXT, head_sha256 TEXT,
+                head_source_object_id TEXT, head_size INTEGER,
+                observation_count INTEGER,
+                PRIMARY KEY (run_id, relative_path)
+            );
+            CREATE TABLE chunks (
+                run_id TEXT, relative_path TEXT, sha256 TEXT, archive_path TEXT,
+                row_count INTEGER, validation_status TEXT,
+                UNIQUE (run_id, relative_path, sha256)
+            );
+            """
+        )
+        db.commit()
+        db.close()
+
+    def _add_revision(
+        self,
+        data: bytes,
+        relationship: str,
+        previous_sha256: str | None,
+        *,
+        record_id_gap: bool = False,
+    ) -> tuple[int, str, str, int]:
+        digest = hashlib.sha256(data).hexdigest()
+        object_id = source_object_id(RUN_ID, RELATIVE, digest)
+        archive_rel = f"runs/LIVE/HFMarketsKE-Live2/run-1/{Path(RELATIVE).name}.{digest[:16]}.gz"
+        archive_path = self.archive_root / archive_rel
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        archive_path.write_bytes(gzip.compress(data, mtime=0))
+        with sqlite3.connect(self.catalogue_path) as db:
+            if record_id_gap:
+                db.execute(
+                    """
+                    INSERT INTO source_file_observations
+                    (run_id, relative_path, observed_sha256, observed_size,
+                     relationship, previous_sha256, source_object_id)
+                    VALUES ('LIVE|HFMarketsKE-Live2|other-run', 'ticks_XAUUSD_other.csv',
+                            ?, ?, 'FIRST_SEEN', NULL, 'other-object')
+                    """,
+                    ("a" * 64, 10, ),
+                )
+            db.execute(
+                """
+                INSERT INTO source_objects
+                (source_object_id, run_id, relative_path, sha256, original_size,
+                 archive_path, record_count, header_fingerprint)
+                VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                """,
+                (object_id, RUN_ID, RELATIVE, digest, len(data), archive_rel, data.count(b"\n") - 1),
+            )
+            db.execute(
+                """
+                INSERT INTO chunks
+                (run_id, relative_path, sha256, archive_path, row_count, validation_status)
+                VALUES (?, ?, ?, ?, ?, 'valid')
+                """,
+                (RUN_ID, RELATIVE, digest, archive_rel, data.count(b"\n") - 1),
+            )
+            cursor = db.execute(
+                """
+                INSERT INTO source_file_observations
+                (run_id, relative_path, observed_sha256, observed_size,
+                 relationship, previous_sha256, source_object_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (RUN_ID, RELATIVE, digest, len(data), relationship, previous_sha256, object_id),
+            )
+            observation_id = int(cursor.lastrowid)
+            count = db.execute(
+                "SELECT COUNT(*) FROM source_file_observations WHERE run_id=? AND relative_path=?",
+                (RUN_ID, RELATIVE),
+            ).fetchone()[0]
+            db.execute(
+                """
+                INSERT INTO source_path_heads
+                (run_id, relative_path, head_sha256, head_source_object_id, head_size, observation_count)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id, relative_path) DO UPDATE SET
+                    head_sha256=excluded.head_sha256,
+                    head_source_object_id=excluded.head_source_object_id,
+                    head_size=excluded.head_size,
+                    observation_count=excluded.observation_count
+                """,
+                (RUN_ID, RELATIVE, digest, object_id, len(data), count),
+            )
+        return observation_id, object_id, digest, len(data)
+
+    def _first_data(self) -> bytes:
+        return csv_bytes([sample_row(1)])
+
+    def _checkpoint(self, bundle: adapter.SnapshotBundle) -> AcceptedCheckpoint:
+        head = bundle.snapshot.head
+        return AcceptedCheckpoint(
+            source_epoch_id="epoch-1",
+            source_object_id=head.source_object_id,
+            sha256=head.sha256,
+            original_size=head.original_size,
+            record_count=head.record_count,
+            header_fingerprint=head.header_fingerprint,
+            prefix_sha256=head.sha256,
+            accepted_observation_id=head.observation_id,
+            accepted_observation_count=head.observation_count,
+        )
+
+    def test_baseline_is_verified_and_sqlite_is_unchanged(self) -> None:
+        data = self._first_data()
+        self._add_revision(data, "FIRST_SEEN", None)
+        before = self.catalogue_path.read_bytes()
+        bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        after = self.catalogue_path.read_bytes()
+        self.assertEqual(before, after)
+        self.assertEqual(bundle.snapshot.head.record_count, 1)
+        self.assertTrue(bundle.snapshot.head.archive_verified)
+        self.assertEqual(bundle.snapshot.observations[0].header_fingerprint, header_fingerprint(HEADERS))
+        self.assertEqual(bundle.accepted_prefix_sha256, hashlib.sha256(data).hexdigest())
+        self.assertIsNone(bundle.exact_prefix_matches_checkpoint)
+
+    def test_global_observation_id_gaps_are_valid(self) -> None:
+        data = self._first_data()
+        first_id, _, _, _ = self._add_revision(data, "FIRST_SEEN", None)
+        second_data = data + (",".join(sample_row(2)) + "\n").encode()
+        second_id, _, _, _ = self._add_revision(
+            second_data, "APPEND_ONLY", hashlib.sha256(data).hexdigest(), record_id_gap=True
+        )
+        self.assertGreater(second_id, first_id + 1)
+        bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual([x.observation_id for x in bundle.snapshot.observations], [first_id, second_id])
+        self.assertEqual(bundle.snapshot.head.observation_count, 2)
+
+    def test_generation_mismatch_is_integrity_failure(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute(
+                "UPDATE source_path_heads SET observation_count=4 WHERE run_id=? AND relative_path=?",
+                (RUN_ID, RELATIVE),
+            )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "OBSERVATION_GENERATION_MISMATCH")
+
+    def test_head_last_observation_mismatch_is_integrity_failure(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute(
+                "UPDATE source_path_heads SET head_sha256=? WHERE run_id=? AND relative_path=?",
+                ("f" * 64, RUN_ID, RELATIVE),
+            )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "HEAD_HISTORY_MISMATCH")
+
+    def test_missing_head_can_be_quarantined_without_fabricated_identity(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute("DELETE FROM source_path_heads WHERE run_id=? AND relative_path=?", (RUN_ID, RELATIVE))
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "OBSERVED_HEAD_MISSING_OR_DUPLICATE")
+
+        state = duckdb.connect(":memory:")
+        try:
+            initialize_state(state)
+            result = apply_catalogue_failure(
+                state,
+                KEY,
+                decision_id="missing-head",
+                reason_code=caught.exception.reason_code,
+                detail=caught.exception.detail,
+                observed_observation_id=caught.exception.observed_observation_id,
+                source_object_id=caught.exception.source_object_id,
+                observed_relationship=caught.exception.observed_relationship,
+            )
+            self.assertEqual(result.action, AdmissionAction.QUARANTINE)
+            event = state.execute(
+                "SELECT observed_observation_id, source_object_id FROM source_admission_events"
+            ).fetchone()
+            self.assertEqual(event, (None, None))
+            control = state.execute(
+                "SELECT state, last_observed_observation_id FROM source_path_control"
+            ).fetchone()
+            self.assertEqual(control, ("QUARANTINED", 0))
+        finally:
+            state.close()
+
+    def test_accepted_cursor_returns_only_suffix_and_checks_exact_prefix(self) -> None:
+        first_data = self._first_data()
+        self._add_revision(first_data, "FIRST_SEEN", None)
+        initial = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(initial)
+
+        second_data = first_data + (",".join(sample_row(2)) + "\n").encode()
+        self._add_revision(second_data, "APPEND_ONLY", checkpoint.sha256)
+        bundle = adapter.build_path_snapshot(
+            self.catalogue_path, self.archive_root, KEY, checkpoint
+        )
+        self.assertEqual(len(bundle.snapshot.observations), 1)
+        self.assertGreater(bundle.snapshot.observations[0].observation_id, checkpoint.accepted_observation_id)
+        self.assertTrue(bundle.exact_prefix_matches_checkpoint)
+        self.assertEqual(bundle.accepted_prefix_sha256, checkpoint.prefix_sha256)
+        self.assertEqual(bundle.snapshot.head.record_count, 2)
+
+    def test_accepted_cursor_missing_on_path_fails_closed(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        initial = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(initial)
+        wrong = AcceptedCheckpoint(
+            **{
+                **checkpoint.__dict__,
+                "accepted_observation_id": checkpoint.accepted_observation_id + 99,
+            }
+        )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY, wrong)
+        self.assertEqual(caught.exception.reason_code, "ACCEPTED_OBSERVATION_CURSOR_MISSING")
+
+    def test_corrupt_gzip_is_integrity_failure(self) -> None:
+        data = self._first_data()
+        _, _, digest, _ = self._add_revision(data, "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            archive_path = db.execute(
+                "SELECT archive_path FROM source_objects WHERE sha256=?", (digest,)
+            ).fetchone()[0]
+        target = self.archive_root / archive_path
+        target.write_bytes(b"not a gzip")
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertIn(caught.exception.reason_code, {"ARCHIVE_GZIP_CORRUPT", "ARCHIVE_CONTENT_MISMATCH"})
+
+    def test_wrong_symbol_in_archived_csv_is_rejected(self) -> None:
+        bad = sample_row(1)
+        bad[0] = "XAUUSD247"
+        self._add_revision(csv_bytes([bad]), "FIRST_SEEN", None)
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CSV_SYMBOL_MISMATCH")
+
+    def test_nullable_header_fingerprint_is_derived_and_checked(self) -> None:
+        data = self._first_data()
+        _, _, digest, _ = self._add_revision(data, "FIRST_SEEN", None)
+        bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(bundle.snapshot.head.header_fingerprint, header_fingerprint(HEADERS))
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute(
+                "UPDATE source_objects SET header_fingerprint=? WHERE sha256=?",
+                ("0" * 64, digest),
+            )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "SOURCE_OBJECT_HEADER_FINGERPRINT_MISMATCH")
+
+    def test_archive_path_traversal_is_rejected(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute(
+                "UPDATE source_objects SET archive_path=? WHERE run_id=?",
+                ("../../outside.gz", RUN_ID),
+            )
+            db.execute(
+                "UPDATE chunks SET archive_path=? WHERE run_id=?",
+                ("../../outside.gz", RUN_ID),
+            )
+        with self.assertRaises(adapter.CatalogueIntegrityError):
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+
+    def test_reconciliation_does_not_require_old_archive_to_exist(self) -> None:
+        first = self._first_data()
+        first_id, _, _, _ = self._add_revision(first, "FIRST_SEEN", None)
+        second = first + (",".join(sample_row(2)) + "\n").encode()
+        second_id, _, _, _ = self._add_revision(second, "APPEND_ONLY", hashlib.sha256(first).hexdigest())
+        with sqlite3.connect(self.catalogue_path) as db:
+            first_archive = db.execute(
+                "SELECT archive_path FROM source_objects WHERE sha256=?",
+                (hashlib.sha256(first).hexdigest(),),
+            ).fetchone()[0]
+        (self.archive_root / first_archive).unlink()
+
+        bundle = adapter.build_path_snapshot(
+            self.catalogue_path, self.archive_root, KEY, reconciliation=True
+        )
+        self.assertEqual(
+            [item.observation_id for item in bundle.snapshot.observations],
+            [first_id, second_id],
+        )
+        self.assertFalse(bundle.snapshot.observations[0].archive_verified)
+        self.assertTrue(bundle.snapshot.observations[-1].archive_verified)
+        self.assertEqual(bundle.snapshot.head.record_count, 2)
+
+    def test_read_transaction_is_closed_before_archive_verification(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        original = adapter._verify_object
+        writer_completed: list[bool] = []
+
+        def verify_then_write(root, metadata, source_run_id, cache):
+            with sqlite3.connect(self.catalogue_path, timeout=0.1) as writer:
+                writer.execute(
+                    "UPDATE runs SET server='HFMarketsKE-Live2' WHERE run_id=?",
+                    (RUN_ID,),
+                )
+                writer.commit()
+            writer_completed.append(True)
+            return original(root, metadata, source_run_id, cache)
+
+        with patch.object(adapter, "_verify_object", side_effect=verify_then_write):
+            bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(writer_completed, [True])
+        self.assertEqual(bundle.snapshot.head.observation_count, 1)
+
+    def test_transient_exclusive_lock_does_not_create_catalogue_quarantine(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        locker = sqlite3.connect(self.catalogue_path, timeout=0.1)
+        try:
+            locker.execute("BEGIN EXCLUSIVE")
+            with self.assertRaises(adapter.CatalogueUnavailableError):
+                adapter.build_path_snapshot(
+                    self.catalogue_path, self.archive_root, KEY, timeout=0.01
+                )
+        finally:
+            locker.rollback()
+            locker.close()
+
+    def test_csv_run_id_must_match_catalogued_run(self) -> None:
+        row = sample_row(1)
+        row[1] = "other-run"
+        self._add_revision(csv_bytes([row]), "FIRST_SEEN", None)
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CSV_RUN_ID_MISMATCH")
+
+
+if __name__ == "__main__":
+    unittest.main()

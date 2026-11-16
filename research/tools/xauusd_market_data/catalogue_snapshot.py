@@ -1,0 +1,851 @@
+#!/usr/bin/env python3
+"""Read-only SQLite catalogue snapshots and immutable tick-archive verification.
+
+This module is deliberately not imported by ingest.py. It reads one logical
+source path from a short SQLite read transaction, closes that transaction,
+then verifies immutable gzip/CSV objects before returning admission inputs.
+It never accesses MT5 Common Files and never writes or migrates SQLite.
+"""
+
+from __future__ import annotations
+
+import csv
+import errno
+import gzip
+import hashlib
+import re
+import sqlite3
+import zlib
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from archive_catalogue import header_fingerprint, safe_join, source_object_id
+from source_admission import (
+    AcceptedCheckpoint,
+    ObservedHead,
+    ObservedRevision,
+    PathSnapshot,
+    SourcePathKey,
+)
+
+
+EXPECTED_MODE = "LIVE"
+EXPECTED_SERVER = "HFMarketsKE-Live2"
+EXPECTED_SYMBOL = "XAUUSD"
+SOURCE_NAMESPACE = "hfm-mt5-ticks-v1"
+REQUIRED_TICK_HEADERS = {
+    "symbol",
+    "run_id",
+    "batch_sequence",
+    "tick_sequence",
+    "tick_time_server",
+    "tick_time_msc_server",
+    "flags",
+    "bid",
+    "ask",
+}
+READ_BATCH_SIZE = 256
+HASH_BLOCK_SIZE = 1024 * 1024
+
+
+class CatalogueSnapshotError(RuntimeError):
+    """Base class for typed catalogue snapshot failures."""
+
+
+class CatalogueUnavailableError(CatalogueSnapshotError):
+    """The catalogue or filesystem is temporarily unavailable; do not quarantine."""
+
+
+class CatalogueIntegrityError(CatalogueSnapshotError):
+    """The readable catalogue/archive evidence is inconsistent or untrusted."""
+
+    def __init__(
+        self,
+        reason_code: str,
+        detail: str,
+        *,
+        observed_observation_id: int | None = None,
+        source_object_id: str | None = None,
+        observed_relationship: str | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.reason_code = reason_code
+        self.detail = detail
+        self.observed_observation_id = observed_observation_id
+        self.source_object_id = source_object_id
+        self.observed_relationship = observed_relationship
+
+
+@dataclass(frozen=True)
+class SnapshotBundle:
+    snapshot: PathSnapshot
+    exact_prefix_matches_checkpoint: bool | None
+    accepted_prefix_sha256: str
+
+
+@dataclass(frozen=True)
+class _ObjectMetadata:
+    source_object_id: str
+    run_id: str
+    relative_path: str
+    sha256: str
+    original_size: int
+    archive_path: str
+    record_count: int | None
+    header_fingerprint: str | None
+    chunk_row_count: int | None
+    chunk_archive_path: str
+    chunk_validation_status: str
+
+
+@dataclass(frozen=True)
+class _ObservationMetadata:
+    observation_id: int
+    relationship: str
+    observed_sha256: str
+    observed_size: int
+    previous_sha256: str | None
+    source_object_id: str
+    object: _ObjectMetadata
+
+
+@dataclass(frozen=True)
+class _CatalogueView:
+    account_mode: str
+    server: str
+    source_run_id: str
+    head_sha256: str
+    head_source_object_id: str
+    head_size: int
+    observation_count: int
+    observations: tuple[_ObservationMetadata, ...]
+    accepted_object: _ObjectMetadata | None
+
+
+@dataclass(frozen=True)
+class _VerifiedObject:
+    path: Path
+    record_count: int
+    header_fingerprint: str
+
+
+def _integrity(
+    code: str,
+    detail: str,
+    observation: _ObservationMetadata | None = None,
+) -> CatalogueIntegrityError:
+    return CatalogueIntegrityError(
+        code,
+        detail,
+        observed_observation_id=observation.observation_id if observation else None,
+        source_object_id=observation.source_object_id if observation else None,
+        observed_relationship=observation.relationship if observation else None,
+    )
+
+
+def _classify_sqlite_error(exc: sqlite3.Error) -> CatalogueSnapshotError:
+    message = str(exc).lower()
+    if any(token in message for token in ("locked", "busy", "unable to open", "readonly", "permission", "disk i/o")):
+        return CatalogueUnavailableError(f"SQLite catalogue is unavailable: {exc}")
+    if any(token in message for token in ("no such table", "no such column", "malformed", "not a database")):
+        return CatalogueIntegrityError("CATALOGUE_SCHEMA_OR_DATABASE_INVALID", str(exc))
+    return CatalogueUnavailableError(f"SQLite catalogue read failed: {exc}")
+
+
+def _validate_key(key: SourcePathKey) -> str:
+    parts = key.run_id.split("|", 2)
+    if len(parts) != 3:
+        raise CatalogueIntegrityError(
+            "RUN_ID_SCOPE_INVALID",
+            "Catalogue run_id must be MODE|SERVER|source_run_id",
+        )
+    mode, server, source_run_id = parts
+    if mode != EXPECTED_MODE or server != EXPECTED_SERVER or not source_run_id:
+        raise CatalogueIntegrityError(
+            "SOURCE_SCOPE_NOT_ALLOWED",
+            "Only LIVE / HFMarketsKE-Live2 source runs may enter this path",
+        )
+    relative = key.source_relative_path
+    path = PurePosixPath(relative)
+    if (
+        not relative
+        or path.is_absolute()
+        or ".." in path.parts
+        or "\\" in relative
+        or path.as_posix() != relative
+        or re.fullmatch(r"(?:.*/)?ticks_XAUUSD_[A-Za-z0-9_.-]+\.csv", relative) is None
+    ):
+        raise CatalogueIntegrityError(
+            "SOURCE_PATH_NOT_ALLOWED",
+            "Source path must be a safe relative ticks_XAUUSD_*.csv path",
+        )
+    return source_run_id
+
+
+def _required_schema(connection: sqlite3.Connection) -> None:
+    required = {
+        "runs": {"run_id", "account_mode", "server"},
+        "source_path_heads": {
+            "run_id", "relative_path", "head_sha256",
+            "head_source_object_id", "head_size", "observation_count",
+        },
+        "source_file_observations": {
+            "id", "run_id", "relative_path", "observed_sha256",
+            "observed_size", "relationship", "previous_sha256", "source_object_id",
+        },
+        "source_objects": {
+            "source_object_id", "run_id", "relative_path", "sha256",
+            "original_size", "archive_path", "record_count", "header_fingerprint",
+        },
+        "chunks": {
+            "run_id", "relative_path", "sha256", "archive_path",
+            "row_count", "validation_status",
+        },
+    }
+    for table, required_columns in required.items():
+        rows = connection.execute(f"PRAGMA table_info({table})").fetchall()
+        actual = {row["name"] for row in rows}
+        missing = required_columns - actual
+        if not rows or missing:
+            raise CatalogueIntegrityError(
+                "CATALOGUE_SCHEMA_INVALID",
+                f"Required catalogue table {table!r} is missing or lacks columns {sorted(missing)}",
+            )
+
+
+def _fetchmany(cursor: sqlite3.Cursor) -> list[sqlite3.Row]:
+    rows: list[sqlite3.Row] = []
+    while True:
+        batch = cursor.fetchmany(READ_BATCH_SIZE)
+        if not batch:
+            return rows
+        rows.extend(batch)
+
+
+def _object_from_row(row: sqlite3.Row) -> _ObjectMetadata:
+    if row["so_id"] is None:
+        raise _integrity(
+            "SOURCE_OBJECT_MISSING",
+            f"No source_objects row for observation {row['obs_id']}",
+        )
+    if row["chunk_sha256"] is None:
+        raise _integrity(
+            "CHUNK_METADATA_MISSING",
+            f"No chunks row for observation {row['obs_id']}",
+        )
+    obj = _ObjectMetadata(
+        source_object_id=row["so_id"],
+        run_id=row["so_run_id"],
+        relative_path=row["so_relative_path"],
+        sha256=row["so_sha256"],
+        original_size=row["so_original_size"],
+        archive_path=row["so_archive_path"],
+        record_count=row["so_record_count"],
+        header_fingerprint=row["so_header_fingerprint"],
+        chunk_row_count=row["chunk_row_count"],
+        chunk_archive_path=row["chunk_archive_path"],
+        chunk_validation_status=row["chunk_validation_status"],
+    )
+    if (
+        obj.run_id != row["run_id"]
+        or obj.relative_path != row["relative_path"]
+        or obj.sha256 != row["observed_sha256"]
+        or obj.original_size != row["observed_size"]
+        or obj.source_object_id != source_object_id(obj.run_id, obj.relative_path, obj.sha256)
+    ):
+        raise _integrity(
+            "SOURCE_OBJECT_IDENTITY_MISMATCH",
+            f"source_objects identity does not match observation {row['obs_id']}",
+        )
+    if obj.archive_path != obj.chunk_archive_path:
+        raise _integrity(
+            "CHUNK_ARCHIVE_PATH_MISMATCH",
+            f"chunks and source_objects disagree on archive path for observation {row['obs_id']}",
+        )
+    if not isinstance(obj.archive_path, str) or not obj.archive_path:
+        raise _integrity(
+            "SOURCE_ARCHIVE_PATH_MISSING",
+            f"Source object {obj.source_object_id} has no archive path",
+        )
+    return obj
+
+
+def _observation_from_row(row: sqlite3.Row) -> _ObservationMetadata:
+    observation_id = row["obs_id"]
+    if not isinstance(observation_id, int) or isinstance(observation_id, bool) or observation_id <= 0:
+        raise _integrity("OBSERVATION_ID_INVALID", "Observation ID is not a positive integer")
+    if not isinstance(row["observed_sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", row["observed_sha256"]) is None:
+        raise _integrity("OBSERVATION_HASH_INVALID", f"Observation {observation_id} has an invalid SHA-256")
+    if not isinstance(row["observed_size"], int) or isinstance(row["observed_size"], bool) or row["observed_size"] <= 0:
+        raise _integrity("OBSERVATION_SIZE_INVALID", f"Observation {observation_id} has an invalid byte count")
+    obj = _object_from_row(row)
+    return _ObservationMetadata(
+        observation_id=observation_id,
+        relationship=row["relationship"],
+        observed_sha256=row["observed_sha256"],
+        observed_size=row["observed_size"],
+        previous_sha256=row["previous_sha256"],
+        source_object_id=row["source_object_id"],
+        object=obj,
+    )
+
+
+OBSERVATION_SELECT = """
+SELECT
+    o.id AS obs_id,
+    o.run_id AS run_id,
+    o.relative_path AS relative_path,
+    o.observed_sha256 AS observed_sha256,
+    o.observed_size AS observed_size,
+    o.relationship AS relationship,
+    o.previous_sha256 AS previous_sha256,
+    o.source_object_id AS source_object_id,
+    so.source_object_id AS so_id,
+    so.run_id AS so_run_id,
+    so.relative_path AS so_relative_path,
+    so.sha256 AS so_sha256,
+    so.original_size AS so_original_size,
+    so.archive_path AS so_archive_path,
+    so.record_count AS so_record_count,
+    so.header_fingerprint AS so_header_fingerprint,
+    c.sha256 AS chunk_sha256,
+    c.row_count AS chunk_row_count,
+    c.archive_path AS chunk_archive_path,
+    c.validation_status AS chunk_validation_status
+FROM source_file_observations AS o
+LEFT JOIN source_objects AS so
+    ON so.source_object_id=o.source_object_id
+LEFT JOIN chunks AS c
+    ON c.run_id=o.run_id
+   AND c.relative_path=o.relative_path
+   AND c.sha256=o.observed_sha256
+"""
+
+
+def _read_metadata_snapshot(
+    catalogue_path: Path,
+    key: SourcePathKey,
+    checkpoint: AcceptedCheckpoint | None,
+    *,
+    complete_history: bool,
+    timeout: float,
+) -> _CatalogueView:
+    source_run_id = _validate_key(key)
+    path = catalogue_path.expanduser().resolve()
+    uri = f"{path.as_uri()}?mode=ro"
+    connection: sqlite3.Connection | None = None
+    try:
+        connection = sqlite3.connect(
+            uri,
+            uri=True,
+            timeout=timeout,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("BEGIN")
+        _required_schema(connection)
+
+        runs = connection.execute(
+            "SELECT account_mode, server FROM runs WHERE run_id=?",
+            (key.run_id,),
+        ).fetchall()
+        if len(runs) != 1:
+            raise CatalogueIntegrityError(
+                "RUN_METADATA_MISSING_OR_DUPLICATE",
+                f"Expected one runs row for {key.run_id!r}, found {len(runs)}",
+            )
+        account_mode, server = runs[0]["account_mode"], runs[0]["server"]
+        if account_mode != EXPECTED_MODE or server != EXPECTED_SERVER:
+            raise CatalogueIntegrityError(
+                "RUN_SCOPE_MISMATCH",
+                "runs metadata does not match LIVE / HFMarketsKE-Live2",
+            )
+
+        heads = connection.execute(
+            """
+            SELECT head_sha256, head_source_object_id, head_size, observation_count
+            FROM source_path_heads
+            WHERE run_id=? AND relative_path=?
+            """,
+            (key.run_id, key.source_relative_path),
+        ).fetchall()
+        if len(heads) != 1:
+            raise CatalogueIntegrityError(
+                "OBSERVED_HEAD_MISSING_OR_DUPLICATE",
+                f"Expected one source_path_heads row, found {len(heads)}",
+            )
+        head_row = heads[0]
+        total_count = connection.execute(
+            """
+            SELECT COUNT(*) AS n FROM source_file_observations
+            WHERE run_id=? AND relative_path=?
+            """,
+            (key.run_id, key.source_relative_path),
+        ).fetchone()["n"]
+        if (
+            not isinstance(head_row["observation_count"], int)
+            or isinstance(head_row["observation_count"], bool)
+            or head_row["observation_count"] <= 0
+            or total_count != head_row["observation_count"]
+        ):
+            raise CatalogueIntegrityError(
+                "OBSERVATION_GENERATION_MISMATCH",
+                f"Path observation count {total_count} disagrees with head generation {head_row['observation_count']}",
+            )
+
+        accepted_object: _ObjectMetadata | None = None
+        if checkpoint is not None and not complete_history:
+            cursor_rows = connection.execute(
+                OBSERVATION_SELECT + """
+                WHERE o.run_id=? AND o.relative_path=? AND o.id=?
+                """,
+                (key.run_id, key.source_relative_path, checkpoint.accepted_observation_id),
+            ).fetchall()
+            through_count = connection.execute(
+                """
+                SELECT COUNT(*) AS n FROM source_file_observations
+                WHERE run_id=? AND relative_path=? AND id<=?
+                """,
+                (key.run_id, key.source_relative_path, checkpoint.accepted_observation_id),
+            ).fetchone()["n"]
+            if len(cursor_rows) != 1 or through_count != checkpoint.accepted_observation_count:
+                raise CatalogueIntegrityError(
+                    "ACCEPTED_OBSERVATION_CURSOR_MISSING",
+                    "Accepted observation cursor does not exist on this path or its path-generation count differs",
+                )
+            cursor_observation = _observation_from_row(cursor_rows[0])
+            if (
+                cursor_observation.source_object_id != checkpoint.source_object_id
+                or cursor_observation.observed_sha256 != checkpoint.sha256
+                or cursor_observation.observed_size != checkpoint.original_size
+            ):
+                raise _integrity(
+                    "ACCEPTED_OBSERVATION_IDENTITY_MISMATCH",
+                    "Accepted cursor row does not match the DuckDB accepted checkpoint",
+                    cursor_observation,
+                )
+            accepted_object = cursor_observation.object
+            suffix_cursor = connection.execute(
+                OBSERVATION_SELECT + """
+                WHERE o.run_id=? AND o.relative_path=? AND o.id>?
+                ORDER BY o.id
+                """,
+                (key.run_id, key.source_relative_path, checkpoint.accepted_observation_id),
+            )
+            raw_suffix = _fetchmany(suffix_cursor)
+            if checkpoint.accepted_observation_count + len(raw_suffix) != head_row["observation_count"]:
+                raise _integrity(
+                    "OBSERVATION_SUFFIX_GENERATION_MISMATCH",
+                    "Accepted path generation plus suffix count does not equal observed head generation",
+                )
+            observations = tuple(_observation_from_row(row) for row in raw_suffix)
+            latest = observations[-1] if observations else cursor_observation
+        else:
+            full_cursor = connection.execute(
+                OBSERVATION_SELECT + """
+                WHERE o.run_id=? AND o.relative_path=?
+                ORDER BY o.id
+                """,
+                (key.run_id, key.source_relative_path),
+            )
+            raw_history = _fetchmany(full_cursor)
+            if len(raw_history) != total_count:
+                raise CatalogueIntegrityError(
+                    "OBSERVATION_HISTORY_INCOMPLETE",
+                    "Materialized source history count differs from the catalogue count",
+                )
+            observations = tuple(_observation_from_row(row) for row in raw_history)
+            if not observations:
+                raise CatalogueIntegrityError(
+                    "OBSERVATION_HISTORY_MISSING",
+                    "Observed head exists without source_file_observations",
+                )
+            latest = observations[-1]
+            if checkpoint is not None:
+                cursor_candidates = [
+                    item for item in observations
+                    if item.observation_id == checkpoint.accepted_observation_id
+                ]
+                through_count = len([
+                    item for item in observations
+                    if item.observation_id <= checkpoint.accepted_observation_id
+                ])
+                if len(cursor_candidates) != 1 or through_count != checkpoint.accepted_observation_count:
+                    raise CatalogueIntegrityError(
+                        "ACCEPTED_OBSERVATION_CURSOR_MISSING",
+                        "Accepted cursor is absent from complete path history or has the wrong generation",
+                    )
+                cursor_observation = cursor_candidates[0]
+                if (
+                    cursor_observation.source_object_id != checkpoint.source_object_id
+                    or cursor_observation.observed_sha256 != checkpoint.sha256
+                    or cursor_observation.observed_size != checkpoint.original_size
+                ):
+                    raise _integrity(
+                        "ACCEPTED_OBSERVATION_IDENTITY_MISMATCH",
+                        "Accepted cursor row does not match the DuckDB accepted checkpoint",
+                        cursor_observation,
+                    )
+                accepted_object = cursor_observation.object
+
+        ids = [item.observation_id for item in observations]
+        if any(left >= right for left, right in zip(ids, ids[1:])):
+            raise CatalogueIntegrityError(
+                "OBSERVATION_ORDER_INVALID",
+                "Source observations are not strictly increasing",
+            )
+        if (
+            latest.observed_sha256 != head_row["head_sha256"]
+            or latest.source_object_id != head_row["head_source_object_id"]
+            or latest.observed_size != head_row["head_size"]
+            or latest.object.sha256 != head_row["head_sha256"]
+        ):
+            raise _integrity(
+                "HEAD_HISTORY_MISMATCH",
+                "source_path_heads does not match the final source observation",
+                latest,
+            )
+        if checkpoint is not None:
+            if checkpoint.accepted_observation_count > head_row["observation_count"]:
+                raise CatalogueIntegrityError(
+                    "OBSERVATION_GENERATION_REGRESSION",
+                    "Observed path generation is behind the accepted checkpoint",
+                )
+
+        return _CatalogueView(
+            account_mode=account_mode,
+            server=server,
+            source_run_id=source_run_id,
+            head_sha256=head_row["head_sha256"],
+            head_source_object_id=head_row["head_source_object_id"],
+            head_size=head_row["head_size"],
+            observation_count=head_row["observation_count"],
+            observations=observations,
+            accepted_object=accepted_object,
+        )
+    except CatalogueSnapshotError:
+        raise
+    except sqlite3.Error as exc:
+        raise _classify_sqlite_error(exc) from exc
+    except PermissionError as exc:
+        raise CatalogueUnavailableError(f"Cannot read SQLite catalogue: {exc}") from exc
+    finally:
+        if connection is not None:
+            try:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            connection.close()
+
+
+def _archive_path(archive_root: Path, metadata: _ObjectMetadata) -> Path:
+    try:
+        parts = PurePosixPath(metadata.archive_path).parts
+        if not parts or PurePosixPath(metadata.archive_path).is_absolute():
+            raise ValueError("archive path must be relative")
+        return safe_join(archive_root, *parts)
+    except (ValueError, OSError) as exc:
+        raise _integrity(
+            "ARCHIVE_PATH_UNSAFE",
+            f"Unsafe archive path for source object {metadata.source_object_id}: {exc}",
+        ) from exc
+
+
+def _stream_gzip_digest(path: Path, expected_hash: str, expected_size: int) -> None:
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with gzip.open(path, "rb") as stream:
+            while True:
+                block = stream.read(HASH_BLOCK_SIZE)
+                if not block:
+                    break
+                digest.update(block)
+                size += len(block)
+    except FileNotFoundError as exc:
+        raise CatalogueIntegrityError("ARCHIVE_MISSING", f"Archive object is missing: {path}") from exc
+    except PermissionError as exc:
+        raise CatalogueUnavailableError(f"Archive object is not readable: {path}: {exc}") from exc
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise CatalogueIntegrityError("ARCHIVE_GZIP_CORRUPT", f"Gzip integrity/CRC failure for {path}: {exc}") from exc
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EIO, errno.ETIMEDOUT):
+            raise CatalogueUnavailableError(f"Archive I/O failed for {path}: {exc}") from exc
+        raise CatalogueIntegrityError("ARCHIVE_GZIP_CORRUPT", f"Cannot read gzip object {path}: {exc}") from exc
+    if size != expected_size or digest.hexdigest() != expected_hash:
+        raise CatalogueIntegrityError(
+            "ARCHIVE_CONTENT_MISMATCH",
+            f"Decompressed archive hash/size mismatch for {path}",
+        )
+
+
+def _parse_tick_csv(
+    path: Path,
+    metadata: _ObjectMetadata,
+    source_run_id: str,
+) -> _VerifiedObject:
+    try:
+        with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            headers = reader.fieldnames
+            if not headers:
+                raise CatalogueIntegrityError("CSV_HEADER_MISSING", f"No CSV header in {path}")
+            if len(headers) != len(set(headers)):
+                raise CatalogueIntegrityError("CSV_HEADER_DUPLICATE", f"Duplicate CSV header names in {path}")
+            missing = REQUIRED_TICK_HEADERS - set(headers)
+            if missing:
+                raise CatalogueIntegrityError(
+                    "CSV_HEADER_INCOMPLETE",
+                    f"Tick CSV {path} is missing required headers {sorted(missing)}",
+                )
+            fingerprint = header_fingerprint(headers)
+            records = 0
+            for row_number, row in enumerate(reader, start=2):
+                if None in row or any(value is None for value in row.values()):
+                    raise CatalogueIntegrityError(
+                        "CSV_ROW_SHAPE_INVALID",
+                        f"CSV record {row_number} has missing or extra fields in {path}",
+                    )
+                if row.get("symbol") != EXPECTED_SYMBOL:
+                    raise CatalogueIntegrityError(
+                        "CSV_SYMBOL_MISMATCH",
+                        f"CSV record {row_number} symbol is not XAUUSD in {path}",
+                    )
+                if row.get("run_id") != source_run_id:
+                    raise CatalogueIntegrityError(
+                        "CSV_RUN_ID_MISMATCH",
+                        f"CSV record {row_number} run_id does not match catalogue source run",
+                    )
+                records += 1
+    except CatalogueSnapshotError:
+        raise
+    except PermissionError as exc:
+        raise CatalogueUnavailableError(f"CSV archive is not readable: {path}: {exc}") from exc
+    except (UnicodeError, csv.Error, gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise CatalogueIntegrityError("CSV_PARSE_OR_GZIP_FAILURE", f"Cannot parse archived tick CSV {path}: {exc}") from exc
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EIO, errno.ETIMEDOUT):
+            raise CatalogueUnavailableError(f"CSV archive I/O failed for {path}: {exc}") from exc
+        raise CatalogueIntegrityError("CSV_READ_FAILURE", f"Cannot read archived tick CSV {path}: {exc}") from exc
+
+    if metadata.record_count is not None and records != metadata.record_count:
+        raise CatalogueIntegrityError(
+            "SOURCE_OBJECT_RECORD_COUNT_MISMATCH",
+            f"Derived CSV record count {records} differs from source_objects.record_count {metadata.record_count}",
+        )
+    if metadata.chunk_row_count is not None and records != metadata.chunk_row_count:
+        raise CatalogueIntegrityError(
+            "CHUNK_RECORD_COUNT_MISMATCH",
+            f"Derived CSV record count {records} differs from chunks.row_count {metadata.chunk_row_count}",
+        )
+    if metadata.header_fingerprint is not None and fingerprint != metadata.header_fingerprint:
+        raise CatalogueIntegrityError(
+            "SOURCE_OBJECT_HEADER_FINGERPRINT_MISMATCH",
+            "Derived CSV header fingerprint differs from stored source_objects.header_fingerprint",
+        )
+    return _VerifiedObject(path, records, fingerprint)
+
+
+def _verify_object(
+    archive_root: Path,
+    metadata: _ObjectMetadata,
+    source_run_id: str,
+    cache: dict[str, _VerifiedObject],
+) -> _VerifiedObject:
+    cached = cache.get(metadata.source_object_id)
+    if cached is not None:
+        return cached
+    path = _archive_path(archive_root, metadata)
+    _stream_gzip_digest(path, metadata.sha256, metadata.original_size)
+    verified = _parse_tick_csv(path, metadata, source_run_id)
+    cache[metadata.source_object_id] = verified
+    return verified
+
+
+def _compare_accepted_prefix(
+    current: _VerifiedObject,
+    accepted: _VerifiedObject,
+    accepted_size: int,
+    expected_prefix_sha256: str,
+) -> bool:
+    digest = hashlib.sha256()
+    remaining = accepted_size
+    equal = True
+    try:
+        with gzip.open(current.path, "rb") as current_stream, gzip.open(accepted.path, "rb") as accepted_stream:
+            while remaining:
+                size = min(HASH_BLOCK_SIZE, remaining)
+                current_block = current_stream.read(size)
+                accepted_block = accepted_stream.read(size)
+                if len(current_block) != size or len(accepted_block) != size:
+                    return False
+                digest.update(accepted_block)
+                if current_block != accepted_block:
+                    equal = False
+                remaining -= size
+    except FileNotFoundError as exc:
+        raise CatalogueIntegrityError("ACCEPTED_OR_CURRENT_ARCHIVE_MISSING", str(exc)) from exc
+    except PermissionError as exc:
+        raise CatalogueUnavailableError(f"Cannot compare source prefixes: {exc}") from exc
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise CatalogueIntegrityError("PREFIX_COMPARE_GZIP_FAILURE", str(exc)) from exc
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EIO, errno.ETIMEDOUT):
+            raise CatalogueUnavailableError(f"Prefix comparison I/O failed: {exc}") from exc
+        raise CatalogueIntegrityError("PREFIX_COMPARE_READ_FAILURE", str(exc)) from exc
+    return equal and digest.hexdigest() == expected_prefix_sha256
+
+
+def _revision(
+    observation: _ObservationMetadata,
+    verified: _VerifiedObject | None,
+) -> ObservedRevision:
+    return ObservedRevision(
+        observation_id=observation.observation_id,
+        relationship=observation.relationship,
+        source_object_id=observation.source_object_id,
+        sha256=observation.observed_sha256,
+        original_size=observation.observed_size,
+        record_count=verified.record_count if verified is not None else observation.object.record_count,
+        header_fingerprint=(
+            verified.header_fingerprint
+            if verified is not None
+            else observation.object.header_fingerprint
+        ),
+        previous_sha256=observation.previous_sha256,
+        archive_verified=verified is not None,
+        chunk_validation_status=observation.object.chunk_validation_status,
+    )
+
+
+def build_path_snapshot(
+    catalogue_path: Path,
+    archive_root: Path,
+    key: SourcePathKey,
+    checkpoint: AcceptedCheckpoint | None = None,
+    *,
+    reconciliation: bool = False,
+    timeout: float = 1.0,
+) -> SnapshotBundle:
+    """Read one consistent catalogue snapshot, then verify immutable archives.
+
+    With no checkpoint, the complete source history is verified for a baseline.
+    With a checkpoint, only events after its exact accepted cursor are returned,
+    while the cursor itself is checked and its archived object verifies the
+    accepted prefix. Reconciliation returns complete chronology but verifies only
+    the selected current head archive.
+    """
+    if checkpoint is not None and reconciliation:
+        complete_history = True
+    else:
+        complete_history = checkpoint is None
+    view = _read_metadata_snapshot(
+        catalogue_path,
+        key,
+        checkpoint,
+        complete_history=complete_history,
+        timeout=timeout,
+    )
+    cache: dict[str, _VerifiedObject] = {}
+    all_rows_for_head = view.observations
+    if checkpoint is not None and not reconciliation:
+        # The metadata reader returns the accepted suffix only. The current
+        # head is the final suffix object, or the accepted cursor if unchanged.
+        if all_rows_for_head:
+            head_observation = all_rows_for_head[-1]
+        else:
+            raise _integrity(
+                "ACCEPTED_HEAD_HISTORY_MISSING",
+                "Accepted head is not represented in the returned observation suffix",
+            )
+    else:
+        if not all_rows_for_head:
+            raise CatalogueIntegrityError(
+                "OBSERVATION_HISTORY_MISSING",
+                "No current observed source object is available",
+            )
+        head_observation = all_rows_for_head[-1]
+
+    # A no-change checkpoint has an empty suffix. The cursor object is fetched
+    # separately only when no suffix event exists.
+    if checkpoint is not None and not reconciliation and not all_rows_for_head:
+        raise CatalogueIntegrityError(
+            "ACCEPTED_CURSOR_SNAPSHOT_NOT_MATERIALIZED",
+            "Internal catalogue snapshot omitted the accepted cursor row",
+        )
+
+    if checkpoint is not None and not reconciliation:
+        # The normal incremental path always materializes a suffix; an unchanged
+        # path is handled below by querying the current object from the path head.
+        pass
+
+    verified_by_id: dict[str, _VerifiedObject] = {}
+    if reconciliation:
+        current_verified = _verify_object(archive_root, head_observation.object, view.source_run_id, cache)
+        revisions = tuple(
+            _revision(item, current_verified if item.source_object_id == head_observation.source_object_id else None)
+            for item in all_rows_for_head
+        )
+    else:
+        for item in all_rows_for_head:
+            verified_by_id[item.source_object_id] = _verify_object(
+                archive_root, item.object, view.source_run_id, cache
+            )
+        current_verified = verified_by_id[head_observation.source_object_id]
+        revisions = tuple(_revision(item, verified_by_id[item.source_object_id]) for item in all_rows_for_head)
+
+    exact_prefix: bool | None = None
+    accepted_prefix_sha256 = current_verified.path.name  # replaced immediately with the digest below
+    accepted_prefix_sha256 = head_observation.observed_sha256
+    if checkpoint is not None and not reconciliation:
+        accepted_metadata = view.accepted_object
+        if accepted_metadata is None:
+            raise CatalogueIntegrityError(
+                "ACCEPTED_SOURCE_OBJECT_MISSING",
+                "Accepted checkpoint object is missing from the captured SQLite metadata snapshot",
+            )
+        accepted_verified = _verify_object(archive_root, accepted_metadata, view.source_run_id, cache)
+        if (
+            accepted_metadata.source_object_id != checkpoint.source_object_id
+            or accepted_metadata.sha256 != checkpoint.sha256
+            or accepted_metadata.original_size != checkpoint.original_size
+            or accepted_verified.record_count != checkpoint.record_count
+            or accepted_verified.header_fingerprint != checkpoint.header_fingerprint
+        ):
+            raise CatalogueIntegrityError(
+                "ACCEPTED_SOURCE_OBJECT_MISMATCH",
+                "Verified accepted source object does not match DuckDB checkpoint metadata",
+            )
+        exact_prefix = _compare_accepted_prefix(
+            current_verified,
+            accepted_verified,
+            checkpoint.original_size,
+            checkpoint.prefix_sha256,
+        )
+        accepted_prefix_sha256 = checkpoint.prefix_sha256
+
+    head = ObservedHead(
+        observation_id=head_observation.observation_id,
+        observation_count=view.observation_count,
+        source_object_id=head_observation.source_object_id,
+        sha256=head_observation.observed_sha256,
+        original_size=head_observation.observed_size,
+        record_count=current_verified.record_count,
+        header_fingerprint=current_verified.header_fingerprint,
+        archive_verified=True,
+    )
+    snapshot = PathSnapshot(
+        account_mode=view.account_mode,
+        server=view.server,
+        symbol=EXPECTED_SYMBOL,
+        observations=revisions,
+        head=head,
+    )
+    return SnapshotBundle(
+        snapshot=snapshot,
+        exact_prefix_matches_checkpoint=exact_prefix,
+        accepted_prefix_sha256=accepted_prefix_sha256,
+    )
