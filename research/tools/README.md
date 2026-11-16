@@ -85,6 +85,8 @@ The harness compares SQLite `executemany`, DuckDB Python Appender and DuckDB nat
 
 The source-to-store numbers include parsing and conversion where applicable; native DuckDB CSV parsing is an end-to-end ingestion path, not a pure engine-speed measurement. The benchmark uses temporary databases under the home directory and deletes them at exit. It does not create `research.duckdb`, modify raw CSVs, write benchmark logs/results, or touch the active MT5 collector. Performance acceptance remains a human architecture review after the output is examined.
 
+Validation observed on 2026-11-16: the DuckDB 2.0.0 self-test passed 16 checks and the complete Python test suite passed 75 tests. The full three-repeat host benchmark remains unrun; performance acceptance is pending.
+
 Run the comparator/API integration self-test first:
 
 ```bash
