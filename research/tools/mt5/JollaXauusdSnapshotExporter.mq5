@@ -760,7 +760,14 @@ bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
    manifest+=",\"account_environment\":"+JQ(g_account_mode);
    manifest+=",\"server\":"+JQ(g_server);
    manifest+=",\"symbol\":\"XAUUSD\"";
+   string payload_digest=Sha256Text(payload);
+   if(StringLen(payload_digest)!=64)
+   {
+      PrintFormat("EXPORTER_PAYLOAD_HASH_FAILED id=%s",snapshot_id);
+      return false;
+   }
    manifest+=",\"contract_fingerprint\":"+JQ(g_spec_fingerprint);
+   manifest+=",\"payload_sha256\":"+JQ(payload_digest);
    manifest+=",\"created_at\":"+JQ(IsoTime(server_now));
    manifest+="}";
 
@@ -773,6 +780,34 @@ bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
 
    PrintFormat("SNAPSHOT_READY id=%s bytes=%I64d manifest_bytes=%I64d",
                snapshot_id,actual_payload_bytes,manifest_bytes);
+   return true;
+}
+
+bool DeletePendingSnapshotFiles(const string snapshot_id)
+{
+   string payload_path=g_pending_dir+"\\"+snapshot_id+".pending.json";
+   string ready_path=g_pending_dir+"\\"+snapshot_id+".ready.json";
+
+   if(FileIsExist(ready_path,FILE_COMMON))
+   {
+      ResetLastError();
+      if(!FileDelete(ready_path,FILE_COMMON))
+      {
+         PrintFormat("EXPORTER_ORPHAN_READY_DELETE_FAILED id=%s error=%d",
+                     snapshot_id,GetLastError());
+         return false;
+      }
+   }
+   if(FileIsExist(payload_path,FILE_COMMON))
+   {
+      ResetLastError();
+      if(!FileDelete(payload_path,FILE_COMMON))
+      {
+         PrintFormat("EXPORTER_ORPHAN_PAYLOAD_DELETE_FAILED id=%s error=%d",
+                     snapshot_id,GetLastError());
+         return false;
+      }
+   }
    return true;
 }
 
@@ -1062,8 +1097,20 @@ void OnTimer()
    if(current_m15_open>g_last_seen_m15_open)
    {
       if(g_pending_m15_open>0)
+      {
+         if(g_cached_snapshot_id!="")
+         {
+            if(!DeletePendingSnapshotFiles(g_cached_snapshot_id))
+               return;
+            PrintFormat("SNAPSHOT_PENDING_HANDOFF_ABANDONED id=%s",
+                        g_cached_snapshot_id);
+            g_cached_snapshot_id="";
+            g_cached_snapshot_payload="";
+            g_cached_snapshot_server_time=0;
+         }
          PrintFormat("SNAPSHOT_BOUNDARY_SUPERSEDED old=%s new=%s",
                      ServerTime(g_pending_m15_open),ServerTime(current_m15_open));
+      }
       g_last_seen_m15_open=current_m15_open;
       g_pending_m15_open=current_m15_open;
       g_pending_attempts=0;
