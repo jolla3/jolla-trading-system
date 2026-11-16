@@ -382,6 +382,19 @@ class SnapshotPublisherTests(unittest.TestCase):
         self.assertEqual(results, [])
         self.assertTrue(any("exact pending basename" in error for error in errors))
 
+    def test_nonstandard_json_nan_and_infinity_are_rejected(self) -> None:
+        for raw in (b'{"value":NaN}', b'{"value":Infinity}', b'{"value":-Infinity}'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(publisher.HandoffError):
+                    publisher._decode_json(raw, "snapshot payload")
+
+    def test_published_destination_directory_is_rejected(self) -> None:
+        destination = self.published / f"{SNAPSHOT_ID}.json"
+        destination.mkdir()
+
+        with self.assertRaises(publisher.HandoffError):
+            publisher._atomic_publish(b"{}", publisher.sha256_bytes(b"{}"), destination)
+
     def test_duplicate_json_keys_are_rejected(self) -> None:
         raw = b'{"schema_version":"xauusd.market-state.v1","schema_version":"other"}'
         self.write_handoff(raw_override=raw)
