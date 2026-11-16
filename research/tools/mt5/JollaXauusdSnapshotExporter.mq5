@@ -575,7 +575,7 @@ string BuildClockJson(const datetime server_now,const datetime gmt_now,
    return result;
 }
 
-string BuildQuoteJson(const MqlTick &tick,const long age_ms,
+string BuildQuoteJson(const MqlTick &tick,const datetime server_now,const long age_ms,
                       const double spread_price,
                       const double spread_points,const int digits,
                       const long offset_seconds)
@@ -681,7 +681,7 @@ string BuildSnapshotJson(const string snapshot_id,
    root+=",\"decision_scope\":{\"kind\":\"entry\",\"symbol\":\"XAUUSD\",\"horizon\":\"M15\",\"position_ref\":null}";
    root+=",\"instrument\":"+BuildInstrumentJson(server_now);
    root+=",\"clock\":"+BuildClockJson(server_now,gmt_now,local_now);
-   root+=",\"quote\":"+BuildQuoteJson(quote_tick,quote_age_ms,
+   root+=",\"quote\":"+BuildQuoteJson(quote_tick,server_now,quote_age_ms,
                                         spread_price,spread_points,digits,offset_seconds);
    root+=",\"bars\":"+bars;
    root+=",\"ticks\":"+tick_json;
