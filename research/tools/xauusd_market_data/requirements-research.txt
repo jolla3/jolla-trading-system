@@ -1,0 +1,6 @@
+# Shared environment for the complete XAUUSD research Python toolchain.
+# Keep the publisher's standalone requirements file for minimal installations.
+-r requirements-snapshot-publisher.txt
+
+# Pinned because this is the selected normalized analytical-store engine.
+duckdb==2.0.0
