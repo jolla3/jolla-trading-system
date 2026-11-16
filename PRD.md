@@ -1,11 +1,11 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Proposed product baseline; implementation is blocked on the V29 forensic audit and architecture review.  
-**Version:** 0.2  
+**Status:** Proposed product baseline. The first engineering deliverable is a read-only Gold Market Research Workbench; automated trading remains blocked by separate authorization and execution gates.  
+**Version:** 0.3  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
-**Last updated:** 2026-11-14
+**Last updated:** 2026-11-16
 
 
 ## 1. Product definition
@@ -27,13 +27,13 @@ The AI may originate a trade idea directly from validated market-state evidence.
 
 The AI has no direct MT5 order API, shell, arbitrary code or unrestricted account authority. The trusted execution boundary validates every proposal against current broker and account state. It must not silently reverse direction, add to exposure, widen the AI thesis or manufacture a different trade.
 
-This is a research and engineering product. No strategy, model or architecture is assumed profitable.
+This is a research and engineering product. No strategy, model or architecture is assumed profitable. The first implementation deliverable is a read-only Gold Market Research Workbench that makes raw HFM MT5 observations traceable, validated, queryable and suitable for descriptive research before any AI decision or order-execution capability is built.
 
 ## 2. Product and intended operator
 
 ### Product
 
-A standalone trading service integrated with MT5. It has its own model release identity, decision schema, market/event data, policy configuration, trade journal, replay datasets and evaluation records. It is independent of the general-purpose JARVIS/Mission Control runtime.
+A standalone local-first MT5 research and trading system, independent of the general-purpose JARVIS/Mission Control runtime. Its first usable subsystem is the Gold Market Research Workbench: read-only capture validation, raw-data preservation, normalized research storage and descriptive reporting. The eventual AI trading service adds model release identity, decision schemas, policy configuration, decision journals, replay datasets and evaluation records on top of that evidence foundation. The workbench does not itself issue trade recommendations or broker commands.
 
 ### Intended operator
 
@@ -102,6 +102,41 @@ The operator needs to:
 - Separate numerical prediction or classification models only if they demonstrate incremental value over the AI baseline.
 - Optional additional AI roles only when a measured need justifies the latency, compute and complexity.
 - A separately reviewed live-account capability. It is not part of the initial release and must not be exposed as a hidden switch.
+
+
+### 5.3 First deliverable — Gold Market Research Workbench
+
+**Purpose:** turn broker-provided gold observations into a traceable local research dataset and reproducible descriptive reports. This is the first implementation milestone, not a trading strategy or a model-training milestone.
+
+**Intended operator:** the solo project operator developing and validating the Jolla AI Trading System. The workbench is local-first, single-user and operated from the existing Ubuntu/MT5 environment.
+
+**Initial instruments and data boundaries:**
+
+- Start with the exact HFM symbols XAUUSD and XAUUSD247. Treat them as separate broker instruments and separate datasets; the 24/7 label does not establish economic equivalence with standard XAUUSD.
+- Keep LIVE and DEMO data separate. Dataset identity includes broker/company, account environment, server, exact symbol and the observed contract-specification version. Do not merge LIVE with DEMO, or XAUUSD with XAUUSD247, during ingestion or analysis.
+- Preserve the broker/server timestamps and the original source fields. UTC normalization is additional metadata, not a replacement for the source time.
+- The existing read-only MQL5 collector is the observation producer. Its configured symbol allowlist, not the chart symbol, determines which instruments it collects.
+- Collect only the streams actually emitted by the collector and validated against its schema: tick records, quote snapshots, historical and forming bars for M1/M5/M15/H1/H4, poll metrics, clock samples, session observations, symbol specifications, manifest metadata and collector events. Do not promise fields that the source schema does not provide.
+
+**First research outputs:**
+
+1. A run-integrity report covering identity, status, file hashes, encodings, headers, row validation, tick continuity and poll-metric-to-persisted-row reconciliation.
+2. A separate coverage report showing observed periods, scheduled-session coverage, no-quote intervals, missing bars and collection interruptions. A structurally valid file is not proof of complete market coverage.
+3. A descriptive market report covering tick frequency/inter-arrival, quote freshness, bid/ask spread, mid-price changes, volatility/range summaries, timeframe bar coverage and session comparisons.
+4. Versioned derived datasets and reproducible report manifests that identify their input run/file hashes and calculation version.
+
+**Initial collection target:** approximately four calendar weeks of LIVE XAUUSD observations beginning 2026-11-16, reviewed at the end of the period. Four weeks is a review point, not a guarantee of adequate sample size or market-regime coverage. Scheduled closures, missing sessions and data-quality failures must be accounted for explicitly. Continue collection beyond the review point if coverage is inadequate.
+
+**Authorization boundary:**
+
+- Research authorization permits read-only LIVE or DEMO market-data collection when the collector has no broker order/position-modification path and terminal automated trading is disabled.
+- A LIVE account being the data source does not grant LIVE execution authority. The account may report that broker trading is allowed; that is distinct from the application's research authorization.
+- The collector must never submit, modify or close orders or positions. No OrderSend/CTrade execution path, trade coordinator or account-risk reservation system is part of this workbench.
+- The operator reports that MT5 Algo Trading is OFF during the current LIVE capture. The run manifest nevertheless records terminal_trade_allowed=true. This telemetry disagreement must be explained by source/property audit before the permission field can be trusted. Keep Algo Trading disabled; do not treat the manifest value as proof of the current UI state.
+
+**Out of scope for this first deliverable:** AI trade decisions, execution, profitability claims, predictive signals, model training, online learning, multi-agent orchestration, cloud services, SaaS, multi-user access and a dashboard. Start with CLI validation and machine-readable/Markdown reports. Add charts after metric definitions and data-quality semantics are stable.
+
+**Acceptance boundary:** the workbench may establish that a run is structurally valid and that recorded persistence reconciles. It must separately report coverage and representativeness; it must not promote a run to “research-ready” solely because CSV validation passed.
 
 
 ## 6. AI decision responsibilities
@@ -248,7 +283,7 @@ Similarity retrieval may be considered later only when the journal is reliable a
 ## 10. Non-goals and explicit constraints
 
 - No promise or target claim of guaranteed profit, a specific win rate or recovery of previous losses.
-- No live-account trading in the initial product.
+- No live-account trading in the initial product. Read-only LIVE market-data collection is permitted under Research authorization, but it grants no order or position-modification authority.
 - No requirement for paid inference or cloud AI to operate the initial system.
 - No LLM call on every tick and no LLM inference inside MT5 OnTick().
 - No mandatory deterministic setup candidate before the AI may form a thesis.
@@ -278,6 +313,12 @@ Profitability is not required to test the demo execution pipeline. Demo executio
 Live authorization is separate. It requires positive, statistically credible out-of-sample economic evidence after realistic costs, chronological holdout integrity, adequate sample size, drawdown/tail-risk analysis, robustness across relevant conditions, operational reliability and explicit human approval. Acceptance thresholds are declared before evaluating the sealed final holdout.
 
 ### Engineering delivery phases
+
+#### Phase 0A — Gold Market Research Workbench (read-only)
+
+Establish the gold data contract, reconcile the collector and ingestor source provenance, preserve completed raw runs, validate schemas and tick continuity, implement idempotent local ingestion, and produce coverage/descriptive reports. Use the completed DEMO XAUUSD247 capture as the first frozen engineering fixture. The LIVE XAUUSD capture may continue independently; do not restart or modify it to develop the workbench.
+
+**Exit condition:** a frozen run can be validated, archived without mutation, imported idempotently, queried by environment/server/symbol/time range, and reported with separate structural-integrity and temporal-coverage results. The source/permission telemetry discrepancy is documented and resolved before the collector's LIVE safety status is signed off. No trade execution capability is present.
 
 #### Phase 0 — Preserve and audit V29 (read-only)
 
@@ -340,6 +381,26 @@ It must demonstrate:
 
 A valid response schema is necessary but not sufficient for demo authorization. Positive economic performance is not required for the demo execution-safety test; it is required, with predeclared statistical and risk criteria, before live authorization is considered.
 
+### 12.1 Gold Market Research Workbench acceptance criteria
+
+The first workbench milestone is accepted only when all of the following are evidenced:
+
+- A run is identified by a unique run ID, account environment, broker/company, server, exact configured symbols, collector version, terminal build, configuration identity and start/stop state.
+- Raw capture files are preserved byte-for-byte outside Git. Each archived file has a SHA-256 digest, byte size, encoding, schema identity and row count.
+- UTF-8 and explicit headers are required. Encoding is not guessed from row contents, and a data row is never silently treated as a header.
+- A final run import requires a stopped/finalized run. Active-file ingestion is not supported until the collector implements an explicit safe file-rotation/closed-segment contract.
+- CSV schema and row validation, tick continuity/batch validation, poll-error review and persisted-row reconciliation are reproducible.
+- Re-importing the same source-file hash is idempotent. A changed file at an already-seen run/path is detected as a conflict; it is not silently overwritten or double-counted.
+- LIVE/DEMO, server and exact symbol identities remain isolated in all storage keys, queries and reports.
+- Time conversion preserves original broker time and records the offset/quality evidence used for UTC normalization. A fixed UTC offset is not assumed across all dates or daylight-saving changes.
+- Structural integrity, temporal coverage and research suitability are reported separately. Missing observations during broker closures are not automatically called data loss; unexplained gaps during a confirmed open session are surfaced.
+- Descriptive metrics have explicit definitions, units, time windows and calculation versions. Spread is reported in price units and, where contract metadata is verified, in points/ticks; these units are not conflated.
+- Every derived dataset/report identifies its source run/file hashes and analysis version. Raw data is never rewritten by validation, ingestion or analysis.
+- Research storage is separate from the future execution ledger. Importing or analysing market data cannot create broker commands, reservations or trade decisions.
+- The workbench runs locally without a required paid API, hosted database or cloud dependency.
+
+
+
 ## 13. Initial legacy evidence — provisional, not a performance baseline
 
 The local inventory identified V29-related source and MT5 journals, but the journal records have not yet been reliably attributed to one exact EA build, input set, account session and symbol contract.
@@ -353,7 +414,34 @@ The current exploratory parsing found:
 These counts are evidence leads only. The reported monetary P&L and win/loss statistics are not accepted as a validated V29 baseline because build attribution, account currency, journal schema history, active input values and broker-side deal reconciliation have not been established. Do not combine these records into a profitability claim or use them as clean AI training labels yet.
 
 
-## 14. References and technical leads
+## 14. Initial Gold research evidence and unresolved issues
+
+The following facts are the establishment baseline as of 2026-11-16. They are evidence about the current engineering state, not claims about market representativeness or strategy performance.
+
+**Completed DEMO XAUUSD247 engineering capture**
+
+- Run: 20261114_172117_554086070
+- Broker/server: HFM Investments Ltd / HFMarketsKE-Demo2
+- Environment and configured symbol: DEMO / XAUUSD247
+- Collector: v1.05; terminal build 6230
+- Final state: STOPPED; 29,371 poll records
+- Final validator: 129 CSV files, 48,373 data rows, zero file issues, cross-chunk tick validation passed, zero CopyTicks errors, and 4,510 metric-reported persisted ticks matching 4,510 actual tick rows.
+- This is a successful engineering smoke/stability capture. Its weekend timing and finite sample do not make it a representative standard-XAUUSD or full-market dataset.
+
+**LIVE XAUUSD capture observed on 2026-11-16**
+
+- Run: 20261116_125554_93567973
+- Broker/server: HFM Investments Ltd / HFMarketsKE-Live2
+- Environment and configured symbol: LIVE / XAUUSD only
+- Collector: v1.05; run was observed in RUNNING state during the first Monday-session log review.
+- The user states MT5 Algo Trading is OFF. The run manifest reports account_trade_allowed=true and terminal_trade_allowed=true. The first field is the broker account's permission; the second field's exact MQL5 property/source mapping and its disagreement with the reported UI state remain unresolved. This is a source/runtime telemetry audit item, not something to explain away.
+- Do not stop, restart or change the ongoing capture merely to update documentation. Keep Algo Trading OFF and verify the mapping in a separate controlled review.
+
+**Repository/source provenance**
+
+At this establishment review, GitHub repository jolla3/jolla-trading-system on main contains the three product/architecture documents and research/candidate-repository-review.md, but no collector or Python ingestion source. The working collector/ingestor prototype has been exercised from the operator's local xauusd-pipeline checkout. Before additional implementation commits, reconcile the canonical code repository, remote and branch, and connect its exact source/test commit to this documentation baseline. Do not imply code is present on main when it is not.
+
+## 15. References and technical leads
 
 - MetaQuotes, MT5 OnTick: https://www.mql5.com/en/docs/event_handlers/ontick
 - MetaQuotes, MT5 economic calendar: https://www.mql5.com/en/docs/calendar
