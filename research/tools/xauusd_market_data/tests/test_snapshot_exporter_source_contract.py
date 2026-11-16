@@ -46,6 +46,7 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn("bool RuntimeIdentityMatches()", self.code)
         self.assertIn("RuntimeIdentityMatches()", self.code)
         self.assertIn("ACCOUNT_SERVER", self.code)
+        self.assertIn("ACCOUNT_CURRENCY", self.code)
         self.assertIn("ACCOUNT_TRADE_MODE", self.code)
         self.assertIn("SYMBOL_SELECT", self.code)
         self.assertIn("EXPORTER_STOP reason=ACCOUNT_SERVER_MODE_OR_SYMBOL_SELECTION_CHANGED", self.code)
