@@ -141,6 +141,8 @@ Read PRD.md, architecture.md and this file. Challenge assumptions against source
 - Host fixture: eight closed LIVE XAUUSD chunks, 183,273 physical rows; sequence 183,273 is excluded because its batch crosses the hourly boundary. Benchmark prefix is exactly 183,272 rows, sequences 1–183,272. All eight source hashes remained unchanged during schema audit.
 - Benchmark three source-to-store paths: SQLite executemany, DuckDB Appender and DuckDB native CSV ingestion. Repeat in rotated order; measure index/checkpoint cost, source-to-commit time, storage footprint and representative queries separately. Exact integer/key/text/provenance comparison; tolerance only for floats; independent aggregate reference. The old generic comparator failure remains unresolved until the replacement diagnostic explains it. No performance acceptance is claimed.
 
+- The three-path harness now exists at `research/tools/xauusd_market_data/benchmark_storage.py`, with focused tests. Its self-test, expanded unit suite and full host benchmark remain pending; neither the benchmark nor normalized store is runtime/performance accepted yet.
+
 ## 12. Gold-first research data path
 
 The first market-specific research instrument is the exact HFM Live symbol `XAUUSD`; `XAUUSD247` is a separate CFD and separate dataset. The Live audit found both at 100 oz/lot and 0.01 minimum volume, but OrderCalcMargin at 0.01 lots returned KSh 1,262.30 versus KSh 252.25. Their one-time spreads were not synchronized, so no cost ranking is valid. Commission is still unverified. XAUUSDpro.D was disabled/no current tick, XAUUSD.FIX was disabled/stale, and XAUEUR's hypothetical monetary calculations returned zero despite successful function return codes.
