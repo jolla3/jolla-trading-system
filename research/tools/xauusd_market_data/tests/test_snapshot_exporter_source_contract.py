@@ -117,6 +117,23 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn("const MqlTick &tick,const datetime server_now,const long age_ms", self.code)
         self.assertIn("BuildQuoteJson(quote_tick,server_now,quote_age_ms", self.code)
 
+    def test_final_publication_rechecks_bar_quote_contract_and_identity(self) -> None:
+        self.assertIn("FINAL_M15_PUBLICATION_FENCE", self.code)
+        self.assertIn("FINAL_QUOTE_AGE_FENCE", self.code)
+        self.assertIn("FINAL_SERVER_GMT_OFFSET_FENCE", self.code)
+        self.assertIn("FINAL_CONTRACT_FINGERPRINT_CHANGED", self.code)
+        self.assertIn("FINAL_ACCOUNT_IDENTITY_CHANGED", self.code)
+
+    def test_failed_optional_tick_sample_is_not_marked_valid(self) -> None:
+        self.assertIn('(sample_failed?"invalid":"valid")', self.code)
+        self.assertIn("tick_measurement_quality", self.code)
+
+    def test_handoff_retry_rewrites_the_pending_payload(self) -> None:
+        handoff = self.code.index("bool WriteSnapshotHandoff")
+        delete_payload = self.code.index("FileDelete(payload_path,FILE_COMMON)", handoff)
+        rewrite_payload = self.code.index("WriteClosedUtf8File(payload_path,payload,actual_payload_bytes)", handoff)
+        self.assertLess(delete_payload, rewrite_payload)
+
     def test_contract_fingerprint_algorithm_matches_existing_collector(self) -> None:
         collector = COLLECTOR_PATH.read_text(encoding="utf-8")
 
