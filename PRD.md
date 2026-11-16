@@ -572,6 +572,7 @@ Implemented and evidenced for this milestone:
 4. Automated Python and static source-contract test suite (64 passing tests).
 5. Ten validated LIVE XAUUSD snapshots with five timeframe series: 3,200 completed bars and 50 forming bars passed OHLC/field checks; all ten quotes passed consistency checks. Across complete overlapping windows, M1→M5 (120), M5→M15 (210) and M1→M15 (40) parent candles had zero OHLC mismatches.
 6. A bounded coexistence observation while the existing collector continued running.
+7. Repository collector source default narrowed to `XAUUSD` only and guarded by a new static source-contract test; execution of the updated full test suite and a clean MetaEditor compile of a future build remain pending. The active terminal collector was not modified.
 
 Not yet implemented or not yet evidenced:
 - A normalized, queryable research database for tick, quote, bar, clock, session and instrument-specification observations.
