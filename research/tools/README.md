@@ -155,7 +155,7 @@ The current ingest.py remains the **raw CSV archiver/cataloguer**. It:
 - deduplicates quality events by row content fingerprint, which can collapse identical event rows at distinct source row numbers;
 - does not archive/catalogue the snapshot publisher's final JSON outputs.
 
-Before normalized ingestion, the archive path must record append-only source-version observations and a per-path head, preserve quality-event occurrence identity as source hash + source-record number, verify gzip objects on read, and add immutable JSON snapshot archival/catalogue records. Run/batch assessments must be versioned against the current source-version set rather than inferred from sticky historical issue rows.
+Before normalized ingestion, the archive path must record append-only source-version observations and a per-path head, preserve quality-event occurrence identity as run + source-relative path + source-record number, with file hash retained as provenance, verify gzip objects on read, and add immutable JSON snapshot archival/catalogue records. Run/batch assessments must be versioned against the current source-version set rather than inferred from sticky historical issue rows.
 
 The normalizer will read a read-only snapshot of the SQLite catalogue and immutable archive files only. It will never scan or read live Common Files. DuckDB alone owns normalized facts and source checkpoints, committed atomically in one DuckDB transaction. The two database files do not share an atomic transaction. A mismatch between the catalogue's current source head, the archive object and DuckDB checkpoint stops that source path for investigation.
 
