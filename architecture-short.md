@@ -141,7 +141,7 @@ Read PRD.md, architecture.md and this file. Challenge assumptions against source
 - Host fixture: eight closed LIVE XAUUSD chunks, 183,273 physical rows; sequence 183,273 is excluded because its batch crosses the hourly boundary. Benchmark prefix is exactly 183,272 rows, sequences 1–183,272. All eight source hashes remained unchanged during schema audit.
 - Benchmark three source-to-store paths: SQLite executemany, DuckDB Appender and DuckDB native CSV ingestion. Repeat in rotated order; measure index/checkpoint cost, source-to-commit time, storage footprint and representative queries separately. Exact integer/key/text/provenance comparison; tolerance only for floats; independent aggregate reference. The old generic comparator failure remains unresolved until the replacement diagnostic explains it. No performance acceptance is claimed.
 
-- The three-path harness now exists at `research/tools/xauusd_market_data/benchmark_storage.py`, with focused tests. Its self-test, expanded unit suite and full host benchmark remain pending; neither the benchmark nor normalized store is runtime/performance accepted yet.
+- The three-path harness now exists at `research/tools/xauusd_market_data/benchmark_storage.py`, with focused tests. Its DuckDB 2.0.0 self-test passed 16 checks and the complete Python suite passed 75 tests. The full host benchmark remains pending; no storage performance acceptance or normalized-store implementation is claimed.
 
 ## 12. Gold-first research data path
 
