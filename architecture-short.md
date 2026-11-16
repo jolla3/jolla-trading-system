@@ -1,8 +1,8 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Proposed; no implementation authorized before the V29 audit and authorization gates.  
-**Version:** 0.2  
-**Last updated:** 2026-11-14  
+**Status:** Proposed; first engineering milestone is the read-only Gold Market Research Workbench. AI decisions and trading remain behind separate gates.  
+**Version:** 0.3  
+**Last updated:** 2026-11-16  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
 
@@ -127,6 +127,43 @@ Broker orders, deals and positions are authoritative for execution reality. Reco
 - Installed source matched this main file and most includes; installed Core/V20Constants.mqh intentionally differed in session defaults (00–24 instead of 07–18) for the demo run. Preserve this as a recorded environment override, not an assumed source defect.
 - Journal files contain mixed schemas/build provenance. Exploratory totals are not a validated V29 performance baseline.
 
+## Gold Market Research Workbench — first implementation milestone
+
+The workbench is the first usable subsystem: read-only MT5 observation, byte-preserved raw capture, validation, normalized local research storage and descriptive reporting. LIVE is permitted as a read-only data source under Research authorization; it does not grant LIVE execution authority.
+
+### Data flow
+
+MQL5 collector v1.05  
+→ UTF-8 CSV capture with explicit headers and unique run identity  
+→ cleanly finalized run  
+→ byte-preserved local archive + SHA-256 inventory  
+→ schema/row/tick-continuity/metrics reconciliation  
+→ idempotent normalized SQLite research store  
+→ coverage + descriptive reports  
+→ charts only after metric definitions are stable
+
+Do not ingest files while the collector is appending. Active-run tailing requires a future explicit closed-segment/rotation contract. Raw captures remain immutable and outside Git. Research storage is separate from the future execution ledger.
+
+### Dataset identity and data model
+
+Always preserve the composite identity: broker/company + LIVE/DEMO + server + exact broker symbol + time-valid contract specification + source schema version.
+
+Logical tables: collection_run, instrument_contract, source_file, tick_record, bar_observation, quote_snapshot, poll_metric, clock_sample, session_observation, collector_event, ingestion_attempt, quality_issue, analysis_run and derived_metric.
+
+Canonical raw row identity is source-file SHA-256 + row ordinal, not timestamp alone. Never merge LIVE with DEMO or XAUUSD with XAUUSD247. Preserve source server time; normalize to UTC only with recorded offset evidence. Separate structural integrity, temporal coverage and research suitability.
+
+### Initial stack
+
+MQL5 collector; Python 3 standard library for CSV, hashing, time, CLI and validation; SQLite for normalized research records/import state; immutable raw files on a verified local filesystem; deterministic Markdown/CSV reports. No paid API, cloud database, dashboard, vector store, pandas/Polars/DuckDB or Parquet unless a measured requirement justifies it. Research database and execution ledger remain separate.
+
+### Current evidence and open safety issue
+
+The DEMO XAUUSD247 run 20261114_172117_554086070 is STOPPED and passed its final validator: 29,371 poll metrics, 4,510 actual ticks, 129 CSV files, 48,373 rows, zero reported validation issues and exact persisted-row reconciliation. This is an engineering fixture, not representative LIVE XAUUSD evidence.
+
+The LIVE XAUUSD run 20261116_125554_93567973 was observed RUNNING on HFMarketsKE-Live2 with XAUUSD only. The operator reports Algo Trading OFF, but the manifest records terminal_trade_allowed=true. Audit the exact source/property mapping and compare it with runtime/UI state; do not treat the manifest value as settled.
+
+The GitHub main branch currently contains documentation only. Reconcile the local xauusd-pipeline source/test branch and canonical remote before adding implementation files.
+
 ## Read before any implementation task
 
-Read PRD.md, architecture.md and this file. Challenge assumptions against source and data. Do not modify V29 in place, do not assume an old module is correct because it exists, and do not begin implementation before Gate 0, architecture decisions and the applicable authorization stage are satisfied.
+Read PRD.md, architecture.md and this file. Challenge assumptions against source and data. Preserve V29. Do not begin implementation until the applicable data-source, permission, schema and storage decisions are evidenced. No AI order authority or execution code belongs in this first milestone.
