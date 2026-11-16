@@ -203,24 +203,41 @@ def source_object_id(run_id: str, relative_path: str, sha256: str) -> str:
 
 
 def safe_join(root: Path, *parts: str | Path) -> Path:
+    """Join path under archive root. Rejects ALL symlinks and .. / absolute escapes.
+
+    Policy: any symlink in any path component is rejected, whether the target
+    is inside or outside the archive root. Lexical validation runs before resolve.
+    """
     root = root.resolve()
-    candidate = root
+    # Lexical checks first (before resolve, which follows symlinks)
     for part in parts:
-        candidate = candidate / part
-    resolved = candidate.resolve()
+        part_s = str(part)
+        if part_s.startswith("/") or part_s.startswith("\\"):
+            raise ArchivePathError(f"absolute path component rejected: {part_s}")
+        for segment in Path(part_s).parts:
+            if segment == ".." or segment == ".":
+                if segment == "..":
+                    raise ArchivePathError(f"path traversal rejected: {parts}")
+            if segment.startswith("/") or ":" in segment and len(segment) > 1 and segment[1] == ":":
+                raise ArchivePathError(f"absolute segment rejected: {segment}")
+
+    current = root
+    for part in Path(*parts).parts if parts else ():
+        if part in ("..",):
+            raise ArchivePathError(f"path traversal rejected at component: {part}")
+        current = current / part
+        if current.is_symlink():
+            raise ArchivePathError(
+                f"symlink rejected in archive path (targets inside root also forbidden): {current}"
+            )
+    # Final resolve must still be under root
+    resolved = current.resolve()
     try:
         resolved.relative_to(root)
     except ValueError as exc:
         raise ArchivePathError(f"path escapes archive root: {resolved}") from exc
-    current = root
-    for part in Path(*parts).parts if parts else ():
-        current = current / part
-        if current.is_symlink():
-            target = current.resolve()
-            try:
-                target.relative_to(root)
-            except ValueError as exc:
-                raise ArchivePathError(f"symlink escapes archive root: {current}") from exc
+    # Post-resolve: ensure no symlink was followed to a different tree
+    # (already checked component-wise; resolve of non-symlink leaf is fine)
     return resolved
 
 
@@ -889,19 +906,42 @@ def reconstruct_quality_event_occurrences(
     *,
     run_id: str | None = None,
 ) -> tuple[int, int]:
+    """Rebuild occurrences from archived events.csv with deterministic ordering.
+
+    Ordering:
+    - Prefer earliest source_file_observations.id for the object (post-migration chronology).
+    - Bootstrap-only objects (MIGRATION_BOOTSTRAP, no later observations) sort after
+      observed versions, keyed by source_object_id for stability — transition order
+      among pure bootstrap multi-hash paths is explicitly unordered/unknown.
+    - Never invent historical transition sequences.
+    """
     query = """
-        SELECT source_object_id, run_id, relative_path, sha256, original_size, archive_path
-        FROM source_objects
-        WHERE relative_path LIKE '%events.csv' OR relative_path = 'events.csv'
+        SELECT so.source_object_id, so.run_id, so.relative_path, so.sha256,
+               so.original_size, so.archive_path,
+               (SELECT MIN(o.id) FROM source_file_observations o
+                WHERE o.source_object_id = so.source_object_id
+                  AND o.relationship != 'MIGRATION_BOOTSTRAP') AS first_obs_id,
+               (SELECT MIN(o.id) FROM source_file_observations o
+                WHERE o.source_object_id = so.source_object_id) AS any_obs_id
+        FROM source_objects so
+        WHERE so.relative_path LIKE '%events.csv' OR so.relative_path = 'events.csv'
     """
     params: list[Any] = []
     if run_id:
-        query += " AND run_id=?"
+        query += " AND so.run_id=?"
         params.append(run_id)
+    # Observed (non-bootstrap) first by observation id; then bootstrap by object id
+    query += """
+        ORDER BY so.run_id, so.relative_path,
+                 CASE WHEN first_obs_id IS NULL THEN 1 ELSE 0 END,
+                 first_obs_id ASC,
+                 any_obs_id ASC,
+                 so.source_object_id ASC
+    """
     rows = db.execute(query, params).fetchall()
     inserted_total = 0
     gaps = 0
-    for soid, rid, rel, sha, size, apath in rows:
+    for soid, rid, rel, sha, size, apath, _fo, _ao in rows:
         findings = verify_archived_gzip(archive_root, apath, sha, size)
         if findings:
             record_recovery_gap(

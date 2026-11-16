@@ -285,16 +285,23 @@ def gzip_copy_immutable(
     Platform: temp created on same filesystem as dest; os.link for atomic no-replace.
     """
     archive_root = archive_root.resolve()
-    # Fail closed: destination must be under archive_root
+    # Lexical validation before resolve: destination must be expressible under archive_root
     try:
-        dest_rel = destination.resolve().relative_to(archive_root)
+        # Prefer relative path if already under archive_root without resolving
+        if destination.is_absolute():
+            try:
+                dest_rel = destination.relative_to(archive_root)
+            except ValueError:
+                # May still be under root via different absolute form
+                dest_rel = destination.resolve().relative_to(archive_root)
+        else:
+            dest_rel = destination
     except ValueError as exc:
         raise ArchivePathError(
             f"destination escapes archive root: {destination} not under {archive_root}"
         ) from exc
-    dest = safe_join(archive_root, *dest_rel.parts)
-    if dest.is_symlink():
-        raise ArchivePathError(f"destination is a symlink: {dest}")
+    # safe_join rejects symlinks, .., and absolute components
+    dest = safe_join(archive_root, *Path(dest_rel).parts)
 
     dest.parent.mkdir(parents=True, exist_ok=True)
 
@@ -664,6 +671,75 @@ def insert_quality_events_from_bytes(
 
 
 
+def ensure_event_occurrences_from_verified_archive(
+    db: sqlite3.Connection,
+    archive_root: Path,
+    *,
+    run_id: str,
+    relative_path: str,
+    digest: str,
+    soid: str | None,
+    now: str,
+) -> None:
+    """Insert occurrences only after gzip/hash/size verification. Records gaps on failure."""
+    so_row = None
+    if soid:
+        so_row = db.execute(
+            "SELECT archive_path, sha256, original_size, source_object_id FROM source_objects "
+            "WHERE source_object_id=?",
+            (soid,),
+        ).fetchone()
+    if so_row is None:
+        so_row = db.execute(
+            "SELECT archive_path, sha256, original_size, source_object_id FROM source_objects "
+            "WHERE run_id=? AND relative_path=? AND sha256=?",
+            (run_id, relative_path, digest),
+        ).fetchone()
+    if so_row is None:
+        from archive_catalogue import record_recovery_gap
+        record_recovery_gap(
+            db, run_id=run_id, source_relative_path=relative_path,
+            reason="MISSING_SOURCE_OBJECT",
+            detail="no source_objects row for verified occurrence insert",
+        )
+        return
+    apath, exp_sha, exp_size, obj_id = so_row
+    findings = verify_archived_gzip(archive_root, apath, exp_sha, exp_size)
+    if findings:
+        from archive_catalogue import record_recovery_gap
+        record_recovery_gap(
+            db, run_id=run_id, source_relative_path=relative_path,
+            reason=";".join(findings),
+            detail=f"archive failed verification: {apath}",
+        )
+        db.execute(
+            """
+            INSERT INTO archive_integrity_findings
+            (finding_code, object_kind, object_id, archive_path, detail, observed_utc)
+            VALUES (?, 'source_object', ?, ?, ?, ?)
+            """,
+            (findings[0], obj_id, apath, f"occurrence path: {';'.join(findings)}", now),
+        )
+        return
+    path = safe_join(archive_root, *Path(apath).parts)
+    with gzip.open(path, "rb") as zf:
+        data = zf.read()
+    if hashlib.sha256(data).hexdigest() != exp_sha or len(data) != exp_size:
+        from archive_catalogue import record_recovery_gap
+        record_recovery_gap(
+            db, run_id=run_id, source_relative_path=relative_path,
+            reason="HASH_MISMATCH",
+            detail="post-verify read mismatch",
+        )
+        return
+    insert_event_occurrences_from_bytes(
+        db, run_id=run_id, source_relative_path=relative_path,
+        source_object_id=obj_id, source_sha256=exp_sha, data=data,
+        minimum_new_record_number=2,
+    )
+
+
+
 def process_run(
     run_dir: Path,
     archive_root: Path,
@@ -752,6 +828,12 @@ def process_run(
                 observed_path=source,
             )
             if plan.relationship == "UNCHANGED":
+                if source.name == "events.csv":
+                    ensure_event_occurrences_from_verified_archive(
+                        db, archive_root,
+                        run_id=run_id, relative_path=str(relative),
+                        digest=digest, soid=plan.source_object_id, now=now,
+                    )
                 skipped += 1
                 continue
 
@@ -766,17 +848,12 @@ def process_run(
                     observed_sha256=digest, observed_size=original_size,
                     archive_path=str(archive_rel), record_count=inspection.row_count,
                 )
-                if source.name == "events.csv" and destination.is_file():
-                    try:
-                        with gzip.open(destination, "rb") as zf:
-                            data = zf.read()
-                        insert_event_occurrences_from_bytes(
-                            db, run_id=run_id, source_relative_path=str(relative),
-                            source_object_id=soid, source_sha256=digest, data=data,
-                            minimum_new_record_number=2,
-                        )
-                    except OSError:
-                        pass  # recovery gap left for reconstruct path
+                if source.name == "events.csv":
+                    ensure_event_occurrences_from_verified_archive(
+                        db, archive_root,
+                        run_id=run_id, relative_path=str(relative),
+                        digest=digest, soid=soid, now=now,
+                    )
                 skipped += 1
                 continue
 

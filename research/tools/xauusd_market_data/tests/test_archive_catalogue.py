@@ -813,5 +813,134 @@ class FinalCorrectnessTests(unittest.TestCase):
 
 
 
+
+class TargetedSymlinkAndVerifyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.archive = self.root / "archive"
+        self.archive.mkdir()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_internal_symlink_rejected(self) -> None:
+        target = self.archive / "real_dir"
+        target.mkdir()
+        link = self.archive / "link_dir"
+        try:
+            link.symlink_to(target)
+        except OSError:
+            self.skipTest("symlinks not supported")
+        with self.assertRaises(ac.ArchivePathError):
+            ac.safe_join(self.archive, "link_dir", "file.gz")
+
+    def test_external_symlink_rejected(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        link = self.archive / "escape"
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            self.skipTest("symlinks not supported")
+        with self.assertRaises(ac.ArchivePathError):
+            ac.safe_join(self.archive, "escape", "x.gz")
+
+    def test_dotdot_rejected(self) -> None:
+        with self.assertRaises(ac.ArchivePathError):
+            ac.safe_join(self.archive, "runs", "..", "etc")
+
+    def test_reconstruction_order_deterministic(self) -> None:
+        db = ac.connect_catalogue(self.archive / "index.sqlite3")
+        versions = []
+        for i, label in enumerate(["bbb", "aaa"]):
+            data = (
+                b"capture_server_time_calculated,last_quote_server_time,capture_gmt_time,"
+                b"poll_sequence,code,symbol,detail\n"
+                + f"t{i},q,g,1,C,XAUUSD,row{label}\n".encode()
+            )
+            real_sha = hashlib.sha256(data).hexdigest()
+            soid = ac.source_object_id("r1", "events.csv", real_sha)
+            rel = f"runs/{label}.gz"
+            ac.publish_immutable_gzip(self.archive, rel, data)
+            db.execute(
+                "INSERT INTO source_objects VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (soid, "r1", "events.csv", real_sha, len(data), rel, "csv", None, 1, "t"),
+            )
+            versions.append((label, real_sha, soid, len(data), data))
+        # Observations in order: aaa first (FIRST_SEEN), then bbb (PREFIX_CHANGED)
+        # even though objects were inserted bbb-first
+        by_label = {v[0]: v for v in versions}
+        for label, rel_name in [("aaa", "FIRST_SEEN"), ("bbb", "PREFIX_CHANGED")]:
+            _, sha, soid, size, _ = by_label[label]
+            db.execute(
+                """INSERT INTO source_file_observations
+                   (run_id, relative_path, observed_sha256, observed_size, relationship,
+                    previous_sha256, source_object_id, observed_utc, notes)
+                   VALUES ('r1','events.csv',?,?,?,NULL,?,?,'')""",
+                (sha, size, rel_name, soid, f"2026-01-0{1 if label=='aaa' else 2}T00:00:00Z"),
+            )
+        db.commit()
+        ac.reconstruct_quality_event_occurrences(db, self.archive, run_id="r1")
+        first = db.execute(
+            "SELECT source_sha256, row_fingerprint FROM quality_event_occurrences "
+            "WHERE source_record_number=2 ORDER BY id LIMIT 1"
+        ).fetchone()
+        self.assertIsNotNone(first)
+        db.execute("DELETE FROM quality_event_occurrences")
+        db.commit()
+        ac.reconstruct_quality_event_occurrences(db, self.archive, run_id="r1")
+        second = db.execute(
+            "SELECT source_sha256, row_fingerprint FROM quality_event_occurrences "
+            "WHERE source_record_number=2 ORDER BY id LIMIT 1"
+        ).fetchone()
+        self.assertEqual(first, second)
+        # Earliest non-bootstrap observation is aaa
+        self.assertEqual(first[0], by_label["aaa"][1])
+        db.close()
+
+    def test_corrupt_existing_archive_no_occurrences(self) -> None:
+        """Corrupt existing archive must not produce trusted occurrences."""
+        run_dir = self.root / "run_corrupt"
+        run_dir.mkdir()
+        with (run_dir / "manifest.csv").open("w", newline="") as fh:
+            import csv as csvmod
+            w = csvmod.writer(fh)
+            w.writerow(["field", "value"])
+            for k, v in [("run_id", "rc"), ("account_mode", "DEMO"),
+                         ("server", "HFMarketsKE-Demo2"), ("collector_version", "1.05"),
+                         ("run_status", "complete")]:
+                w.writerow([k, v])
+        headers = ["capture_server_time_calculated", "last_quote_server_time",
+                   "capture_gmt_time", "poll_sequence", "code", "symbol", "detail"]
+        with (run_dir / "events.csv").open("w", newline="") as fh:
+            import csv as csvmod
+            w = csvmod.writer(fh)
+            w.writerow(headers)
+            w.writerow(["t", "q", "g", "1", "INFO", "XAUUSD", "ok"])
+        for f in run_dir.rglob("*.csv"):
+            os.utime(f, (0, 0))
+        db = ac.connect_catalogue(self.archive / "index.sqlite3")
+        ingest.process_run(run_dir, self.archive, db, 0.0)
+        # Corrupt the archived events
+        rows = db.execute(
+            "SELECT archive_path FROM source_objects WHERE relative_path='events.csv'"
+        ).fetchall()
+        self.assertTrue(rows)
+        for (apath,) in rows:
+            path = self.archive / apath
+            path.write_bytes(b"NOT-GZIP-CORRUPT")
+        # Clear occurrences and re-process existing chunk path
+        db.execute("DELETE FROM quality_event_occurrences")
+        db.commit()
+        ingest.process_run(run_dir, self.archive, db, 0.0)
+        occ = db.execute("SELECT COUNT(*) FROM quality_event_occurrences").fetchone()[0]
+        self.assertEqual(occ, 0, "corrupt archive must not yield occurrences")
+        gaps = db.execute("SELECT COUNT(*) FROM quality_event_recovery_gaps").fetchone()[0]
+        self.assertGreaterEqual(gaps, 1)
+        db.close()
+
+
+
 if __name__ == "__main__":
     unittest.main()
