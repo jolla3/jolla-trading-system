@@ -798,6 +798,38 @@ bool DeletePendingSnapshotFiles(const string snapshot_id)
    return true;
 }
 
+bool RuntimeIdentityMatches()
+{
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+      return false;
+
+   string company=AccountInfoString(ACCOUNT_COMPANY);
+   string normalized_company=company;
+   StringToUpper(normalized_company);
+   StringReplace(normalized_company," ","");
+   StringReplace(normalized_company,".","");
+   StringReplace(normalized_company,"-","");
+   StringReplace(normalized_company,"(","");
+   StringReplace(normalized_company,")","");
+
+   if(StringFind(normalized_company,"HFM")!=0)
+      return false;
+   if(AccountInfoString(ACCOUNT_SERVER)!=g_server)
+      return false;
+
+   ENUM_ACCOUNT_TRADE_MODE current_mode=
+      (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(g_account_mode=="LIVE" && current_mode!=ACCOUNT_TRADE_MODE_REAL)
+      return false;
+   if(g_account_mode=="DEMO" && current_mode!=ACCOUNT_TRADE_MODE_DEMO)
+      return false;
+
+   if(!SymbolInfoInteger(InpSymbol,SYMBOL_SELECT))
+      return false;
+
+   return true;
+}
+
 bool BuildSnapshot(const datetime completed_m15_open)
 {
    if(iTime(InpSymbol,PERIOD_M15,0)!=g_pending_m15_open ||
@@ -1099,6 +1131,23 @@ void OnTimer()
    if(!TerminalInfoInteger(TERMINAL_CONNECTED))
    {
       Print("EXPORTER_WAIT reason=TERMINAL_DISCONNECTED");
+      return;
+   }
+
+   if(!RuntimeIdentityMatches())
+   {
+      Print("EXPORTER_STOP reason=ACCOUNT_SERVER_MODE_OR_SYMBOL_SELECTION_CHANGED");
+      g_ready=false;
+      EventKillTimer();
+      if(g_cached_snapshot_id!="" && g_pending_dir!="")
+      {
+         if(DeletePendingSnapshotFiles(g_cached_snapshot_id))
+         {
+            g_cached_snapshot_id="";
+            g_cached_snapshot_payload="";
+            g_cached_snapshot_server_time=0;
+         }
+      }
       return;
    }
 
