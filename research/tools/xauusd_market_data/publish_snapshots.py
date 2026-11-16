@@ -99,6 +99,19 @@ def _decode_json(data: bytes, label: str) -> Any:
         raise HandoffError(f"{label} is not valid UTF-8 JSON: {exc}") from exc
 
 
+def _schema_error_details(error: Any) -> list[str]:
+    """Expose nested oneOf/anyOf causes instead of hiding them behind a generic error."""
+    context = getattr(error, "context", ())
+    if context:
+        details: list[str] = []
+        for child in context:
+            details.extend(_schema_error_details(child))
+        return details
+
+    location = ".".join(str(part) for part in error.absolute_path) or "$"
+    return [f"{location}: {error.message}"]
+
+
 def load_schema_validator(schema_path: Path) -> Callable[[Any], None]:
     try:
         import jsonschema
@@ -127,13 +140,17 @@ def load_schema_validator(schema_path: Path) -> Callable[[Any], None]:
         )
         if errors:
             details = []
-            for error in errors[:20]:
-                location = ".".join(str(part) for part in error.absolute_path) or "$"
-                details.append(f"{location}: {error.message}")
-            suffix = "" if len(errors) <= 20 else f" (and {len(errors) - 20} more)"
+            for error in errors:
+                details.extend(_schema_error_details(error))
+            shown_details = details[:20]
+            suffix = (
+                ""
+                if len(details) <= 20
+                else f" (and {len(details) - 20} more)"
+            )
             raise HandoffError(
                 "snapshot does not satisfy xauusd.market-state.v1: "
-                + "; ".join(details)
+                + "; ".join(shown_details)
                 + suffix
             )
 
