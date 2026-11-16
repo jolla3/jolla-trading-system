@@ -19,6 +19,7 @@ from source_admission import (
     ObservedRevision,
     PathSnapshot,
     SourcePathKey,
+    apply_catalogue_failure,
     apply_snapshot,
     evaluate_source_path,
     initialize_state,
