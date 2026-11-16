@@ -193,6 +193,7 @@ class SnapshotPublisherTests(unittest.TestCase):
             "server": publisher.EXPECTED_SERVER,
             "symbol": publisher.EXPECTED_SYMBOL,
             "contract_fingerprint": FINGERPRINT,
+            "payload_sha256": publisher.sha256_bytes(raw),
             "created_at": "2026-11-16T12:00:00",
         }
         if manifest_override:
@@ -332,6 +333,21 @@ class SnapshotPublisherTests(unittest.TestCase):
 
         self.assertEqual(results, [])
         self.assertTrue(any("date-time" in error for error in errors))
+
+    def test_payload_digest_mismatch_is_rejected(self) -> None:
+        ready, payload, _ = self.write_handoff()
+        packet = make_packet()
+        packet["quote"]["bid"] = 4000.02
+        changed = json.dumps(packet, separators=(",", ":")).encode("utf-8")
+        payload.write_bytes(changed)
+        manifest = json.loads(ready.read_text(encoding="utf-8"))
+        manifest["payload_bytes"] = len(changed)
+        ready.write_text(json.dumps(manifest), encoding="utf-8")
+
+        results, errors = publisher.publish_once(self.handoff, self.published)
+
+        self.assertEqual(results, [])
+        self.assertTrue(any("SHA-256 does not match" in error for error in errors))
 
     def test_payload_size_mismatch_is_rejected(self) -> None:
         ready, _, _ = self.write_handoff()
