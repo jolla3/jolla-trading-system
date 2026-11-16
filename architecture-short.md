@@ -231,4 +231,4 @@ The three-path host benchmark supports DuckDB for analytical research, but the n
 - SQLite is read-only input to normalization. DuckDB owns normalized facts and checkpoints in one transaction. No cross-database atomicity is assumed.
 - The existing single 60-second coexistence sample does not close the collector/exporter interference gate. The repository source default is now XAUUSD-only, but the static guard and clean MetaEditor compile still need host verification. The active terminal instance remains untouched.
 
-Implementation remains blocked until coexistence evidence, source-default reconciliation, archive-catalogue fixes and the full append/recovery failure contract are closed and documented.
+Implementation remains blocked until coexistence evidence, source-default test/compile verification, archive-catalogue fixes and the full append/recovery failure contract are closed and documented.
