@@ -50,80 +50,79 @@ Run unit tests:
 python3 -m unittest discover -s research/tools/xauusd_market_data/tests -v
 \`\`\`
 
-
 ## One-symbol XAUUSD snapshot exporter
 
-Source: \`mt5/JollaXauusdSnapshotExporter.mq5\` (EA version 1.00).
+Source: `mt5/JollaXauusdSnapshotExporter.mq5` (EA version 1.00).
 
-This is a separate read-only exporter. It does not use or read the collector's CSV output and does not write anywhere under \`JollaResearch/HFM/\`. Its only allowed tuples are:
+This is a separate read-only exporter. It does not use or read the collector's CSV output and does not write anywhere under `JollaResearch/HFM/`. Its only allowed tuples are:
 
 | EA input | LIVE shadow source | DEMO engineering test |
 |---|---|---|
-| Expected account mode | \`LIVE\` | \`DEMO\` |
-| Expected server | \`HFMarketsKE-Live2\` | \`HFMarketsKE-Demo2\` |
-| Exact symbol | \`XAUUSD\` | \`XAUUSD\` |
+| Expected account mode | `LIVE` | `DEMO` |
+| Expected server | `HFMarketsKE-Live2` | `HFMarketsKE-Demo2` |
+| Exact symbol | `XAUUSD` | `XAUUSD` |
 
-The EA checks that XAUUSD is already selected in Market Watch. It never calls \`SymbolSelect\`. Select the exact symbol manually before starting it, or it refuses to start.
+The EA checks that XAUUSD is already selected in Market Watch. It never calls `SymbolSelect`. Select the exact symbol manually before starting it, or it refuses to start.
 
 The timer runs every 5 seconds only to detect a new M15 bar. Each eligible snapshot requests 64 completed bars and one forming bar for M1/M5/M15/H1/H4. It rejects partial/unsynchronized bars and stale quotes and records the combined duration and request count for all CopyRates calls. The optional recent CopyTicks sample is **disabled by default** (`InpTickSampleCount=0`) because MT5 can wait during tick-history synchronization. Enable at most 64 ticks only in a controlled DEMO run after the baseline CopyRates/collector impact is measured. Any sample is descriptive only and is explicitly marked as non-continuous. The existing collector remains the only continuous tick capture.
 
 The Common Files handoff is separate:
 
-\`\`\`text
+```text
 JollaResearch/QwenShadow/<LIVE-or-DEMO>/<server>/XAUUSD/<exporter-run-id>/pending/
-\`\`\`
+```
 
-The EA closes a uniquely named \`.pending.json\` payload before writing its \`.ready.json\` manifest. The Python publisher consumes only valid ready manifests and publishes immutable final snapshots. It never edits or deletes the handoff. LIVE and DEMO have different source directories and must use different published directories.
+The EA closes a uniquely named `.pending.json` payload before writing its `.ready.json` manifest. The Python publisher consumes only valid ready manifests and publishes immutable final snapshots. It never edits or deletes the handoff. LIVE and DEMO have different source directories and must use different published directories.
 
 ### Compile and test order
 
-1. Copy \`mt5/JollaXauusdSnapshotExporter.mq5\` into the intended MT5 terminal's \`MQL5/Experts/\` directory.
+1. Copy `mt5/JollaXauusdSnapshotExporter.mq5` into the intended MT5 terminal's `MQL5/Experts/` directory.
 2. Compile it in that terminal's MetaEditor. Resolve every compiler error and warning; the repository source has not been compiled by this environment.
-3. First attach it to a dedicated DEMO chart using \`DEMO\`, \`HFMarketsKE-Demo2\`, \`XAUUSD\`. Do not test the first build on the running LIVE research terminal.
-4. Confirm the log reports the correct DEMO identity and \`SNAPSHOT_READY\`, then verify all five timeframes contain exactly 64 completed bars plus a forming bar. Check that each ready manifest has a closed matching payload, correct byte count, exact environment/server/symbol and contract fingerprint.
-5. Verify that the collector's existing \`JollaResearch/HFM/\` files and run state were not accessed or changed. Compare collector \`TIMER_LAG\` and CopyTicks poll-duration metrics before/during a short DEMO exporter run. Stop exporter testing if an adverse change appears.
+3. First attach it to a dedicated DEMO chart using `DEMO`, `HFMarketsKE-Demo2`, `XAUUSD`. Do not test the first build on the running LIVE research terminal.
+4. Confirm the log reports the correct DEMO identity and `SNAPSHOT_READY`, then verify all five timeframes contain exactly 64 completed bars plus a forming bar. Check that each ready manifest has a closed matching payload, correct byte count, exact environment/server/symbol and contract fingerprint.
+5. Verify that the collector's existing `JollaResearch/HFM/` files and run state were not accessed or changed. Compare collector `TIMER_LAG` and CopyTicks poll-duration metrics before/during a short DEMO exporter run. Stop exporter testing if an adverse change appears.
 6. Keep the terminal's Algo Trading setting OFF. The exporter has no order, position or deal API and must not require trading permission.
 
-Only after compile and DEMO handoff validation should the LIVE tuple be considered. LIVE mode defaults to \`LIVE / HFMarketsKE-Live2 / XAUUSD\`; use it only on the intended terminal after a separate review. Do not stop, restart, reconfigure or modify the independent LIVE collector.
+Only after compile and DEMO handoff validation should the LIVE tuple be considered. LIVE mode defaults to `LIVE / HFMarketsKE-Live2 / XAUUSD`; use it only on the intended terminal after a separate review. Do not stop, restart, reconfigure or modify the independent LIVE collector.
 
 ### Python publisher
 
-The publisher requires Python 3.10+ and the small JSON Schema dependency listed in \`xauusd_market_data/requirements-snapshot-publisher.txt\`. Install it in a dedicated virtual environment; no hosted service or paid API is used.
+The publisher requires Python 3.10+ and the JSON Schema dependency listed in `xauusd_market_data/requirements-snapshot-publisher.txt`. Install it in a dedicated virtual environment; no hosted service or paid API is used.
 
 Example DEMO publication (use a separate destination):
 
-\`\`\`bash
+```bash
 python3 -m venv "$HOME/.venvs/jolla-snapshot-publisher"
-"$HOME/.venvs/jolla-snapshot-publisher/bin/pip" install \\
+"$HOME/.venvs/jolla-snapshot-publisher/bin/pip" install \
   -r research/tools/xauusd_market_data/requirements-snapshot-publisher.txt
 
 COMMON="$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
 HANDOFF="$COMMON/JollaResearch/QwenShadow/DEMO/HFMarketsKE-Demo2/XAUUSD/<exporter-run-id>/pending"
 
-"$HOME/.venvs/jolla-snapshot-publisher/bin/python" \\
-  research/tools/xauusd_market_data/publish_snapshots.py \\
-  --handoff-dir "$HANDOFF" \\
-  --published-dir "$HOME/jolla-market-research/snapshots/DEMO" \\
+"$HOME/.venvs/jolla-snapshot-publisher/bin/python" \
+  research/tools/xauusd_market_data/publish_snapshots.py \
+  --handoff-dir "$HANDOFF" \
+  --published-dir "$HOME/jolla-market-research/snapshots/DEMO" \
   --environment DEMO
-\`\`\`
+```
 
-Example LIVE publication is deliberately explicit about its separate destination (LIVE is the default environment):
+Example LIVE publication has a separate destination (LIVE is the default environment):
 
-\`\`\`bash
+```bash
 HANDOFF="$COMMON/JollaResearch/QwenShadow/LIVE/HFMarketsKE-Live2/XAUUSD/<exporter-run-id>/pending"
 
-"$HOME/.venvs/jolla-snapshot-publisher/bin/python" \\
-  research/tools/xauusd_market_data/publish_snapshots.py \\
-  --handoff-dir "$HANDOFF" \\
+"$HOME/.venvs/jolla-snapshot-publisher/bin/python" \
+  research/tools/xauusd_market_data/publish_snapshots.py \
+  --handoff-dir "$HANDOFF" \
   --published-dir "$HOME/jolla-market-research/snapshots/LIVE"
-\`\`\`
+```
 
-The publisher validates the existing \`xauusd.market-state.v1\` schema, duplicate JSON keys, handoff identity, exact XAUUSD instrument, fresh quote, five complete 64-bar series, and non-continuous tick-sample status. It publishes via a same-directory temporary file, \`fsync\`, and same-filesystem \`os.replace\`. A repeated snapshot ID with identical bytes is idempotent; the same ID with different bytes is a hard conflict.
+The publisher validates the existing `xauusd.market-state.v1` schema, duplicate JSON keys, handoff identity, exact XAUUSD instrument, fresh quote, payload/manifest capture-time match, five complete 64-bar series, and a tick cursor that never claims continuous coverage. It publishes via a same-directory temporary file, `fsync`, and same-filesystem `os.replace`. A repeated snapshot ID with identical bytes is idempotent; the same ID with different bytes is a hard conflict.
 
 Run the publisher tests and existing research-tool tests with:
 
-\`\`\`bash
+```bash
 python3 -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
-\`\`\`
+```
 
 These tests validate the Python handoff and source-level read-only contract. They do not prove MQL5 compilation, Wine Common Files visibility, runtime history behavior, atomicity of MQL5 writes, or absence of terminal-load impact. Those require the controlled DEMO run.
