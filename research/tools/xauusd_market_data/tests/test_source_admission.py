@@ -271,7 +271,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
         )
         self.assertEqual(result.action, AdmissionAction.APPEND)
         cp = self.checkpoint(epoch_id)
-        self.assertEqual(cp.source_sha256, digest("b"))
+        self.assertEqual(cp.sha256, digest("b"))
         self.assertEqual(cp.record_count, 20)
         self.assertEqual(cp.accepted_observation_id, 20)
         self.assertEqual(cp.accepted_observation_count, 2)
@@ -852,6 +852,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
                 reason="wrong reference must fail",
                 evidence_refs=("archive-object:" + unsafe.source_object_id,),
                 prior_quarantine_event_id="not-the-active-event",
+                write_facts=lambda db: None,
             )
         self.assertEqual(
             self.db.execute("SELECT state FROM source_path_epochs WHERE source_epoch_id=?", (old_epoch,)).fetchone()[0],
@@ -882,6 +883,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
                 reason="must fail closed",
                 evidence_refs=("archive-object:" + unsafe.source_object_id,),
                 prior_quarantine_event_id=q.quarantine_event_id or "",
+                write_facts=lambda db: None,
             )
 
 
