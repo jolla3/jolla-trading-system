@@ -468,7 +468,7 @@ Use explicit DuckDB `read_csv` column types and an explicit gzip compression set
 
 #### Normalized fact groups
 
-Use a source-object dimension and source occurrence key in every fact group. Each observation retains `source_object_id` and `source_record_number`; the source-object row resolves to the exact source path and full-file hash.
+Use a source-object dimension and stable source-occurrence key in every fact group. Stable occurrence identity is `(run_id, source_relative_path, source_record_number)`. Each observation also retains the exact `source_object_id`/full hash of the immutable version from which it was first admitted; this preserves byte provenance without making prior rows appear new when a file is appended.
 
 - **Tick observations:** all source tick fields for explicit v1.04/v1.05 contracts. Source occurrence key is source object + record number. Candidate market identity remains `(run_id, symbol, tick_sequence)`, but is accepted only after run-level duplicate, gap, backwards-time and batch validation. Preserve parseable duplicate/conflicting occurrences and mark them ineligible; never choose one silently.
 - **Poll metrics:** each CopyTicks call including empty/error calls; preserve monotonic microseconds and poll sequence.
