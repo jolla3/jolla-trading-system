@@ -429,16 +429,6 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
    return true;
 }
 
-string TimeframeKey(const ENUM_TIMEFRAMES timeframe)
-{
-   if(timeframe==PERIOD_M1) return "M1";
-   if(timeframe==PERIOD_M5) return "M5";
-   if(timeframe==PERIOD_M15) return "M15";
-   if(timeframe==PERIOD_H1) return "H1";
-   if(timeframe==PERIOD_H4) return "H4";
-   return "";
-}
-
 // -----------------------------------------------------------------------------
 // Recent bounded tick sample. This is deliberately not a rolling cursor.
 // A successful sample is still marked incomplete because continuity is not
@@ -622,7 +612,7 @@ string BuildSnapshotJson(const string snapshot_id,
       "broker_reported_volume","latest_quote","mql5.mqltick.volume","valid",
       server_now,"quote_tick.volume");
    measurements+=","+MeasurementJson("copyticks_duration_ms",
-      JD((double)copy_ticks_duration_us/1000.0,3),"milliseconds",
+      JNullableDouble((double)copy_ticks_duration_us/1000.0,3,InpTickSampleCount>0),"milliseconds",
       "one_bounded_snapshot_sample","mql5.copyticks.duration",
       (InpTickSampleCount>0?"valid":"incomplete"),
       server_now,"CopyTicks.duration");
@@ -800,6 +790,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
 
          if(copied<0)
          {
+            ArrayResize(g_cached_sample_ticks,0);
             g_cached_sample_failed=true;
             PrintFormat("SNAPSHOT_TICK_SAMPLE_FAILED error=%d duration_ms=%.3f",
                         copy_error,(double)g_cached_copyticks_duration_us/1000.0);
