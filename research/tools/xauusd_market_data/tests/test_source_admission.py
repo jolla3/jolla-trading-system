@@ -234,6 +234,47 @@ class SourceAdmissionStateTests(unittest.TestCase):
         self.assertEqual(decision.action, AdmissionAction.QUARANTINE)
         self.assertEqual(decision.reason_code, "ACCEPTED_PREFIX_MISMATCH")
 
+    def test_catalogue_failure_preserves_existing_checkpoint_and_epoch(self) -> None:
+        key = SourcePathKey(
+            "hfm-mt5-ticks-v1",
+            self.key.run_id,
+            self.key.source_relative_path,
+        )
+        epoch_id, _ = self.make_accepted_baseline(key=key)
+        checkpoint_before = self.checkpoint(epoch_id)
+        facts_before = self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0]
+        result = apply_catalogue_failure(
+            self.db,
+            key,
+            decision_id="catalogue-head-disappeared",
+            reason_code="OBSERVED_HEAD_MISSING_OR_DUPLICATE",
+            detail="source_path_heads row disappeared during catalogue inspection",
+        )
+        self.assertEqual(result.action, AdmissionAction.QUARANTINE)
+        self.assertEqual(result.source_epoch_id, epoch_id)
+        self.assertEqual(self.checkpoint(epoch_id), checkpoint_before)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], facts_before)
+        control = self.db.execute(
+            """
+            SELECT active_source_epoch_id, state, last_observed_observation_id
+            FROM source_path_control
+            WHERE source_namespace=? AND run_id=? AND source_relative_path=?
+            """,
+            (key.source_namespace, key.run_id, key.source_relative_path),
+        ).fetchone()
+        self.assertEqual(
+            control,
+            (epoch_id, "QUARANTINED", checkpoint_before.accepted_observation_id),
+        )
+        event = self.db.execute(
+            """
+            SELECT observed_observation_id, source_object_id
+            FROM source_admission_events WHERE decision_id=?
+            """,
+            ("catalogue-head-disappeared",),
+        ).fetchone()
+        self.assertEqual(event, (None, None))
+
     def test_baseline_without_fact_writer_quarantines_instead_of_advancing_checkpoint(self) -> None:
         result = apply_snapshot(
             self.db,
@@ -292,6 +333,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
         self.assertEqual(cp.record_count, 20)
         self.assertEqual(cp.accepted_observation_id, 20)
         self.assertEqual(cp.accepted_observation_count, 2)
+        self.assertEqual(cp.prefix_sha256, cp.sha256)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 11)
         self.assertEqual(
             self.db.execute(

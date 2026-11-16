@@ -338,10 +338,10 @@ def _read_metadata_snapshot(
     timeout: float,
 ) -> _CatalogueView:
     source_run_id = _validate_key(key)
-    path = catalogue_path.expanduser().resolve()
-    uri = f"{path.as_uri()}?mode=ro"
     connection: sqlite3.Connection | None = None
     try:
+        path = catalogue_path.expanduser().resolve()
+        uri = f"{path.as_uri()}?mode=ro"
         connection = sqlite3.connect(
             uri,
             uri=True,
@@ -538,6 +538,8 @@ def _read_metadata_snapshot(
         raise _classify_sqlite_error(exc) from exc
     except PermissionError as exc:
         raise CatalogueUnavailableError(f"Cannot read SQLite catalogue: {exc}") from exc
+    except OSError as exc:
+        raise CatalogueUnavailableError(f"SQLite catalogue filesystem error: {exc}") from exc
     finally:
         if connection is not None:
             try:
