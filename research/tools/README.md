@@ -8,7 +8,7 @@ Source: \`mt5/JollaGoldReadOnlyCollector.mq5\` (EA version 1.05).
 
 Copy it into the active terminal's \`MQL5/Experts/\` directory, not \`MQL5/Scripts/\`, because it uses EA event handlers \`OnInit\`, \`OnTimer\` and \`OnDeinit\`. Compile the copied source in that terminal's MetaEditor.
 
-Initial allowlist: \`XAUUSD,XAUUSD247\`.
+Collector source input default: `XAUUSD,XAUUSD247`. This is a source default, not proof of the active run's runtime configuration. The inspected 2026-11-16 LIVE run manifest recorded `configured_symbols=XAUUSD` only. The current normalized research scope is HFM LIVE / HFMarketsKE-Live2 / exact `XAUUSD`; `XAUUSD247` remains separate historical evidence and is not part of this input. Do not change or restart the running collector to reconcile this documentation.
 
 Inputs default to:
 - 500 ms timer poll interval (not a lossless callback guarantee);
@@ -25,7 +25,7 @@ Common Files/JollaResearch/HFM/<DEMO-or-LIVE>/<server>/<run-id>/
 
 All collector outputs must be UTF-8 CSV files with an explicit header row; the writer uses `FILE_ANSI` plus `CP_UTF8`. Headerless output is not ingestible and must be treated as a collector defect, not repaired by guessing column names. It has no order/position API. Each CopyTicks call, including empty/error calls, is measured in `tick_poll_metrics.csv` using monotonic microseconds plus separate calculated-server/GMT clock observations. Tick rows append `boundary_status`, `copy_error`, batch returned/fresh counts and `batch_capped`; batch events append run/batch/interval identifiers. Unverified overlap or a non-zero API error preserves returned raw rows but pauses that symbol without advancing its cursor. A cap is continued through the inclusive millisecond/occurrence cursor; a cap with no progress pauses. TimeCurrent is only the last quote clock; TimeTradeServer is separately a calculated estimate. UTC must not be inferred from TimeCurrent during a closed session. Failed or unsynchronized bar-history reads retry independently every five seconds; partial unsynchronized rates are not promoted as completed bars.
 
-Attach it to one chart in the intended Wine 10 MT5 terminal. The two configured symbols must already be selected in Market Watch; the EA does not call SymbolSelect or alter the user's Market Watch state. Compile with that terminal's MetaEditor. **Do not enable terminal trade permissions for this collector.** Compile success is not runtime completeness proof. First run a short Demo test, inspect all files and events, then test Live only while terminal trade permission remains disabled. The code has not been compiled in this repository environment.
+Attach it to one chart in the intended Wine 10 MT5 terminal. Every symbol enabled in the collector's actual runtime inputs must already be selected in Market Watch; the EA does not call SymbolSelect or alter the user's Market Watch state. Compile with that terminal's MetaEditor. **Do not enable terminal trade permissions for this collector.** Compile success is not runtime completeness proof. First run a short Demo test, inspect all files and events, then test Live only while terminal trade permission remains disabled. The code has not been compiled in this repository environment.
 
 ## Persistent Python research environment
 
@@ -56,11 +56,29 @@ Use the environment's interpreter for research tools and tests:
   -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
 ```
 
+
+## Selected normalized research store (not implemented yet)
+
+The current target separates four responsibilities:
+1. Original collector CSV and published JSON bytes remain immutable raw evidence; archive them as content-hashed gzip copies.
+2. The existing SQLite `index.sqlite3` remains the archive catalogue for run/chunk identity, source hashes/paths, validation findings, symbol specifications and ingestion state. It is not the normalized fact database.
+3. One persistent local DuckDB `research.duckdb` is selected for typed, queryable market observations. The future account decision/risk/execution ledger remains separate SQLite.
+4. Parquet is an on-demand format for frozen reproducible research/model datasets, not a permanent second mirror.
+
+The normalized path must read immutable archived bytes, never actively appended MT5 files. Preserve source run, relative path, full-file SHA-256 and physical source row number. Retain broker-server time semantics; do not silently convert naive server-time strings to UTC. The active scope is LIVE / HFMarketsKE-Live2 / XAUUSD only. The normalized database and normalizer have not yet been implemented or performance-accepted.
+
+### Host benchmark fixture and acceptance
+
+The audited fixture is the first 183,272 rows (tick sequences 1–183,272) from eight closed LIVE XAUUSD hourly chunks. The physical sequence 183,273 belongs to a batch that crosses into the next hour, so that terminal batch is excluded from the benchmark prefix without altering the raw file. The audit checked all 25 source columns and verified unchanged source hashes.
+
+The replacement benchmark compares SQLite `executemany`, DuckDB Python Appender and DuckDB native `read_csv` ingestion with explicit column types. It repeats each path in rotated order, records comparator and exact mismatch details, measures uniqueness-index creation and checkpoint separately, and evaluates representative analytical queries. These are source-to-committed-store timings, not a pure CPU/engine microbenchmark. No storage-performance acceptance is claimed until correctness, provenance, durability, query behaviour and storage footprint all pass.
+
+
 ## Python ingestor
 
 Source: \`xauusd_market_data/ingest.py\`
 
-It is standard-library-only and reads from the MT5 Common Files folder. It never deletes/edits source files. It skips files that changed recently or while a copy is being made, hashes source bytes, creates immutable gzip copies, and indexes run/chunk/symbol-spec/quality-event metadata in SQLite. It validates tick sequences across stable hourly chunks per run/symbol and persists run-level quality issues; affected symbol chunks are degraded. It accepts v1.04 tick files as legacy/unclassified while validating v1.05 batch metadata and poll metrics. Changed append-only CSVs receive a new content-addressed archive object. Duplicate quality-event rows are deduplicated.
+It is standard-library-only and reads from the MT5 Common Files folder. It never deletes/edits source files. It skips files that changed recently or while a copy is being made, hashes source bytes, creates immutable gzip copies, and indexes run/chunk/symbol-spec/quality-event metadata in SQLite. This is the raw archive/catalogue path; it does not yet create or update the selected normalized DuckDB research database. It validates tick sequences across stable hourly chunks per run/symbol and persists run-level quality issues; affected symbol chunks are degraded. It accepts v1.04 tick files as legacy/unclassified while validating v1.05 batch metadata and poll metrics. Changed append-only CSVs receive a new content-addressed archive object. Duplicate quality-event rows are deduplicated.
 
 Example dry run:
 
