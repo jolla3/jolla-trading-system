@@ -967,6 +967,11 @@ def run_duckdb_native_load(
                 maximum_sequence=EXPECTED_BENCHMARK_MAX_SEQUENCE,
             )
             inserted_files += 1
+        if inserted_files != len(reference.files):
+            raise BenchmarkError(
+                f"DuckDB native CSV path read {inserted_files} files, "
+                f"expected {len(reference.files)}"
+            )
         connection.execute("COMMIT")
         load_seconds = time.perf_counter() - started
 
@@ -1008,7 +1013,14 @@ def run_duckdb_native_load(
 def open_read_connection(engine: str, database_path: Path):
     if engine == "sqlite_executemany":
         return sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
-    return duckdb.connect(str(database_path), read_only=True)
+    return duckdb.connect(
+        str(database_path),
+        read_only=True,
+        config={
+            "threads": str(DUCKDB_THREADS),
+            "memory_limit": DUCKDB_MEMORY_LIMIT,
+        },
+    )
 
 
 def compare_full_tables(
