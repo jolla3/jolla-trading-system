@@ -277,6 +277,22 @@ class SnapshotPublisherTests(unittest.TestCase):
         self.assertEqual(demo_results[0].status, "published")
         self.assertTrue((demo_published / f"{SNAPSHOT_ID}.json").is_file())
 
+    def test_payload_capture_time_must_match_ready_manifest(self) -> None:
+        ready, _, _ = self.write_handoff()
+        packet = make_packet()
+        packet["captured_at"]["value"] = "2026-11-16T12:00:01"
+        raw = json.dumps(packet, separators=(",", ":")).encode("utf-8")
+        payload_path = self.handoff / f"{SNAPSHOT_ID}.pending.json"
+        payload_path.write_bytes(raw)
+        manifest = json.loads(ready.read_text(encoding="utf-8"))
+        manifest["payload_bytes"] = len(raw)
+        ready.write_text(json.dumps(manifest), encoding="utf-8")
+
+        results, errors = publisher.publish_once(self.handoff, self.published)
+
+        self.assertEqual(results, [])
+        self.assertTrue(any("capture time does not match" in error for error in errors))
+
     def test_stale_quote_is_rejected_even_when_schema_valid(self) -> None:
         packet = make_packet()
         packet["quote"]["age_ms"] = 30001
