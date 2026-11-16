@@ -120,6 +120,7 @@ class _CatalogueView:
     head_size: int
     observation_count: int
     observations: tuple[_ObservationMetadata, ...]
+    head_observation: _ObservationMetadata
     accepted_object: _ObjectMetadata | None
 
 
@@ -523,6 +524,7 @@ def _read_metadata_snapshot(
             head_size=head_row["head_size"],
             observation_count=head_row["observation_count"],
             observations=observations,
+            head_observation=latest,
             accepted_object=accepted_object,
         )
     except CatalogueSnapshotError:
@@ -738,10 +740,7 @@ def build_path_snapshot(
     accepted prefix. Reconciliation returns complete chronology but verifies only
     the selected current head archive.
     """
-    if checkpoint is not None and reconciliation:
-        complete_history = True
-    else:
-        complete_history = checkpoint is None
+    complete_history = checkpoint is None or reconciliation
     view = _read_metadata_snapshot(
         catalogue_path,
         key,
@@ -750,64 +749,46 @@ def build_path_snapshot(
         timeout=timeout,
     )
     cache: dict[str, _VerifiedObject] = {}
-    all_rows_for_head = view.observations
-    if checkpoint is not None and not reconciliation:
-        # The metadata reader returns the accepted suffix only. The current
-        # head is the final suffix object, or the accepted cursor if unchanged.
-        if all_rows_for_head:
-            head_observation = all_rows_for_head[-1]
-        else:
-            raise _integrity(
-                "ACCEPTED_HEAD_HISTORY_MISSING",
-                "Accepted head is not represented in the returned observation suffix",
-            )
-    else:
-        if not all_rows_for_head:
-            raise CatalogueIntegrityError(
-                "OBSERVATION_HISTORY_MISSING",
-                "No current observed source object is available",
-            )
-        head_observation = all_rows_for_head[-1]
+    head_observation = view.head_observation
 
-    # A no-change checkpoint has an empty suffix. The cursor object is fetched
-    # separately only when no suffix event exists.
-    if checkpoint is not None and not reconciliation and not all_rows_for_head:
-        raise CatalogueIntegrityError(
-            "ACCEPTED_CURSOR_SNAPSHOT_NOT_MATERIALIZED",
-            "Internal catalogue snapshot omitted the accepted cursor row",
-        )
-
-    if checkpoint is not None and not reconciliation:
-        # The normal incremental path always materializes a suffix; an unchanged
-        # path is handled below by querying the current object from the path head.
-        pass
-
-    verified_by_id: dict[str, _VerifiedObject] = {}
     if reconciliation:
-        current_verified = _verify_object(archive_root, head_observation.object, view.source_run_id, cache)
-        revisions = tuple(
-            _revision(item, current_verified if item.source_object_id == head_observation.source_object_id else None)
-            for item in all_rows_for_head
+        current_verified = _verify_object(
+            archive_root, head_observation.object, view.source_run_id, cache
         )
-    else:
-        for item in all_rows_for_head:
+        revisions = tuple(
+            _revision(
+                item,
+                current_verified if item.observation_id == head_observation.observation_id else None,
+            )
+            for item in view.observations
+        )
+        exact_prefix: bool | None = None
+        accepted_prefix_sha256 = head_observation.observed_sha256
+
+    elif checkpoint is None:
+        verified_by_id: dict[str, _VerifiedObject] = {}
+        for item in view.observations:
             verified_by_id[item.source_object_id] = _verify_object(
                 archive_root, item.object, view.source_run_id, cache
             )
         current_verified = verified_by_id[head_observation.source_object_id]
-        revisions = tuple(_revision(item, verified_by_id[item.source_object_id]) for item in all_rows_for_head)
+        revisions = tuple(
+            _revision(item, verified_by_id[item.source_object_id])
+            for item in view.observations
+        )
+        exact_prefix = None
+        accepted_prefix_sha256 = head_observation.observed_sha256
 
-    exact_prefix: bool | None = None
-    accepted_prefix_sha256 = current_verified.path.name  # replaced immediately with the digest below
-    accepted_prefix_sha256 = head_observation.observed_sha256
-    if checkpoint is not None and not reconciliation:
+    else:
         accepted_metadata = view.accepted_object
         if accepted_metadata is None:
             raise CatalogueIntegrityError(
                 "ACCEPTED_SOURCE_OBJECT_MISSING",
                 "Accepted checkpoint object is missing from the captured SQLite metadata snapshot",
             )
-        accepted_verified = _verify_object(archive_root, accepted_metadata, view.source_run_id, cache)
+        accepted_verified = _verify_object(
+            archive_root, accepted_metadata, view.source_run_id, cache
+        )
         if (
             accepted_metadata.source_object_id != checkpoint.source_object_id
             or accepted_metadata.sha256 != checkpoint.sha256
@@ -819,6 +800,20 @@ def build_path_snapshot(
                 "ACCEPTED_SOURCE_OBJECT_MISMATCH",
                 "Verified accepted source object does not match DuckDB checkpoint metadata",
             )
+
+        verified_by_id: dict[str, _VerifiedObject] = {}
+        for item in view.observations:
+            verified_by_id[item.source_object_id] = _verify_object(
+                archive_root, item.object, view.source_run_id, cache
+            )
+        if head_observation.source_object_id == checkpoint.source_object_id:
+            current_verified = accepted_verified
+        else:
+            current_verified = verified_by_id[head_observation.source_object_id]
+        revisions = tuple(
+            _revision(item, verified_by_id[item.source_object_id])
+            for item in view.observations
+        )
         exact_prefix = _compare_accepted_prefix(
             current_verified,
             accepted_verified,
