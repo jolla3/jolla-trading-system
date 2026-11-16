@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture Short
 
 **Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. Future execution remains separately gated.  
-**Version:** 0.5  
+**Version:** 0.6  
 **Last updated:** 2026-11-16  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
@@ -178,7 +178,7 @@ This is the current delivery position, not a replacement for the product destina
 
 - MetaEditor: 0 errors, 0 warnings; EX5 installed.
 - 64 Python/static source-contract tests passed.
-- Nine LIVE XAUUSD snapshots (M15 opens 15:45–17:45 broker time) published and validated; 64 completed bars per timeframe; sampled M1/M5/M15 OHLC aggregation differences were zero.
+- Ten LIVE XAUUSD snapshots (M15 opens 15:45–18:00 broker time) published and independently audited; all source/archive bytes and manifest hashes/sizes matched; nine consecutive M15 intervals had no gaps. Across the ten snapshots, 3,200 completed bars and 50 forming bars passed OHLC/field checks, all ten quotes passed consistency checks, and 370 complete overlapping M1/M5/M15 aggregation comparisons had zero OHLC mismatches.
 - One 60-second coexistence sample showed collector progress and no sign of degradation in the observed records; CPU averaged 9.60% of one core, peaked at 17%, RSS about 152–154 MiB. This is not proof of zero impact or a before/after baseline.
 - Data quality remains degraded: tick sample disabled, external context/session schedule absent, instrument class unknown. Not approved as unqualified AI input.
 - Completed bars use naive broker-server wall time; observed server clock UTC+2, EAT UTC+3.
