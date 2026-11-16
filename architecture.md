@@ -1106,6 +1106,10 @@ For each newly observed source revision:
 
 The source path head in SQLite and the normalized checkpoint in DuckDB are not a distributed transaction. Recovery reconciles them by immutable source-object identity. A catalogue object absent from DuckDB is pending work. An object already committed with the same source hash and accepted prefix is an idempotent no-op. A newer append-only object can add only its uncommitted suffix. A head regression, missing object, prefix mismatch or inconsistent checkpoint halts that source path for investigation; never guess whether rows were committed.
 
+#### Logical table map and production identity rules
+
+The detailed v1 logical table map, keys and migration requirements are maintained in `research/xauusd-market-data-collector-and-qwen-benchmark.md`, Section 11.6. Production facts are unique by stable source occurrence `(run_id, source_relative_path, source_record_number)`, while the market tick identity `(run_id, symbol, tick_sequence)` is intentionally non-unique so duplicate source observations can be preserved and assessed. The benchmark's unique tick-key index applies only to its clean 183,272-row fixture.
+
 #### Fact groups and identity
 
 - **Tick observations:** preserve all v1.04/v1.05 raw tick fields and source occurrence lineage. Stable source-occurrence identity is `(run_id, source_relative_path, source_record_number)`; retain the exact `source_object_id`/full hash as the immutable byte-version provenance for that occurrence. The market identity `(run_id, symbol, tick_sequence)` is a non-unique grouping key for sequence/gap/conflict assessment, not a production uniqueness constraint. Preserve every duplicate/conflicting source occurrence and mark all occurrences sharing a conflicted market identity ineligible in validated analytical views.
