@@ -87,6 +87,10 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn("SNAPSHOT_INCOMPLETE_HANDOFF_CLEANED", self.code)
         self.assertIn("SNAPSHOT_PENDING_HANDOFF_ABANDONED", self.code)
 
+    def test_copyticks_sampling_is_refused_on_live(self) -> None:
+        self.assertIn('InpExpectedAccountMode=="LIVE" && InpTickSampleCount>0', self.code)
+        self.assertIn("CopyTicks sampling is DEMO-only", self.code)
+
     def test_tick_provenance_reports_disabled_default(self) -> None:
         self.assertIn("ticks-disabled-v1", self.code)
         self.assertIn("recent-ticks-64-v1", self.code)
