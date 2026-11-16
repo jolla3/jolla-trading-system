@@ -1129,7 +1129,7 @@ Raw evidence is never deleted because it is degraded. Separate structural admiss
 
 #### Index and query policy
 
-The benchmark supports native CSV ingestion for the tested analytical workload. Keep the compound tick identity index as a correctness constraint, not a point-lookup accelerator. Do not add a single-column `tick_sequence` index until a representative normalized multi-run workload demonstrates that its build/storage/write cost is worthwhile. Keep DuckDB's analytical scans and time-window queries as the first-class workload; retain SQLite for the raw archive catalogue and the separate future account decision/risk/execution ledger.
+The benchmark supports native CSV ingestion for the tested analytical workload. Do not carry the fixture's unique `(run_id, symbol, tick_sequence)` index into production: it would reject duplicate market-key observations that must be preserved. Enforce uniqueness on the stable source-occurrence key `(run_id, source_relative_path, source_record_number)` instead; detect market-key collisions with non-unique grouping/indexing and versioned quality assessment. Do not add a single-column `tick_sequence` index until a representative normalized multi-run workload demonstrates that its build/storage/write cost is worthwhile. Keep DuckDB's analytical scans and time-window queries as the first-class workload; retain SQLite for the raw archive catalogue and the separate future account decision/risk/execution ledger.
 
 #### Required failure and acceptance tests before production-store creation
 
