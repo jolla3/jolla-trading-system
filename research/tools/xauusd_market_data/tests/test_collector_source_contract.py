@@ -16,7 +16,7 @@ class CollectorSourceContractTests(unittest.TestCase):
 
     def test_default_collection_scope_is_xauusd_only(self) -> None:
         defaults = re.findall(
-            r'^\\s*input string InpSymbols\\s*=\\s*"([^"]*)";',
+            r'^\s*input string InpSymbols\s*=\s*"([^"]*)";',
             self.source,
             flags=re.MULTILINE,
         )
