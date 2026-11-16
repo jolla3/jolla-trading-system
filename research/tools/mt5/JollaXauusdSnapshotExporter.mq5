@@ -816,6 +816,8 @@ bool RuntimeIdentityMatches()
       return false;
    if(AccountInfoString(ACCOUNT_SERVER)!=g_server)
       return false;
+   if(AccountInfoString(ACCOUNT_CURRENCY)!=g_account_currency)
+      return false;
 
    ENUM_ACCOUNT_TRADE_MODE current_mode=
       (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
