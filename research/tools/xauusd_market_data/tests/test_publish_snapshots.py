@@ -244,6 +244,16 @@ class SnapshotPublisherTests(unittest.TestCase):
         self.assertEqual(results, [])
         self.assertTrue(any("different SHA-256" in error for error in errors))
 
+    def test_hf_markets_company_label_is_normalized_to_hfm(self) -> None:
+        packet = make_packet()
+        packet["instrument"]["broker_company"] = "HF Markets (SV) Ltd."
+        self.write_handoff(packet=packet)
+
+        results, errors = publisher.publish_once(self.handoff, self.published)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(results[0].status, "published")
+
     def test_wrong_server_is_rejected(self) -> None:
         packet = make_packet()
         packet["instrument"]["server"] = "Other-Server"
