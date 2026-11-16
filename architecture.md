@@ -766,17 +766,20 @@ Keep four processes/authority domains distinct:
 
 ### 15.2 Repository and branch reconciliation
 
-The canonical repository is `jolla3/jolla-trading-system`. The implementation branch `work/xauusd-market-pipeline-20261114` is 56 commits ahead of `main` and contains the collector, Python ingestor, tests, market-state schema, frozen Qwen challenge set and detailed Gold design. The local checkout's only reported untracked item at the audit was Python `__pycache__`; generated cache is not source.
+The canonical repository is `jolla3/jolla-trading-system`. The implementation branch `work/xauusd-market-pipeline-20261114` contains 56 commits from `main` and is zero commits behind. It is the source of truth for the collector, Python ingestor, tests, market-state schema, frozen Qwen challenge set and detailed Gold specification.
 
-The separate documentation branch `research/gold-workbench-establishment` was created from the older `main` and diverged from the implementation branch. Do not merge that branch wholesale: its documents were based on an older PRD/architecture version and its changes could overwrite the implementation branch's Gold-specific material. The intended integration is a new branch from the implementation branch, with the workbench requirements and updated evidence merged into the existing PRD/architecture sections while retaining the collector-specific section, schema, benchmark and tool files.
+The documentation integration was completed on `research/v29-source-audit-20261116`, based on the implementation branch. At the time of integration it compared as 61 commits ahead of `main`, zero behind:
+- the original 56 implementation commits remain in its ancestry;
+- three documentation commits integrate the Gold Workbench and one-symbol shadow plan into the existing PRD and architecture;
+- two commits import the immutable V29 source snapshot and add its forensic report.
 
-Before any merge/push:
-- verify local worktree and remotes;
-- preserve all 56 implementation commits;
-- retain the existing `research/xauusd-market-data-collector-and-qwen-benchmark.md`, schema, challenge set, collector, ingestor and tests;
-- compare documentation changes semantically and keep both sets of requirements;
-- record exact source/test commit and source hashes;
-- do not force-push, rewrite history or delete either source branch as part of integration.
+The older `research/gold-workbench-establishment` remains a separate three-commit documentation branch from the earlier `main` and diverges from the implementation history. It was not merged wholesale, deleted or rewritten. Its content was reviewed selectively; the canonical Gold implementation/specification was retained.
+
+The current exporter branch, `work/xauusd-snapshot-exporter-20261116`, was created directly from audit commit `df41f5da485a4576e76287da21d1932aef832308`. It is a new feature branch; `main`, the implementation branch, the audit branch and the older documentation branch are not modified by exporter work.
+
+The integrated documentation preserves `research/xauusd-market-data-collector-and-qwen-benchmark.md`, `schemas/xauusd-market-state-v1.schema.json`, `research/benchmarks/xauusd-challenge-set-v1.yaml`, the v1.05 collector, Python ingestor and tests. Do not replace or rewrite those source-of-truth artifacts as part of exporter implementation.
+
+For later branch review, verify commit ancestry and file-level changes rather than relying on branch names or commit counts alone. Do not force-push, rewrite history or delete either historical source branch as part of this integration.
 
 ### 15.3 Legacy multi-symbol failure audit
 
@@ -795,25 +798,56 @@ Do not solve the problem by truncating the old EA's instrument list, renaming sy
 
 ### 15.4 Snapshot exporter
 
-The exporter is a separate read-only MQL5 EA or equivalent verified MT5-side process, attached in a separate chart/context. It must not modify the running collector or read any CSV that the collector is currently appending.
+The exporter is a separate read-only MQL5 EA attached to its own chart/context. It is a new observation producer; it does not reuse, fork or modify the running collector. It must never read a CSV or other file that the collector is actively appending.
 
-**Configuration is explicit and narrow:** expected account environment LIVE, expected server HFMarketsKE-Live2, symbol XAUUSD, required timeframes M1/M5/M15/H1/H4 and bounded lookback/window. Startup fails closed if any identity mismatch occurs. It does not infer its symbol from the attached chart and does not enumerate all market symbols.
+**Identity and startup fence**
 
-**Snapshot input fields:** exact broker/company/server/environment, symbol and time-valid contract fingerprint; source server time and UTC offset evidence; latest tick Bid/Ask/Last/flags/time_msc; quote age/status; bounded recent CopyTicks summary with requested/returned/error/cursor quality where captured; synchronized completed M1/M5/M15/H1/H4 bars and a clearly separate forming-bar object; session observations; measured data-quality issues; exporter/collector/schema provenance. Fields absent from the source are null with a quality reason, never guessed. Account login, credentials, balance/equity, positions and orders are excluded.
+- Compile-time source defaults and runtime inputs pin broker company to HFM, account mode to LIVE/real, server to `HFMarketsKE-Live2` and symbol to exact `XAUUSD`.
+- Startup checks the terminal connection, company/server/account mode, and exact symbol properties. It checks `SYMBOL_SELECT` and refuses to run if XAUUSD is not already in Market Watch. It does not call `SymbolSelect`, infer a symbol from the attached chart, enumerate other instruments or change terminal settings.
+- Any identity mismatch, missing tick, invalid Bid/Ask, invalid contract fingerprint or unsupported account mode fails closed. No account login, balance, equity, positions, orders or credentials are read into the packet.
 
-**Read-only boundary:** no `CTrade`, OrderSend, OrderSendAsync, OrderCheck used as an execution preflight, position/order/deal mutation or any trade request. It must not call SymbolSelect or change Market Watch. No terminal permission toggles. Static source scan and compiled-binary/source hash review are required.
+**Trigger and bounded market reads**
 
-**No interference contract:**
-- output directory is separate from `JollaResearch/HFM/<mode>/<server>/<run-id>/`;
-- exporter maintains no shared mutable cursor or file handle with the collector;
-- CopyTicks/CopyRates requests are bounded and scheduled at a measured cadence, not every market tick;
-- it does not read, rename, rotate or lock collector files;
-- startup, write or validation failures do not pause/stop the collector;
-- CPU, memory, history-sync duration and observed collector timer-lag impact are measured before shadow cadence is increased.
+- Use a low-frequency millisecond timer (initial target 5 seconds) only to detect a new M15 bar. Produce at most one snapshot per newly completed M15 interval. Do not build a tick-triggered or 500 ms exporter.
+- Read exactly 64 completed bars for M1/M5/M15/H1/H4 plus one separate forming bar per timeframe. Use `CopyRates` with fixed bounds, check `SERIES_SYNCHRONIZED`, and require the exact count. If any required series is partial/unsynchronized, retry only within a small bounded attempt window; otherwise record a skipped snapshot and wait for the next eligible M15 boundary. Never label partial history complete.
+- Read the current quote with `SymbolInfoTick` after the history requests and validate quote age against the configured maximum. A stale quote prevents publication.
+- One bounded recent tick sample (initial cap 64) may be requested once per snapshot using `CopyTicks`; this is a descriptive sample only, not a continuous cursor or replacement for collector tick evidence. Preserve its count, cap status, sample interval, cursor quality and call duration. Mark the schema's tick cursor `incomplete` even when the sample succeeds: no continuous coverage is claimed. If tick synchronization blocks or causes stale quote/resource impact, abandon the snapshot; the collector remains untouched.
+- Record the exact instrument contract fingerprint using the same field set and SHA-256 construction as the collector's `BuildSpecFingerprint`. Preserve original broker-server times. A calculated UTC estimate and its offset quality are labelled as estimates, not broker-observed UTC.
 
-**Publication protocol:** construct a complete snapshot in memory; validate required fields and symbol identity; write a uniquely named temporary file in the destination directory; flush and close; compute/verify its bytes/hash; publish under an immutable snapshot ID only through a same-volume atomic rename/publication mechanism whose semantics have been tested on the actual Wine/MT5 Common Files and Ubuntu path. If atomic rename cannot be proven for that location, publish into a local Linux staging directory through a verified IPC/closed-file handoff. The Python reader accepts only finalized published files and verifies hash/size before parse. Never read a .tmp file. No reader/writer can observe a half-written snapshot.
+**Snapshot envelope**
 
-A separate exporter adds history requests to the same terminal and can affect terminal history synchronization/cache behaviour. This is bounded additional read load, not zero interference. Begin at a conservative cadence (for example, one eligible completed-M15 snapshot) and compare collector timer-lag/poll-duration metrics before and during exporter operation. If material degradation is observed, reduce cadence or use already-finalized captured data for development fixtures.
+Emit the existing `xauusd.market-state.v1` schema, not a new input schema. Required envelope fields include `schema_version`, unique `snapshot_id`, `captured_at`, research `decision_scope`, exact `instrument`, `clock`, `quote`, M1/M5/M15/H1/H4 `bars`, bounded `ticks`, `measurements`, `sessions`, `external_context`, `data_quality` and `provenance`.
+
+The existing v1 schema intentionally has no top-level `last` or tick-flags quote field; include those observed tick values as typed `measurements`, without adding unapproved properties to the input contract. Its session envelope contains schedule references rather than the full session timetable; report unmeasured schedules as unknown/not measured. Macro/event/news arrays may be empty only with explicit data-quality issues stating that these feeds are not connected. Unknown values are null or marked unknown; they are never calculated from guesses.
+
+The payload hash cannot be embedded in the payload bytes it hashes. Keep `snapshot_hash_sha256`, payload byte length and snapshot identity in the separate readiness manifest / publisher record. The optional input-schema hash field is null or omitted for this protocol.
+
+**Closed-file handoff and atomic publication**
+
+The exporter writes a uniquely named payload such as `<snapshot_id>.pending.json` in its own MT5 Common Files namespace:
+`JollaResearch/QwenShadow/LIVE/HFMarketsKE-Live2/XAUUSD/<exporter_run_id>/pending/`.
+
+It flushes and closes the payload before writing a separate `<snapshot_id>.ready.json` manifest. The manifest contains a protocol version, exact payload basename, byte length, snapshot ID, exporter/schema version and the pinned LIVE/server/symbol identity. The publisher ignores missing/invalid manifests, missing payloads, unsafe paths, size mismatches, malformed JSON, schema failures, hash mismatch or identity mismatch. It never reads a `.pending` file without its valid readiness manifest.
+
+Do not treat MQL5 `FileMove` as atomic: the MQL5 API documents a move/rename operation but does not promise atomic visibility. The Python publisher reads and verifies the closed Common Files payload, writes its exact bytes to an exclusive temporary file in the final Linux published directory, flushes and fsyncs, verifies the digest, checks filesystem identity, and performs same-filesystem POSIX `os.replace`. Only immutable final `.json` files in that published directory are eligible for the future Qwen runner. Existing final files are never overwritten; same ID/same hash is an idempotent repeat, and same ID/different hash is a hard conflict.
+
+The payload and readiness marker are exporter-owned evidence. The publisher does not rotate, truncate, rename or delete any collector file. Do not remove the handoff source until a separate retention policy is designed.
+
+**Read-only and non-interference proof**
+
+Static source review must confirm no `CTrade`, `OrderSend`, `OrderSendAsync`, `OrderCheck`, position/order/deal enumeration or mutation API, terminal permission change, shell/HTTP/Ollama call or execution-ledger access. The code must not write anywhere beneath `JollaResearch/HFM/`. Tests assert the exact single-symbol identity and absence of forbidden APIs.
+
+Separate chart context does not mean zero shared resource impact. The exporter shares terminal CPU, history synchronization, filesystem and Market Watch state with the collector. Measure exporter CopyRates/CopyTicks duration, memory/CPU where measurable and collector `TIMER_LAG` / poll-duration changes during a short controlled test. Start with the lowest cadence; stop exporter testing, not the collector, if measurable adverse impact appears.
+
+**Plan challenge and mitigations**
+
+- A 500 ms timer / OnTick loop would duplicate work and contend with the collector. Use a 5-second timer solely to detect M15 completion.
+- Unlimited or historical `CopyTicks` requests could wait for synchronization and cause long delays. Cap the recent sample at 64; measure it; reject stale output; do not claim continuity.
+- Assuming `CopyRates` returns the requested history is unsafe. Require synchronization and exact counts, bound retries and reject partial packets.
+- A same-name temp file or MQL5 `FileMove` is not proof of atomic publication. The closed-payload/readiness-manifest protocol prevents readers from consuming the writer's active file; Python `os.replace` publishes the final immutable file atomically on the same filesystem.
+- Empty session/news arrays can be misread as “no events.” Add explicit quality issues and unknown/not-connected status.
+- A separate chart still shares terminal and history resources. Measure timer lag and polling duration before increasing cadence.
+- A hash stored inside the object being hashed is self-referential. Store the payload digest in the external readiness/publisher record.
 
 ### 15.5 Qwen entry-shadow output contract
 
@@ -877,10 +911,10 @@ The journal is append-only. A correction is a new annotation/event referencing t
 
 ### 15.9 Delivery gates
 
-1. Branch/provenance reconciliation: implementation history and files preserved; docs integrated without deleting Gold-specific design.
-2. Legacy failure audit: exact V29 multi-symbol error reproduced and traced; no patch until evidence supports one.
-3. Exporter contract: one-symbol identity checks, read-only API boundary, separate output, atomic publication proof and measured resource impact.
-4. Output schema/runner: strict input/output validation, one-active inference/coalescing, append-only shadow journal and fault tests.
+1. Repository/provenance reconciliation: complete; 56 implementation commits, three docs integration commits and two V29 audit/import commits are preserved on the integrated lineage.
+2. Legacy failure audit: source-level V29 audit complete; exact historical runtime failure and reproducible root cause remain pending. No V29 patch until evidence supports one.
+3. Snapshot exporter: exact one-symbol identity, read-only API boundary, bounded reads, complete v1 packet, closed-file readiness handoff, schema/hash/identity validation, final same-filesystem atomic publication and measured collector impact.
+4. Output schema/runner: strict versioned decision schema, one-active inference/coalescing, append-only shadow journal and fault tests.
 5. Model pin: local exact digest/runtime/parameters captured; reproducible cold/warm benchmark and memory/latency report.
 6. Shadow observation: XAUUSD-only input and journal verified; zero broker commands; rejected/abstained/stale/invalid cases covered.
 
