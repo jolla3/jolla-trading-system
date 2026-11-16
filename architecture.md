@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture
 
 **Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
-**Version:** 0.5  
+**Version:** 0.6  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
 **Last updated:** 2026-11-16
@@ -963,7 +963,24 @@ The present raw CSV ingestion/archive and JSON snapshot publication paths do not
 4. **Derived analytical datasets:** reproducible frequency, spread, quote-gap, volatility, session, regime and price-action measurements with formula/version, units, input lineage and observation time.
 5. **Consumers:** replay, benchmark and eventually the Qwen shadow path. Consumers read validated immutable or normalized data, never actively appended collector files.
 
-The normalized store is not implemented by the evidence recorded in this milestone. Do not claim that SQLite's current run/chunk/index metadata is already the analytical database. Before implementation, settle timestamp/timezone semantics, stable identity keys, duplicate handling, idempotent re-ingestion, late/corrected records, quality propagation, raw-to-normalized lineage and replay reproducibility. Avoid a second source of truth for broker facts.
+#### Selected storage decision (not yet implemented)
+
+Use the existing SQLite `index.sqlite3` as the raw-archive catalogue and add one persistent local DuckDB `research.duckdb` as the normalized analytical store. Keep the immutable gzip CSV/JSON archive as the evidence source of truth. Export Parquet only for frozen, reproducible research datasets; do not maintain a permanent Parquet mirror. This avoids duplicating the normalized facts across an additional file dataset while retaining a portable export format. The separate future account decision/risk/execution ledger remains SQLite; the research DuckDB database has no broker-command authority.
+
+The normalized research database is scoped to HFM / HFMarketsKE-Live2 / LIVE / XAUUSD. It must reject XAUUSD247 and DEMO data from this active research path. The normalizer reads only stable archived bytes, never actively appended MT5 Common Files. It tracks a per-source-path row checkpoint and prefix fingerprint, processes only appended rows, and commits data plus checkpoint atomically in DuckDB. A changed historical prefix is quarantined as a source-integrity issue, not silently rewritten.
+
+#### Identity, provenance and time contract
+
+- **Ticks:** candidate fact identity `(run_id, symbol, tick_sequence)`, accepted only after run-level sequence validation. Multiple ticks may share one millisecond; timestamp-only deduplication is forbidden. `batch_sequence` groups a CopyTicks batch and is not an individual-tick key. Preserve every source occurrence and attach source-relative path, SHA-256 and row number.
+- **Poll metrics:** `(run_id, symbol, poll_sequence)`. **Quote snapshots:** `(run_id, symbol, poll_sequence)`. **Clock samples:** `(run_id, poll_sequence)`.
+- **Completed bars:** canonical market-bar identity is symbol/timeframe/broker-server open time, with separate run/source observations. A bar repeated across overlapping snapshots is not a new market bar. **Forming bars** are observations, not final bars.
+- **Events:** source SHA-256 plus source row number preserves distinct occurrences, including identical-looking rows.
+- **Snapshots:** snapshot ID and payload SHA-256 identify the immutable packet; repeated contained bars remain capture sightings and must not inflate market-bar counts.
+- **Time:** retain original broker-server wall time and raw millisecond values. Do not infer UTC from the numeric shape of a timestamp or apply one present-day offset to history. UTC derivation requires contemporaneous clock evidence with defensible provenance.
+
+DuckDB is embedded and its MVP access model is single-writer-process. Serialize ingestion and analysis access under a process lock; do not run a second process as a concurrent writer. Start with two threads and a 4 GiB memory cap on the 16 GiB host, and tune only after a representative benchmark on archived copies. DuckDB supports persistent storage and larger-than-memory spill, but benchmark the actual query mix and keep temporary storage on a verified local filesystem. These are selected design constraints, not runtime acceptance evidence.
+
+The normalized store is not implemented by this milestone. The existing SQLite run/chunk/spec/quality tables remain archive/index metadata, not analytical fact tables. Before code, finish the typed table schema, append checkpoint/replay protocol, malformed/duplicate/late-record policy, quality propagation, recovery behavior and host benchmark. Do not silently drop source occurrences or create a second authority for broker facts.
 
 ### 16.4 Instrument scope and historical preservation
 
@@ -975,12 +992,12 @@ For the observed collector run, the manifest says XAUUSD only even though the so
 
 **Implemented and evidenced:** exporter source/build, separate readiness handoff, publisher validation/atomic publication, 64 passing Python/static tests, ten independently validated LIVE snapshots (3,200 completed bars, 50 forming bars and zero mismatches across 370 complete M1/M5/M15 aggregation comparisons), and one bounded coexistence observation.
 
-**Pending:** longer observation and acceptance review; collector configuration/documentation reconciliation; normalized research-store design and implementation; analytical dataset pipeline; Qwen output schema/runner/journal; exact local model pin and benchmark; four-week coverage assessment; V29 runtime root-cause reproduction.
+**Pending:** longer observation and acceptance review; collector configuration/documentation reconciliation; normalized DuckDB schema, source-checkpoint protocol and host benchmark acceptance; research-store implementation; analytical dataset pipeline; Qwen output schema/runner/journal; exact local model pin and benchmark; four-week coverage assessment; V29 runtime root-cause reproduction.
 
 The V29 source-level audit is complete but the historical multi-symbol runtime failure has not been reproduced. No V29 patch is authorized by the source audit alone.
 
 ### 16.6 Transition to the target system
 
-The milestone sequence is: finish bounded exporter/coexistence validation → reconcile symbol configuration while preserving historical XAUUSD247 evidence → design normalized store and raw-to-normalized lineage → implement analytical datasets → build one-symbol XAUUSD entry-shadow schema/runner → pin and benchmark the local model → run point-in-time replay and shadow evaluation → consider Demo execution only after the existing account, risk, coordinator, recovery and authorization gates pass.
+The milestone sequence is: finish bounded exporter/coexistence validation → reconcile symbol configuration while preserving historical XAUUSD247 evidence → complete DuckDB schema, append-checkpoint/replay design and host benchmark → implement normalized ingestion and analytical datasets → build one-symbol XAUUSD entry-shadow schema/runner → pin and benchmark the local model → run point-in-time replay and shadow evaluation → consider Demo execution only after the existing account, risk, coordinator, recovery and authorization gates pass.
 
 This sequence does not remove or weaken the target architecture. It makes the dependency path explicit: the future AI trader depends on trustworthy market/event data, reproducible evidence and independent evaluation before it can be considered for any broker authority.
