@@ -116,6 +116,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
         previous_sha256: str | None,
         *,
         record_id_gap: bool = False,
+        stored_record_count: int | None = None,
     ) -> tuple[int, str, str, int]:
         digest = hashlib.sha256(data).hexdigest()
         object_id = source_object_id(RUN_ID, RELATIVE, digest)
@@ -142,7 +143,10 @@ class CatalogueSnapshotTests(unittest.TestCase):
                  archive_path, record_count, header_fingerprint)
                 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
                 """,
-                (object_id, RUN_ID, RELATIVE, digest, len(data), archive_rel, data.count(b"\n") - 1),
+                (
+                    object_id, RUN_ID, RELATIVE, digest, len(data), archive_rel,
+                    stored_record_count if stored_record_count is not None else data.count(b"\n") - 1,
+                ),
             )
             db.execute(
                 """
@@ -150,7 +154,10 @@ class CatalogueSnapshotTests(unittest.TestCase):
                 (run_id, relative_path, sha256, archive_path, row_count, validation_status)
                 VALUES (?, ?, ?, ?, ?, 'valid')
                 """,
-                (RUN_ID, RELATIVE, digest, archive_rel, data.count(b"\n") - 1),
+                (
+                    RUN_ID, RELATIVE, digest, archive_rel,
+                    stored_record_count if stored_record_count is not None else data.count(b"\n") - 1,
+                ),
             )
             cursor = db.execute(
                 """
@@ -342,6 +349,81 @@ class CatalogueSnapshotTests(unittest.TestCase):
         with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
         self.assertEqual(caught.exception.reason_code, "CHUNK_METADATA_MISSING")
+
+    def test_incomplete_final_append_row_is_deferred_not_quarantined(self) -> None:
+        initial_data = self._first_data()
+        self._add_revision(initial_data, "FIRST_SEEN", None)
+        initial = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(initial)
+
+        partial_data = initial_data + b"XAUUSD,run-1,1"
+        self._add_revision(
+            partial_data,
+            "APPEND_ONLY",
+            checkpoint.sha256,
+            stored_record_count=2,
+        )
+        bundle = adapter.build_path_snapshot(
+            self.catalogue_path, self.archive_root, KEY, checkpoint
+        )
+        self.assertEqual(bundle.snapshot.head.record_count, checkpoint.record_count)
+        self.assertTrue(bundle.exact_prefix_matches_checkpoint)
+        self.assertEqual(bundle.snapshot.observations[-1].record_count, checkpoint.record_count)
+        decision = evaluate_source_path(
+            bundle.snapshot,
+            checkpoint,
+            exact_prefix_matches_checkpoint=bundle.exact_prefix_matches_checkpoint,
+        )
+        self.assertEqual(decision.action, AdmissionAction.DEFER)
+        self.assertEqual(decision.reason_code, "APPEND_SUFFIX_NOT_COMPLETE_YET")
+
+    def test_partial_final_record_can_be_completed_by_later_append(self) -> None:
+        initial_data = self._first_data()
+        self._add_revision(initial_data, "FIRST_SEEN", None)
+        initial = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(initial)
+
+        partial_data = initial_data + b"XAUUSD,run-1,1"
+        partial_hash = hashlib.sha256(partial_data).hexdigest()
+        self._add_revision(
+            partial_data,
+            "APPEND_ONLY",
+            checkpoint.sha256,
+            stored_record_count=2,
+        )
+        completed_data = partial_data + (
+            ",2,2026.11.17 10:00:00,1794909600002,3,4000.00,4000.10\n"
+        ).encode()
+        self._add_revision(
+            completed_data,
+            "APPEND_ONLY",
+            partial_hash,
+            stored_record_count=2,
+        )
+        bundle = adapter.build_path_snapshot(
+            self.catalogue_path, self.archive_root, KEY, checkpoint
+        )
+        self.assertTrue(bundle.exact_prefix_matches_checkpoint)
+        self.assertEqual(bundle.snapshot.head.record_count, 2)
+        self.assertEqual([item.record_count for item in bundle.snapshot.observations], [1, 2])
+        decision = evaluate_source_path(
+            bundle.snapshot,
+            checkpoint,
+            exact_prefix_matches_checkpoint=bundle.exact_prefix_matches_checkpoint,
+        )
+        self.assertEqual(decision.action, AdmissionAction.APPEND)
+
+    def test_newline_terminated_short_csv_row_is_not_an_incomplete_append_tail(self) -> None:
+        malformed = self._first_data() + b"XAUUSD,run-1,1\n"
+        self._add_revision(
+            malformed,
+            "FIRST_SEEN",
+            None,
+            stored_record_count=2,
+        )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CSV_ROW_SHAPE_INVALID")
 
     def test_accepted_cursor_missing_on_path_fails_closed(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)

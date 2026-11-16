@@ -128,7 +128,9 @@ class _CatalogueView:
 class _VerifiedObject:
     path: Path
     record_count: int
+    observed_row_count: int
     header_fingerprint: str
+    ends_with_line_terminator: bool
 
 
 def _integrity(
@@ -582,9 +584,10 @@ def _archive_path(archive_root: Path, metadata: _ObjectMetadata) -> Path:
         ) from exc
 
 
-def _stream_gzip_digest(path: Path, expected_hash: str, expected_size: int) -> None:
+def _stream_gzip_digest(path: Path, expected_hash: str, expected_size: int) -> bool:
     digest = hashlib.sha256()
     size = 0
+    last_byte: int | None = None
     try:
         with gzip.open(path, "rb") as stream:
             while True:
@@ -593,6 +596,7 @@ def _stream_gzip_digest(path: Path, expected_hash: str, expected_size: int) -> N
                     break
                 digest.update(block)
                 size += len(block)
+                last_byte = block[-1]
     except FileNotFoundError as exc:
         raise CatalogueIntegrityError("ARCHIVE_MISSING", f"Archive object is missing: {path}") from exc
     except PermissionError as exc:
@@ -608,12 +612,16 @@ def _stream_gzip_digest(path: Path, expected_hash: str, expected_size: int) -> N
             "ARCHIVE_CONTENT_MISMATCH",
             f"Decompressed archive hash/size mismatch for {path}",
         )
+    return last_byte in (0x0A, 0x0D)
 
 
 def _parse_tick_csv(
     path: Path,
     metadata: _ObjectMetadata,
     source_run_id: str,
+    *,
+    allow_incomplete_tail: bool,
+    ends_with_line_terminator: bool,
 ) -> _VerifiedObject:
     try:
         with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as stream:
@@ -630,13 +638,46 @@ def _parse_tick_csv(
                     f"Tick CSV {path} is missing required headers {sorted(missing)}",
                 )
             fingerprint = header_fingerprint(headers)
-            records = 0
-            for row_number, row in enumerate(reader, start=2):
-                if None in row or any(value is None for value in row.values()):
+            complete_records = 0
+            observed_rows = 0
+            sentinel = object()
+            while True:
+                row = next(reader, sentinel)
+                if row is sentinel:
+                    break
+                observed_rows += 1
+                row_number = observed_rows + 1
+                if None in row:
                     raise CatalogueIntegrityError(
                         "CSV_ROW_SHAPE_INVALID",
-                        f"CSV record {row_number} has missing or extra fields in {path}",
+                        f"CSV record {row_number} has extra fields in {path}",
                     )
+                has_missing_cells = any(value is None for value in row.values())
+                missing_identity = row.get("symbol") is None or row.get("run_id") is None
+                if has_missing_cells or missing_identity:
+                    present_symbol = row.get("symbol")
+                    present_run_id = row.get("run_id")
+                    if present_symbol not in (None, EXPECTED_SYMBOL):
+                        raise CatalogueIntegrityError(
+                            "CSV_SYMBOL_MISMATCH",
+                            f"CSV record {row_number} symbol is not XAUUSD in {path}",
+                        )
+                    if present_run_id not in (None, source_run_id):
+                        raise CatalogueIntegrityError(
+                            "CSV_RUN_ID_MISMATCH",
+                            f"CSV record {row_number} run_id does not match catalogue source run",
+                        )
+                    if not allow_incomplete_tail or ends_with_line_terminator:
+                        raise CatalogueIntegrityError(
+                            "CSV_ROW_SHAPE_INVALID",
+                            f"CSV record {row_number} is incomplete outside an unterminated append tail in {path}",
+                        )
+                    if next(reader, sentinel) is not sentinel:
+                        raise CatalogueIntegrityError(
+                            "CSV_ROW_SHAPE_INVALID",
+                            f"An incomplete CSV record is not the final logical record in {path}",
+                        )
+                    break
                 if row.get("symbol") != EXPECTED_SYMBOL:
                     raise CatalogueIntegrityError(
                         "CSV_SYMBOL_MISMATCH",
@@ -647,7 +688,7 @@ def _parse_tick_csv(
                         "CSV_RUN_ID_MISMATCH",
                         f"CSV record {row_number} run_id does not match catalogue source run",
                     )
-                records += 1
+                complete_records += 1
     except CatalogueSnapshotError:
         raise
     except PermissionError as exc:
@@ -659,22 +700,30 @@ def _parse_tick_csv(
             raise CatalogueUnavailableError(f"CSV archive I/O failed for {path}: {exc}") from exc
         raise CatalogueIntegrityError("CSV_READ_FAILURE", f"Cannot read archived tick CSV {path}: {exc}") from exc
 
-    if metadata.record_count is not None and records != metadata.record_count:
+    # The SQLite ingestor counts every DictReader logical row, including a short
+    # final row. Keep that raw count distinct from complete rows admitted as facts.
+    if metadata.record_count is not None and observed_rows != metadata.record_count:
         raise CatalogueIntegrityError(
             "SOURCE_OBJECT_RECORD_COUNT_MISMATCH",
-            f"Derived CSV record count {records} differs from source_objects.record_count {metadata.record_count}",
+            f"Derived CSV row count {observed_rows} differs from source_objects.record_count {metadata.record_count}",
         )
-    if metadata.chunk_row_count is not None and records != metadata.chunk_row_count:
+    if metadata.chunk_row_count is not None and observed_rows != metadata.chunk_row_count:
         raise CatalogueIntegrityError(
             "CHUNK_RECORD_COUNT_MISMATCH",
-            f"Derived CSV record count {records} differs from chunks.row_count {metadata.chunk_row_count}",
+            f"Derived CSV row count {observed_rows} differs from chunks.row_count {metadata.chunk_row_count}",
         )
     if metadata.header_fingerprint is not None and fingerprint != metadata.header_fingerprint:
         raise CatalogueIntegrityError(
             "SOURCE_OBJECT_HEADER_FINGERPRINT_MISMATCH",
             "Derived CSV header fingerprint differs from stored source_objects.header_fingerprint",
         )
-    return _VerifiedObject(path, records, fingerprint)
+    return _VerifiedObject(
+        path=path,
+        record_count=complete_records,
+        observed_row_count=observed_rows,
+        header_fingerprint=fingerprint,
+        ends_with_line_terminator=ends_with_line_terminator,
+    )
 
 
 def _verify_object(
@@ -687,8 +736,16 @@ def _verify_object(
     if cached is not None:
         return cached
     path = _archive_path(archive_root, metadata)
-    _stream_gzip_digest(path, metadata.sha256, metadata.original_size)
-    verified = _parse_tick_csv(path, metadata, source_run_id)
+    ends_with_line_terminator = _stream_gzip_digest(
+        path, metadata.sha256, metadata.original_size
+    )
+    verified = _parse_tick_csv(
+        path,
+        metadata,
+        source_run_id,
+        allow_incomplete_tail=True,
+        ends_with_line_terminator=ends_with_line_terminator,
+    )
     cache[metadata.source_object_id] = verified
     return verified
 
