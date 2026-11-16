@@ -1,10 +1,10 @@
 # Jolla AI Trading System — Architecture
 
 **Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
-**Version:** 0.3  
+**Version:** 0.4  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
-**Last updated:** 2026-11-14
+**Last updated:** 2026-11-16
 
 
 ## 1. Core architecture decision
@@ -740,3 +740,157 @@ The JSON market-state schema remains v1. The ingestion contract is deliberately 
 ### 14.9 Research implementation boundary
 
 A research-only MQL5 EA, local Python ingestor, schema validator and offline benchmark harness may be implemented under the research tree. Their code must be source-reviewed, compiled by the user's Wine 10 MetaEditor and tested for restart/gap/batch/overlap behaviour. Compilation alone is not proof of completeness. This work does not advance Demo execution or Live authorization gates and cannot submit, modify or close a trade.
+
+
+## 15. Read-only Gold Workbench and Qwen shadow architecture
+
+### 15.1 Scope and trust boundaries
+
+This section extends the existing Gold collection design in section 14. It does not replace its v1.05 tick contract, the `xauusd.market-state.v1` packet, the benchmark case matrix or the repository's AI decision/execution architecture.
+
+The workbench is a local research subsystem. The initial Qwen experiment is one-symbol, entry-shadow only:
+- Account environment: LIVE data source; LIVE is not execution authorization.
+- Server: `HFMarketsKE-Live2`.
+- Symbol: exact `XAUUSD` only.
+- Model: installed local 4B Qwen candidate, exact runtime identity pending local inventory.
+- Decisions: `NO_NEW_EXPOSURE`, `PROPOSE_LONG`, `PROPOSE_SHORT`.
+- No position management, order sizing, trade commands, order/deal/position modification, close or broker submission.
+- One model inference at a time. No concurrent Qwen calls on the current 4-core/16-GB host until measured evidence supports a change.
+
+Keep four processes/authority domains distinct:
+
+1. Existing MQL5 collector: owns the ongoing tick/bar capture and its run files.
+2. Snapshot exporter: reads a narrow, configured MT5 market view and publishes a self-contained immutable snapshot in a separate namespace.
+3. Python shadow runner: validates snapshots, schedules inference, calls the explicitly configured local Ollama endpoint and journals results.
+4. Future execution system: not connected to any of the above during Research/Shadow. No broker command channel or shared execution ledger exists in this milestone.
+
+### 15.2 Repository and branch reconciliation
+
+The canonical repository is `jolla3/jolla-trading-system`. The implementation branch `work/xauusd-market-pipeline-20261114` is 56 commits ahead of `main` and contains the collector, Python ingestor, tests, market-state schema, frozen Qwen challenge set and detailed Gold design. The local checkout's only reported untracked item at the audit was Python `__pycache__`; generated cache is not source.
+
+The separate documentation branch `research/gold-workbench-establishment` was created from the older `main` and diverged from the implementation branch. Do not merge that branch wholesale: its documents were based on an older PRD/architecture version and its changes could overwrite the implementation branch's Gold-specific material. The intended integration is a new branch from the implementation branch, with the workbench requirements and updated evidence merged into the existing PRD/architecture sections while retaining the collector-specific section, schema, benchmark and tool files.
+
+Before any merge/push:
+- verify local worktree and remotes;
+- preserve all 56 implementation commits;
+- retain the existing `research/xauusd-market-data-collector-and-qwen-benchmark.md`, schema, challenge set, collector, ingestor and tests;
+- compare documentation changes semantically and keep both sets of requirements;
+- record exact source/test commit and source hashes;
+- do not force-push, rewrite history or delete either source branch as part of integration.
+
+### 15.3 Legacy multi-symbol failure audit
+
+The old V29 multi-symbol/commodity issue is an investigation item, not a pre-approved edit. The exact error text, source path, compiler/build identity, input values, selected symbols, symbol-specific metadata, journal and Experts/Journal logs must be captured.
+
+Audit from the observed failure backward:
+1. Identify the exact error string/code and the function that emits it.
+2. Trace the call path from symbol discovery/selection through rates/ticks/indicator/market-state acquisition to the failing array/index/handle or filter.
+3. Determine whether symbol universe, chart symbol, configured allowlist, Market Watch selection or broker suffix/alias handling is being mixed.
+4. Check assumptions that all instruments have the same fields, history availability, digits, point/tick size, sessions, quote currencies, contract sizes or calculation modes.
+5. Verify per-symbol isolation of arrays, indicator handles, caches, timestamps, history-ready flags and state.
+6. Reproduce with the exact failing multi-commodity configuration; compare with a one-symbol XAUUSD run. Log symbol identity at every boundary.
+7. Classify root cause and regression test before deciding whether to patch V29.
+
+Do not solve the problem by truncating the old EA's instrument list, renaming symbols or changing a commodity filter without finding the failing code path. The new research shadow path is explicitly single-symbol XAUUSD as containment, not evidence that the V29 defect is resolved. No V29 source modification is authorized by this plan.
+
+### 15.4 Snapshot exporter
+
+The exporter is a separate read-only MQL5 EA or equivalent verified MT5-side process, attached in a separate chart/context. It must not modify the running collector or read any CSV that the collector is currently appending.
+
+**Configuration is explicit and narrow:** expected account environment LIVE, expected server HFMarketsKE-Live2, symbol XAUUSD, required timeframes M1/M5/M15/H1/H4 and bounded lookback/window. Startup fails closed if any identity mismatch occurs. It does not infer its symbol from the attached chart and does not enumerate all market symbols.
+
+**Snapshot input fields:** exact broker/company/server/environment, symbol and time-valid contract fingerprint; source server time and UTC offset evidence; latest tick Bid/Ask/Last/flags/time_msc; quote age/status; bounded recent CopyTicks summary with requested/returned/error/cursor quality where captured; synchronized completed M1/M5/M15/H1/H4 bars and a clearly separate forming-bar object; session observations; measured data-quality issues; exporter/collector/schema provenance. Fields absent from the source are null with a quality reason, never guessed. Account login, credentials, balance/equity, positions and orders are excluded.
+
+**Read-only boundary:** no `CTrade`, OrderSend, OrderSendAsync, OrderCheck used as an execution preflight, position/order/deal mutation or any trade request. It must not call SymbolSelect or change Market Watch. No terminal permission toggles. Static source scan and compiled-binary/source hash review are required.
+
+**No interference contract:**
+- output directory is separate from `JollaResearch/HFM/<mode>/<server>/<run-id>/`;
+- exporter maintains no shared mutable cursor or file handle with the collector;
+- CopyTicks/CopyRates requests are bounded and scheduled at a measured cadence, not every market tick;
+- it does not read, rename, rotate or lock collector files;
+- startup, write or validation failures do not pause/stop the collector;
+- CPU, memory, history-sync duration and observed collector timer-lag impact are measured before shadow cadence is increased.
+
+**Publication protocol:** construct a complete snapshot in memory; validate required fields and symbol identity; write a uniquely named temporary file in the destination directory; flush and close; compute/verify its bytes/hash; publish under an immutable snapshot ID only through a same-volume atomic rename/publication mechanism whose semantics have been tested on the actual Wine/MT5 Common Files and Ubuntu path. If atomic rename cannot be proven for that location, publish into a local Linux staging directory through a verified IPC/closed-file handoff. The Python reader accepts only finalized published files and verifies hash/size before parse. Never read a .tmp file. No reader/writer can observe a half-written snapshot.
+
+A separate exporter adds history requests to the same terminal and can affect terminal history synchronization/cache behaviour. This is bounded additional read load, not zero interference. Begin at a conservative cadence (for example, one eligible completed-M15 snapshot) and compare collector timer-lag/poll-duration metrics before and during exporter operation. If material degradation is observed, reduce cadence or use already-finalized captured data for development fixtures.
+
+### 15.5 Qwen entry-shadow output contract
+
+The current `xauusd.market-state.v1` is the model-input schema; it is not an output schema. Add a separate strict versioned output schema, provisionally `xauusd.entry-shadow-decision.v1`.
+
+The first contract is entry-only:
+- `decision`: `NO_NEW_EXPOSURE`, `PROPOSE_LONG` or `PROPOSE_SHORT`;
+- exact `snapshot_id`, `snapshot_hash_sha256`, schema version, symbol and instrument fingerprint consumed;
+- thesis summary and intended horizon;
+- supporting evidence references that resolve to the input packet;
+- contradictory evidence references and how they affect the thesis;
+- conditional entry idea only as a research description, not an executable order;
+- thesis invalidation conditions/levels with exact source evidence;
+- uncertainty, unknowns and explicit abstention reason;
+- generated timestamp, model release identity, prompt/schema version and expiry.
+
+Do not include lots, leverage, risk percentages, SL/TP order instructions, filling policy, trade ticket, order request or broker command fields. A proposal with unresolved evidence references, stale/mismatched snapshot identity or unavailable required market data is rejected or converted to a deterministic no-exposure result by the harness; the model cannot overrule data-quality gates. No free-text fallback when structured output fails.
+
+### 15.6 Local Qwen runner and inference scheduler
+
+The runner:
+1. discovers only finalized immutable snapshot files from the dedicated exporter output directory;
+2. validates SHA-256, JSON Schema, account environment, server, exact symbol and contract fingerprint;
+3. rejects wrong-symbol, stale, malformed, unsupported-schema, incomplete-critical-field and permission/identity-mismatch snapshots before model invocation;
+4. prepares a bounded prompt from one snapshot. Do not concatenate other symbols or entire raw tick histories;
+5. calls only the configured loopback Ollama endpoint and never exposes tools, shell, filesystem or network browsing to the model;
+6. enforces one active inference. While busy, retain at most the latest eligible snapshot per symbol/scope and record superseded IDs; do not build a stale FIFO backlog;
+7. uses strict JSON Schema-constrained output where supported by the pinned Ollama version, then independently parses and validates the returned bytes against the output schema;
+8. writes an append-only shadow journal record with exact input/output hashes, model/prompt/schema/runtime identity, timestamps, queue wait, inference duration, token counts when available, timeout/error, validation and operator annotation.
+
+No outbound inference API is required. No automatic model pull, alias mutation or tag replacement is permitted during pinning. The model process is not given an MT5 connection or command adapter.
+
+### 15.7 Model pinning and benchmark protocol
+
+Before the first decision experiment, capture:
+- `ollama --version`;
+- `ollama list` exact model name, model ID/digest and size;
+- `ollama show <model> --modelfile` and parameters/template where supported;
+- model format/quantization/context settings;
+- host RAM/CPU and competing MT5/Ollama processes;
+- prompt and output schema hashes;
+- temperature/top_p/seed/context/output-token limits and stop settings;
+- cold-start/load duration, warm inference duration, tokens/sec, timeout/error rate and peak process memory where measurable.
+
+Do not infer an installed model's identity from a tag alone. Do not download or replace the model during the audit. Use one request at a time and a small fixed benchmark set first. Measure prompt length and response size so the model context budget is not exceeded. Pin the exact runtime and model digest per shadow journal record.
+
+Run the existing frozen challenge cases as reasoning-mechanics tests, but label synthetic cases synthetic. Start with schema/grounding cases, then finalized DEMO engineering fixtures, then finalized LIVE XAUUSD snapshots. The DEMO XAUUSD247 run may test parser, validation and scheduler mechanics only; it is not XAUUSD market evidence. Develop prompts on a development set and retain a chronological unseen validation/test set for later claims.
+
+### 15.8 Shadow journal and no-execution invariant
+
+A shadow record contains:
+- shadow_id, created_at and terminal/source timestamps;
+- exact account environment/server/symbol/contract fingerprint;
+- snapshot file path/reference, SHA-256, schema version and source-run IDs;
+- model name/digest, quantization, Ollama/runtime version, prompt/schema hashes and generation parameters;
+- request start/finish, queue time, inference duration, cold/warm state, token counts where supported and resource metrics;
+- raw response bytes/hash, parsed response, schema-validation findings, factual evidence-reference findings, action, uncertainty and abstention;
+- operator review state and notes, recorded as a separate annotation rather than editing the model output.
+
+The journal is append-only. A correction is a new annotation/event referencing the original record. The shadow process has no broker credentials, no trade API, no execution database access and no mechanism to call an MT5 command sender. Network access is restricted to the loopback Ollama inference service. Algo Trading remains OFF during the current LIVE research run, but this is defence-in-depth: source and binary read-only audit is still required.
+
+### 15.9 Delivery gates
+
+1. Branch/provenance reconciliation: implementation history and files preserved; docs integrated without deleting Gold-specific design.
+2. Legacy failure audit: exact V29 multi-symbol error reproduced and traced; no patch until evidence supports one.
+3. Exporter contract: one-symbol identity checks, read-only API boundary, separate output, atomic publication proof and measured resource impact.
+4. Output schema/runner: strict input/output validation, one-active inference/coalescing, append-only shadow journal and fault tests.
+5. Model pin: local exact digest/runtime/parameters captured; reproducible cold/warm benchmark and memory/latency report.
+6. Shadow observation: XAUUSD-only input and journal verified; zero broker commands; rejected/abstained/stale/invalid cases covered.
+
+### 15.10 Open implementation decisions
+
+- Exact file-by-file ancestry/merge strategy for the prior documentation branch; this new branch must preserve the complete 56-commit implementation branch.
+- Exact legacy V29 error, source path, runtime configuration and root cause.
+- Whether the separate exporter can prove same-volume atomic publication in MT5 Common Files; if not, select a verified IPC/staging handoff.
+- Export cadence and its measured effect on collector polling/timer lag.
+- Final output schema fields and maximum prompt/context budget.
+- Exact local model tag/digest/quantization/runtime and available memory under MT5+Ollama load.
+- Shadow journal format and location, separate from source code, raw archive and future execution ledger.
+- Root-cause and property mapping for the `terminal_trade_allowed=true` manifest discrepancy.
