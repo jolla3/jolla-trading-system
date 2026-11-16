@@ -1,10 +1,10 @@
 # Jolla AI Trading System — Architecture
 
-**Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
-**Version:** 0.2  
+**Status:** Proposed target architecture. The read-only Gold Research Workbench is the first engineering milestone; automated decision/execution components remain gated.  
+**Version:** 0.3  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
-**Last updated:** 2026-11-14
+**Last updated:** 2026-11-16
 
 
 ## 1. Core architecture decision
@@ -655,4 +655,204 @@ Until the corresponding authorization stage and engineering gates pass, the repo
 - MetaQuotes, OnTradeTransaction: https://www.mql5.com/en/docs/event_handlers/ontradetransaction
 - SQLite, Transaction: https://www.sqlite.org/lang_transaction.html
 - SQLite, Write-Ahead Logging: https://www.sqlite.org/wal.html
+
+
+
+## 14. Gold Market Research Workbench — first engineering milestone
+
+### 14.1 Product boundary and authorization
+
+The workbench is the first usable subsystem of the Jolla AI Trading System. It is a read-only market-observation, preservation, validation, normalization and descriptive-research pipeline. It is not an AI trader, signal generator, strategy engine or execution service.
+
+Research authorization permits market-data observation from either a DEMO or LIVE account. LIVE is a data-source classification, not an execution authorization. The workbench must not contain broker order submission, order modification, position modification or close paths. It must not add a second command sender, trading coordinator, risk reservation ledger or strategy trigger.
+
+The operator reports MT5 Algo Trading OFF during the current LIVE XAUUSD capture. The run manifest records terminal_trade_allowed=true. This remains an explicit unresolved property-mapping/telemetry discrepancy. The collector source must be inspected to establish exactly which MQL5 property populates each permission field and what the observed property means. Do not reinterpret the manifest value without code/runtime evidence. Keep the terminal's Algo Trading disabled. The workbench's safety sign-off is separate from its data-integrity result.
+
+### 14.2 Producer and observation contract
+
+The current producer baseline is the read-only MQL5 collector v1.05. It is attached to an MT5 chart, but the configured input symbol list determines collection scope; chart symbol is not the data-set selector. The exact configured symbol list is written into run metadata.
+
+The observed producer streams include:
+
+- Tick batches retrieved through CopyTicks with COPY_TICKS_ALL semantics. The EA's 500 ms timer is a configured polling cadence, not a guarantee of 2 Hz successful completion or a lossless event subscription.
+- Tick batch metrics: requested interval/count, returned count, fresh count, persisted row count, boundary/cursor outcome, API status, CopyTicks error, duration and outcome where emitted by the source schema.
+- Quote snapshots and clock samples, including source server time, calculated UTC/GMT relationship, local capture time and clock-quality indicator where emitted.
+- Historical bars for M1, M5, M15, H1 and H4, plus forming-bar observations. Forming bars are observations that can change and must not be treated as immutable completed candles.
+- Session observations, symbol/contract metadata, run manifest and collector events.
+
+The canonical source header/schema is discovered from the actual collector output and versioned. Architecture field names are logical concepts, not permission to invent columns that the collector does not emit. Any schema change increments or otherwise identifies the source schema version and requires validator/test updates.
+
+Tick polling semantics must distinguish returned observations from fresh observations and persisted rows. Overlapping CopyTicks windows can return an already-seen boundary tick. A returned_count greater than rows_persisted is not itself a defect. The authoritative persistence check is metric-reported rows_persisted reconciled against the actual raw tick rows, supported by the collector's boundary/occurrence identity and cross-chunk checks. Never deduplicate solely by timestamp: multiple valid ticks may share a millisecond timestamp.
+
+### 14.3 Dataset identity and isolation
+
+A logical market dataset is bound to at least:
+
+- Broker/company identity.
+- Account environment: LIVE or DEMO.
+- Exact server name.
+- Exact broker symbol string.
+- A time-valid broker symbol/contract-specification snapshot.
+- Source collector/schema version.
+
+The full run identity additionally includes run ID, terminal build, configured symbol list, runtime configuration fingerprint, start/stop timestamps and account/terminal permission observations.
+
+LIVE and DEMO are never silently combined. XAUUSD and XAUUSD247 are never silently combined, price-adjusted into one series or treated as interchangeable. Comparison is a separate research operation that retains each source identity and explicitly documents different sessions, contract specifications, spreads and quote conditions. Do not generalize HFM-specific observations to the global gold market.
+
+Contract specifications are time-versioned. Tick size/value, contract size, digits, quote currency, volume properties, trading sessions and other broker-provided fields may change. A historical observation must be interpreted against the contract metadata valid at its capture time, not today's Market Watch values.
+
+### 14.4 End-to-end data flow
+
+The initial safe workflow is batch-oriented:
+
+1. **Capture:** the EA writes one run under the broker/environment/server/run-ID directory, using UTF-8 with explicit headers.
+2. **Finalize:** remove the EA cleanly and wait for its shutdown event and STOPPED manifest state. Do not treat a live append-only file as immutable.
+3. **Inventory:** enumerate every source file, record byte size, SHA-256, relative path, encoding, source schema and row count.
+4. **Validate:** validate manifest identity, required headers, row values, cross-chunk tick continuity/batch records, CopyTicks errors and the exact reconciliation between metric-persisted rows and raw tick rows.
+5. **Archive:** preserve original raw files byte-for-byte in a local archive outside the Git working tree. Validation must never rewrite source files.
+6. **Import:** map verified source schemas to normalized records in a separate local research database. Import is idempotent by content hash and source-row identity.
+7. **Verify:** reconcile imported record counts back to the raw source-file hashes and run manifest. A partially imported run stays STAGING/FAILED, not READY.
+8. **Analyse:** calculate versioned descriptive metrics and coverage reports from committed normalized data.
+9. **Publish report:** produce a reproducible CLI/Markdown report first. Charts are downstream presentation, not a substitute for data validation.
+
+Do not import files that are still being appended. Hot ingestion of a running capture is deferred until the collector has an explicit atomic file-rotation/closed-segment contract and the importer can prove a segment is closed. The current multi-week LIVE capture must continue uninterrupted; use the already finalized DEMO XAUUSD247 run as the initial frozen fixture for workbench development.
+
+Raw capture, normalized research storage and future execution records are separate durability domains. The research importer cannot write to the future execution ledger.
+
+### 14.5 Logical data model
+
+The first normalized research schema is relational and provenance-first. Exact column mappings are finalized only after the current collector headers are audited.
+
+| Logical entity | Core fields and constraints |
+|---|---|
+| collection_run | run_id (primary key), broker/company, environment, server, collector/schema version, terminal build, configured symbols, configuration fingerprint, started/stopped source times, normalized UTC times when trustworthy, run status, account/terminal permission observations, manifest hash |
+| instrument_contract | instrument_id, broker, environment, server, exact symbol, contract specification payload/hash, observed_at, valid_from/valid_to; never assume one symbol's contract metadata applies to another |
+| source_file | SHA-256, run_id, relative path, byte size, encoding, schema identity, row count, archive path, archived_at; content hash is the immutable file identity |
+| tick_record | source_file hash + source row ordinal as immutable source identity, instrument/run reference, original tick timestamp/millisecond timestamp, normalized UTC timestamp when justified, bid/ask/last/volume/flags mapped only when present in source schema |
+| bar_observation | source file + row ordinal, instrument, timeframe, bar-open source timestamp, normalized UTC where supported, OHLC and volume/spread fields only when present, observation kind (historical/completed/forming) |
+| quote_snapshot | source identity, instrument, capture timestamp, bid/ask/last and quote-quality metadata when present |
+| poll_metric | run, symbol, poll/batch sequence, request interval/count, returned/fresh/persisted counts, duration, API status/error, boundary/cursor state, outcome |
+| clock_sample | run, capture time, source server time, GMT/UTC/local observations, computed offset and quality/provenance |
+| session_observation | run, instrument, source session data, source timezone/offset, schedule provenance and observation time |
+| collector_event | run, event time, code, symbol if present, detail and source row identity |
+| ingestion_attempt | run/file hash, attempt ID, importer version, state, start/end time, validation/import counts and failure details |
+| quality_issue | run/file/source-row reference, check ID/version, severity, code, detail and disposition |
+| analysis_run / derived_metric | analysis ID, input run/file hashes, code/version, metric definition/version, parameter window, unit, result and report path/hash |
+
+The raw source row remains recoverable from its archived file and row ordinal. A timestamp alone is not a unique tick key. If a later deduplication view is required for analysis, its equivalence rule must be explicit, versioned and reversible; do not discard the original observations.
+
+SQLite constraints and indexes are established from measured query patterns. At minimum, index run/environment/server/symbol/time and source-file identity. Use foreign keys. Reject a file hash already imported as a no-op; if a previously seen run ID/path reappears with different bytes, quarantine the conflict rather than overwrite it. Import failures must be resumable without duplicating committed source rows.
+
+### 14.6 Initial stack and local deployment
+
+The initial stack is deliberately small and local-first:
+
+- **Producer:** existing MQL5 read-only collector v1.05 in MT5. It remains a separately built/deployed artifact; Python must not pretend to control the MT5 event loop.
+- **Ingestion and validation:** Python 3, initially using the standard library for CSV parsing, hashing, timestamps, JSON, filesystem operations and SQLite. Preserve the existing ingestion module and 22-test baseline as local evidence, but reconcile its exact source commit and canonical remote before extending it.
+- **Research store:** SQLite for normalized records, run/file catalog, import state, quality issues and analysis metadata. The market research database is separate from the future execution ledger. Raw source files remain authoritative and rebuildable.
+- **Raw archive:** byte-preserving local files outside Git and outside MT5's active Common Files writer directory. Choose a storage root only after checking filesystem type, free space, permissions, atomic rename and backup behaviour on the actual host.
+- **Reports:** command-line summaries and deterministic Markdown/CSV outputs first. Add plots only after metric formulas, units and missing-data treatment are stable.
+
+Do not add pandas, Polars, DuckDB, Parquet, a server database, message broker, cloud storage, dashboard or container stack by default. Benchmark actual data volume and query/report needs first. A columnar format or analytical engine is a later optimization if SQLite plus the standard library demonstrably fails a measured workload. Avoid paid services and API calls for the first workbench.
+
+Do not store captured market data, account identifiers, MT5 terminal files or local databases in Git. Do not put a SQLite database on a network filesystem or an unverified mounted volume. The exact archive/database filesystem must pass lock, atomic-write, sync and recovery checks before it is trusted.
+
+### 14.7 Data quality is three different questions
+
+Never collapse these statuses into one PASS:
+
+1. **Structural integrity:** encoding, headers, source schema, field validity, file hashes, row counts, source identity, cross-chunk sequencing and metric-to-row reconciliation.
+2. **Temporal coverage:** actual observations against the verified broker session schedule, expected timeframe bars, quote/tick gaps, collector downtime, terminal disconnects and scheduled breaks.
+3. **Research suitability:** enough observations across the required days/sessions/conditions, trustworthy contract/time metadata, known costs/specifications and sample size adequate for the specific question.
+
+A structurally valid run can have poor coverage. A high row count does not prove representativeness. A clean weekend XAUUSD247 capture cannot establish standard XAUUSD weekday behaviour. Missing periods during verified broker closures are classified differently from unexplained gaps during an open session.
+
+Time handling preserves source server timestamp and raw millisecond epoch where emitted. UTC conversion records the exact offset/source/quality used for that run and period. The host's local timezone is never used as a substitute for broker timezone. A single offset measured on one date is not assumed valid for all dates, sessions or daylight-saving transitions. Where UTC cannot be justified, retain the source timestamp and mark normalized UTC unknown.
+
+The initial quality report must state what it tested and what it did not test. CSV schema validation is not proof of lossless broker tick capture. CopyTicks success is not proof that no broker-side history or feed gaps exist. Cross-chunk continuity is not proof that the market provider emitted every possible tick.
+
+### 14.8 First analysis and report contract
+
+The first analytic release is descriptive and auditable, not predictive. Every metric definition includes formula, source fields, instrument unit, sampling window, timezone/session rule, missing-data policy and code version.
+
+Initial report sections:
+
+- Run and instrument identity, source files, hashes, start/end, terminal/server context and collector configuration.
+- Structural validation status, issues and persisted-row reconciliation.
+- Observed temporal coverage by date, hour and verified session; quote/tick inactivity intervals; scheduled market closures and unexplained gaps.
+- Tick counts and inter-arrival distributions by instrument/session/time bucket. Distinguish returned polls from unique/persisted observations.
+- Bid/ask and spread distributions in raw price units and normalized ticks/points only when tick-size metadata is verified. Do not compare raw spread numbers between contracts without normalization.
+- Quote age/freshness, last observed quote and gap distributions.
+- Mid-price return/range/realized-volatility summaries with clearly declared estimators and intervals. Do not calculate a statistic across closed-market gaps as though observations were continuous.
+- Bar counts, OHLC invariants, duplicates/missing intervals and completed-versus-forming distinction for M1/M5/M15/H1/H4.
+- Clock-offset observations and quality, including inconsistencies or changes.
+- Data limitations, excluded periods, sample size and explicit non-claims.
+
+The first report should work from the frozen Gold247 DEMO run. It may be used to test the analysis implementation but must not be described as standard XAUUSD or as a representative LIVE dataset. The first LIVE XAUUSD report is generated only after a finalized run or after a verified closed-segment protocol exists.
+
+### 14.9 LIVE collection and permission telemetry
+
+The collector may observe public market quotes/bars and persist them while attached to a LIVE terminal under Research authorization. It may not query/use trade authority to submit or modify broker actions.
+
+The following are distinct and must never be collapsed into one Boolean:
+
+- Broker/account trading permission, such as ACCOUNT_TRADE_ALLOWED.
+- Expert-advisor trading permission, such as ACCOUNT_TRADE_EXPERT.
+- Terminal-wide automated-trading permission, such as TERMINAL_TRADE_ALLOWED.
+- Program-level permission, such as MQL_TRADE_ALLOWED, where applicable.
+- The operator-visible Algo Trading control state and any per-EA permission setting.
+
+The exact APIs, property semantics, and captured values must be audited against the current collector source and MT5 runtime. The current manifest's terminal_trade_allowed=true conflicts with the operator's report that the global Algo Trading control is OFF. This must be treated as unresolved telemetry until mapped; do not silently change the manifest or infer state from the icon. A controlled verification must compare UI state, exact MQL5 property values, EA inputs/permissions and a fresh manifest without enabling any trading permission.
+
+The most important invariant is still architectural: no order/deal/position send/modify/close API exists in the collector binary's source path. Static source/API inspection and deployment hash verification are required. Global Algo Trading OFF is defence-in-depth, not a substitute for a read-only code boundary. The data pipeline itself has no trade command surface.
+
+### 14.10 Establishment challenge — what can break, what is overkill, what is missing?
+
+| Challenge | Failure mode | Decision/mitigation |
+|---|---|---|
+| Collector/ingestor source is not tied to the docs repo | A passing local test may describe code absent from the canonical branch | Reconcile repository, remote, branch, source hashes and test commit before new implementation commits |
+| LIVE/DEMO or symbol identity is dropped during normalization | Different feeds/contracts are silently merged | Composite dataset identity; enforce keys and filter requirements in DB/API/report layer |
+| Manifest permission field disagrees with MT5 UI | A research run may be incorrectly declared trade-disabled or safe | Audit exact property mappings and compare UI/runtime/manifest; block safety sign-off until explained |
+| A running CSV is imported while being appended | Hashes, row counts and schema can change during import | Finalized-run import only; closed-segment ingestion deferred |
+| Tick timestamp used as unique key | Valid same-millisecond observations can be lost | Source file hash + row ordinal is canonical raw identity; any later dedup view must be reversible and versioned |
+| Server time is converted with a fixed offset | DST/broker offset changes shift or mislabel observations | Preserve source time; version offset evidence by run/period; UTC remains nullable/quality-labelled |
+| Bar files contain forming observations | A changing candle is treated as a completed historical bar | Distinguish historical/completed bars from forming-bar snapshots |
+| "All CSVs pass" is treated as "market data complete" | Session outages and provider gaps are hidden | Separate structural integrity, temporal coverage and research suitability |
+| CopyTicks returns overlaps | Returned count is mistaken for new persisted count | Keep returned/fresh/persisted distinct and reconcile persisted metrics to raw rows |
+| Four weeks is declared sufficient automatically | Some sessions/regimes may be missing or under-sampled | Review sample coverage and question-specific sufficiency; extend collection where needed |
+| Spread/volatility units are mixed | Cross-instrument comparisons are invalid | Store contract metadata and define metric units/time windows explicitly |
+| Analysis is tuned repeatedly on the same four weeks | Report discoveries become selection bias | Record analysis versions and freeze a later chronological holdout before predictive claims |
+| Research database is mixed with execution ledger | Ingestion failures or schema changes can affect execution safety | Separate databases, schemas, permissions, backup and recovery domains |
+
+**Deliberately deferred:** dashboard, interactive chart UI, model training, predictive scoring, auto-generated trade setups, online learning, vector search, multi-agent research, cloud hosting, high-availability ingestion and live-tail import. None is needed to establish a trustworthy first research workbench.
+
+### 14.11 Implementation order and exit gates
+
+1. Reconcile the canonical source repository/branch and record exact collector/ingestor revisions; audit current file headers and the permission-property mapping.
+2. Freeze the completed DEMO XAUUSD247 run as a read-only fixture and verify its hashes.
+3. Write explicit versioned source schemas and fixture tests from real collector headers; keep malformed historical runs quarantined.
+4. Implement or harden a read-only run inventory/validator. It must not change raw files.
+5. Implement the immutable raw archive and idempotent file-level importer with resumable state and conflict quarantine.
+6. Define the SQLite schema, keys, foreign keys and indexes from actual query needs; separate it from execution storage.
+7. Build structural-integrity and temporal-coverage reports.
+8. Build descriptive tick/spread/quote/bar/session reports with versioned formulas and unit tests.
+9. Add charts only after the numerical outputs are reproducible and their limitations are explicit.
+10. Run the first LIVE XAUUSD analysis on a finalized capture and compare it only with compatible, separately identified LIVE data.
+
+No strategy, model or order-execution code is part of this milestone. Each exit gate requires evidence, not merely code presence.
+
+### 14.12 Decisions still open
+
+- Canonical source repository and branch: reconcile the local xauusd-pipeline working copy with the documentation-only GitHub main branch.
+- Exact current collector source commit, compiled EX5 hash and Python ingestor/test commit to be pinned in run/release metadata.
+- Exact CSV header schemas and source schema versions for all streams.
+- Exact property/API mapping for account, EA, terminal and program trading permissions.
+- Archive and SQLite database locations after verifying filesystem type, free space, mount semantics, backup and recovery.
+- Exact timestamp normalization rules and offset evidence across broker sessions and daylight-saving transitions.
+- Final SQLite indexes and import transaction boundaries after measuring actual row volume and query workloads.
+- Broker session schedule source and method for classifying expected market closures versus unexplained gaps.
+- Whether the initial reports should be CLI/Markdown only or include static plots after the metrics are validated.
+- Question-specific coverage thresholds for calling a dataset suitable for each research study.
+
+These decisions do not block safe development of schemas, validators and descriptive reports against a frozen completed run. They do block any claim that the complete research pipeline is production-ready or that the LIVE capture has been permission-audited.
 
