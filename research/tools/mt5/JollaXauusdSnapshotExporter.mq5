@@ -478,11 +478,15 @@ string BuildTicksJson(const MqlTick &ticks[],const int copied,
 
    double intervals[];
    double spreads[];
+   long quote_update_count=0;
    ArrayResize(intervals,0);
    ArrayResize(spreads,0);
 
    for(int i=0;i<copied;i++)
    {
+      if((ticks[i].flags & (TICK_FLAG_BID|TICK_FLAG_ASK))!=0)
+         quote_update_count++;
+
       if(ticks[i].bid>0.0 && ticks[i].ask>=ticks[i].bid)
       {
          int n=ArraySize(spreads);
@@ -507,9 +511,10 @@ string BuildTicksJson(const MqlTick &ticks[],const int copied,
    summary+=",\"p99_spread_price\":"+NullableQuantile(spreads,0.99);
 
    double update_rate=0.0;
-   bool rate_valid=(copied>1 && ticks[copied-1].time_msc>ticks[0].time_msc);
+   bool rate_valid=(quote_update_count>0 && copied>1 &&
+                    ticks[copied-1].time_msc>ticks[0].time_msc);
    if(rate_valid)
-      update_rate=(double)(copied-1)/
+      update_rate=(double)quote_update_count/
                   (((double)(ticks[copied-1].time_msc-ticks[0].time_msc))/60000.0);
    summary+=",\"quote_update_rate_per_minute\":"+
             JNullableDouble(update_rate,6,rate_valid);
