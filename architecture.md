@@ -990,6 +990,38 @@ A validated HFM LIVE / HFMarketsKE-Live2 / XAUUSD complete-batch prefix of 183,2
 
 One Python-batched load diagnostic reported SQLite at 4.968 seconds and DuckDB Appender at 6.178 seconds. It is a single sample, includes Python parsing and validation, and does not establish engine throughput or justify a storage change. The aggregate counts and timestamp bounds matched; average spread differed by approximately 1.65e-14 because floating-point aggregation is not bit-identical. The first benchmark's result comparator still aborted and has not yet been fully explained. No query timing, storage-footprint result or host-performance acceptance is claimed. The next benchmark must use a numeric comparator with field-specific tolerances, report exact integer/key equivalence, separate engine loading from source parsing where possible, repeat measurements, and include the target's representative analytical query mix.
 
+
+#### Tick fact benchmark schema and source provenance (provisional; implementation pending)
+
+The first host benchmark uses the audited collector v1.05 tick contract and preserves all 25 source columns:
+- `symbol`, `run_id`, `clock_quality`, `boundary_status`, and the five raw broker/calculated time strings are text.
+- `batch_sequence`, `tick_sequence`, `tick_time_msc_server`, `calculated_server_minus_gmt_seconds`, `last_quote_lag_ms`, `tick_age_calculated_server_ms`, `flags`, `volume`, `copy_error`, `batch_returned_count` and `batch_fresh_count` are integer values.
+- `bid`, `ask`, `last` and `volume_real` are floating-point values; `batch_capped` is boolean.
+- Add `source_relative_path`, `source_sha256` and `source_row_number` to every normalized benchmark row. The row number is the physical CSV line number, including the header as line 1. The hash is the SHA-256 of the complete immutable source file, including any terminal row excluded from the current benchmark prefix.
+
+For this host fixture, the eight closed hourly chunks (hours 11–18) contain 183,273 physical rows, continuous sequences 1–183,273, all with the exact run ID and symbol. The benchmark includes sequence 1–183,272 only. Sequence 183,273 is the single closed-file row of batch 50850; its metadata says three rows were returned and two fresh rows persisted, and the batch crosses into the next hourly file. Exclude that incomplete terminal batch from the fixture, not from the raw source. The independent full-row audit found no blank fields, malformed timestamps, invalid/non-finite numerics, nonpositive bids, crossed quotes, unexpected identity or sequence discontinuity. The sample has only `VERIFIED` and `INITIAL_WINDOW` boundaries, zero CopyTicks errors and no capped batches. These are sample-specific observations, not universal nullability or collector-completeness guarantees.
+
+Keep all raw time strings as broker/calculated clock text and `tick_time_msc_server` as its original integer. Do not parse naive server time as UTC or synthesize a timezone. Zero-valued `last`, `volume` and `volume_real` remain zero observations, not NULL. The benchmark schema is provisional; any later normalization version must explicitly handle legacy v1.04 fields, missing optional values and quality status rather than assuming this sample's complete v1.05 rows define every future input.
+
+The candidate tick identity is `(run_id, symbol, tick_sequence)`. Store all repeated-millisecond ticks independently. Build/validate uniqueness only after loading in the benchmark and report index construction separately. Each row retains source path, full-file hash and physical source row so any derived value can be traced back to immutable bytes.
+
+#### Host benchmark protocol and plan challenge (not acceptance)
+
+The failed preliminary `full_summary` result comparator remains unexplained. The 1.65e-14 spread-average difference is not, by itself, proof that the comparator failure was harmless. The replacement must report the exact query, column, row, Python types and values for every mismatch. Integers, text, booleans, NULLs, row counts and ordered identity/provenance compare exactly. Floating-point outputs use declared per-field absolute and relative tolerances. Unit tests must show that a tiny rounding difference passes and an actual value/key/NULL/type/shape mismatch fails.
+
+Run three ingestion paths against the same frozen source prefix:
+1. SQLite `executemany` through Python CSV parsing and type conversion.
+2. DuckDB Python Appender through the same Python parsing/conversion path.
+3. DuckDB native `read_csv` / `INSERT ... SELECT` with an explicit schema and no automatic type sniffing.
+
+These report end-to-end source-to-committed-store time, not pure database CPU time. Rotate the order across three repeats, use a fresh temporary database per run and preserve the source hashes before/after. Measure source-to-load/commit, unique-index construction and checkpoint separately; report both total durable completion and database footprint. The SQLite baseline uses WAL with `synchronous=FULL`. DuckDB uses two threads and a 4 GiB memory cap. All benchmark files live temporarily on the verified local ext4 home filesystem. Do not claim a cold-disk result when the OS page cache has not been cleared.
+
+Correctness gates precede query timing: exact row count and sequence bounds; uniqueness of the candidate key; exact ordered tick identity and provenance; exact non-floating fields; and independent source-derived checks for spread/frequency aggregates. The representative query mix is full-run summary, boundary/clock-quality aggregation, time-window spread/frequency aggregation and selective sequence lookup. Warm queries are repeated and reported with median and dispersion; the first query after reopen may be reported separately but not labelled cold storage. Float tolerance and comparator outcomes are recorded per field.
+
+The benchmark is a decision challenge, not a ceremony to justify the previously selected engine. Native CSV parsing may reduce the source-to-store time because it changes where parsing occurs; it must not be presented as an isolated DuckDB storage-engine advantage over Python executemany. Appender versus SQLite executemany is the closer shared-parser comparison. Include index and checkpoint cost, storage footprint, and target analytical query performance before accepting the architecture. A faster bulk load that loses key/provenance correctness or produces materially worse query/storage behaviour fails.
+
+**Plan critique:** the main risks are parser-work asymmetry, numeric coercion, the prior under-diagnosed comparator, hidden terminal-batch inclusion, index build cost, commit/checkpoint durability, and warm-cache bias. Do not add a permanent Parquet mirror, streaming infrastructure, parallel writers, a second DuckDB process, or broad multi-symbol ingestion to solve this benchmark. The missing controls are now explicit: full-file source provenance, physical row numbers, three ingestion paths, repeated rotated trials, independent aggregate references, and an explicit terminal-prefix rule.
+
 The normalized store is not implemented by this milestone. The existing SQLite run/chunk/spec/quality tables remain archive/index metadata, not analytical fact tables. Before code, finish the typed table schema, append checkpoint/replay protocol, malformed/duplicate/late-record policy, quality propagation, recovery behavior and host benchmark. Do not silently drop source occurrences or create a second authority for broker facts.
 
 ### 16.4 Instrument scope and historical preservation
