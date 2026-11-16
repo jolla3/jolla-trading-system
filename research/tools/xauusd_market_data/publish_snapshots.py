@@ -84,11 +84,16 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _reject_nonfinite_constant(token: str) -> None:
+    raise HandoffError(f"non-standard JSON numeric constant is forbidden: {token}")
+
+
 def _decode_json(data: bytes, label: str) -> Any:
     try:
         return json.loads(
             data.decode("utf-8-sig"),
             object_pairs_hook=_reject_duplicate_pairs,
+            parse_constant=_reject_nonfinite_constant,
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HandoffError(f"{label} is not valid UTF-8 JSON: {exc}") from exc
@@ -306,7 +311,7 @@ def _read_stable_file(path: Path, expected_size: int) -> bytes:
         before = path.stat(follow_symlinks=False)
     except OSError as exc:
         raise HandoffError(f"cannot stat handoff file: {exc}") from exc
-    _require(path.is_file() and not path.is_symlink(), "payload is not a regular file")
+    _require(path.is_file() and not path.is_symlink(), "handoff path is not a regular file")
     _require(before.st_size == expected_size, "handoff file size does not match expected size")
 
     try:
@@ -341,7 +346,12 @@ def _atomic_publish(
     if destination.is_symlink():
         raise HandoffError("published destination is a symlink")
     if destination.exists():
-        existing_digest = sha256_bytes(destination.read_bytes())
+        _require(destination.is_file(), "published destination exists but is not a regular file")
+        try:
+            existing_bytes = destination.read_bytes()
+        except OSError as exc:
+            raise HandoffError(f"cannot read existing published snapshot: {exc}") from exc
+        existing_digest = sha256_bytes(existing_bytes)
         if existing_digest == digest:
             return "already_published"
         raise HandoffError("snapshot_id already exists with a different SHA-256")
