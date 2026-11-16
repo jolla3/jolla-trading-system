@@ -1060,7 +1060,7 @@ At the time of the initial audit, the collector source default listed XAUUSD and
 
 **Implemented and evidenced:** exporter source/build, separate readiness handoff, publisher validation/atomic publication, 64 passing Python/static tests, ten independently validated LIVE snapshots (3,200 completed bars, 50 forming bars and zero mismatches across 370 complete M1/M5/M15 aggregation comparisons), and one bounded coexistence observation.
 
-**Pending:** longer observation and acceptance review; collector configuration/documentation reconciliation; final normalized DuckDB schema and source-checkpoint/replay implementation; research-store implementation; analytical dataset pipeline; Qwen output schema/runner/journal; exact local model pin and benchmark; four-week coverage assessment; V29 runtime root-cause reproduction. The host benchmark supports DuckDB for the tested analytical workload but is not production-scale acceptance.
+**Pending:** longer exporter/collector coexistence observation and acceptance; host verification of the repository-only XAUUSD default patch (static test and clean MetaEditor compile); archive-catalogue revision/event-occurrence/JSON snapshot fixes; final normalized DuckDB schema and source-checkpoint/replay implementation; research-store implementation; analytical dataset pipeline; Qwen output schema/runner/journal; exact local model pin and benchmark; four-week coverage assessment; V29 runtime root-cause reproduction. The host benchmark supports DuckDB for the tested analytical workload but is not production-scale acceptance.
 
 The V29 source-level audit is complete but the historical multi-symbol runtime failure has not been reproduced. No V29 patch is authorized by the source audit alone.
 
