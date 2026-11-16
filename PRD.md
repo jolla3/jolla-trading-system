@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Product Requirements Document
 
 **Status:** Long-term product destination retained; current delivery position is recorded in Section 17. The active milestone is the read-only HFM LIVE XAUUSD research data foundation. The broader AI trading system and its later authorization stages remain the intended destination.  
-**Version:** 0.6  
+**Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
@@ -556,7 +556,7 @@ The following evidence was observed on 2026-11-16 and must not be generalized be
 | Collector runtime | Active manifest: LIVE, HFMarketsKE-Live2, XAUUSD only, v1.05, RUNNING | The inspected collector run was configured for one symbol | It does not change the source file's two-symbol default or prove all historical runs were single-symbol |
 | Exporter build | MetaEditor reported 0 errors and 0 warnings; EX5 was installed | The captured source compiled in that MetaEditor environment | It is not a substitute for runtime correctness or a reproducible clean build on another host |
 | Automated tests | 64 Python tests passed | Covered Python publisher/ingestion and static source-contract checks passed | Static tests do not prove MT5 runtime behaviour |
-| Snapshot publication | Nine XAUUSD LIVE snapshots from M15 opens 15:45 through 17:45 broker time were published and individually validated | The tested manifests, hashes, payload bytes, bar counts and aggregation relationships passed for those captures | This is not continuous tick completeness, long-duration reliability or model-decision readiness |
+| Snapshot publication | Ten XAUUSD LIVE snapshots from M15 opens 15:45 through 18:00 broker time were published. All ten source/published payloads were byte-identical; manifest SHA-256 and byte counts matched; nine adjacent M15 intervals were exactly 15 minutes. | All ten passed publisher validation and independent archive checks. | This does not establish continuous tick completeness, long-duration reliability or model-decision readiness. |
 | Bar consistency | M1-to-M5 and M1/M5-to-M15 OHLC aggregation differences were zero for the validated captures | The sampled timeframe bars were internally consistent for those windows | It does not prove all historical bars or future captures are correct |
 | Coexistence | During one 60-second observation, collector polls and files continued progressing; sampled CPU averaged 9.60% of one core and peaked at 17%; RSS was about 152–154 MiB; latest inspected poll records were error 0 / OK / VERIFIED / uncapped / write OK | No sign of collector degradation appeared in that observed sample | It does not prove zero interference, establish a before/after resource baseline, or rule out rare timer lag |
 | Data quality | Tick sample disabled; external context and session schedule not materialized; instrument class unknown | These gaps are explicitly surfaced | The packet is not yet suitable as an unqualified AI trading input |
@@ -570,7 +570,7 @@ Implemented and evidenced for this milestone:
 2. Separate pending-payload/readiness-manifest handoff.
 3. Python schema/identity/hash/size validation and atomic local publication.
 4. Automated Python and static source-contract test suite (64 passing tests).
-5. Nine validated LIVE XAUUSD snapshots with five timeframe series and OHLC consistency checks.
+5. Ten validated LIVE XAUUSD snapshots with five timeframe series: 3,200 completed bars and 50 forming bars passed OHLC/field checks; all ten quotes passed consistency checks. Across complete overlapping windows, M1→M5 (120), M5→M15 (210) and M1→M15 (40) parent candles had zero OHLC mismatches.
 6. A bounded coexistence observation while the existing collector continued running.
 
 Not yet implemented or not yet evidenced:
