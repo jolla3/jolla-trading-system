@@ -68,7 +68,7 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn("g_copyrates_duration_us+=GetMicrosecondCount()-started_us", self.code)
         self.assertIn("EventSetTimer(InpTimerSeconds)", self.code)
         self.assertIn("CopyRates(InpSymbol,timeframe,1,InpBarsPerTimeframe,completed)", self.code)
-        self.assertIn("CopyTicks(InpSymbol,sample_ticks,COPY_TICKS_ALL,0,", self.code)
+        self.assertIn("CopyTicks(InpSymbol,g_cached_sample_ticks,COPY_TICKS_ALL,0,", self.code)
 
     def test_handoff_writes_closed_payload_before_ready_manifest(self) -> None:
         payload_write = self.code.index("WriteClosedUtf8File(payload_path,payload,actual_payload_bytes)")
@@ -102,8 +102,8 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
 
     def test_snapshot_digest_is_bound_to_readiness_manifest(self) -> None:
         self.assertIn("Sha256Text(payload)", self.code)
-        self.assertIn('"payload_sha256"', self.code)
-        self.assertIn('"created_at"', self.code)
+        self.assertIn(r'manifest+=",\"payload_sha256\":"+JQ(payload_digest);', self.code)
+        self.assertIn(r'manifest+=",\"created_at\":"+JQ(IsoTime(server_now));', self.code)
 
     def test_completed_m15_uses_actual_previous_bar_and_rollover_fence(self) -> None:
         self.assertIn("iTime(InpSymbol,PERIOD_M15,1)", self.code)
