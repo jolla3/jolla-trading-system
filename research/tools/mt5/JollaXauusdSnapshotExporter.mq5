@@ -29,6 +29,7 @@ string   g_run_id="";
 string   g_pending_dir="";
 datetime g_last_seen_m15_open=0;
 datetime g_pending_m15_open=0;
+datetime g_last_tick_sample_m15_open=0;
 int      g_pending_attempts=0;
 bool     g_ready=false;
 
@@ -370,8 +371,6 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
                         const long offset_seconds)
 {
    json="";
-   if(!SeriesIsSynchronized(timeframe)) return false;
-
    MqlRates completed[];
    ArrayResize(completed,InpBarsPerTimeframe);
    ArraySetAsSeries(completed,false);
@@ -751,8 +750,10 @@ bool BuildSnapshot(const datetime completed_m15_open)
    bool sample_capped=false;
    ulong copy_ticks_duration_us=0;
 
-   if(InpTickSampleCount>0)
+   if(InpTickSampleCount>0 &&
+      g_last_tick_sample_m15_open!=completed_m15_open)
    {
+      g_last_tick_sample_m15_open=completed_m15_open;
       ArrayResize(sample_ticks,InpTickSampleCount);
       ulong started=GetMicrosecondCount();
       ResetLastError();
@@ -774,6 +775,8 @@ bool BuildSnapshot(const datetime completed_m15_open)
          if(copy_error!=0) sample_failed=true;
       }
    }
+   else if(InpTickSampleCount>0)
+      sample_failed=true;
 
    MqlTick quote_tick;
    ResetLastError();
