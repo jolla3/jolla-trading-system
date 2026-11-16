@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture
 
 **Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
-**Version:** 0.6  
+**Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
 **Last updated:** 2026-11-16
@@ -978,7 +978,17 @@ The normalized research database is scoped to HFM / HFMarketsKE-Live2 / LIVE / X
 - **Snapshots:** snapshot ID and payload SHA-256 identify the immutable packet; repeated contained bars remain capture sightings and must not inflate market-bar counts.
 - **Time:** retain original broker-server wall time and raw millisecond values. Do not infer UTC from the numeric shape of a timestamp or apply one present-day offset to history. UTC derivation requires contemporaneous clock evidence with defensible provenance.
 
-DuckDB is embedded and its MVP access model is single-writer-process. Serialize ingestion and analysis access under a process lock; do not run a second process as a concurrent writer. Start with two threads and a 4 GiB memory cap on the 16 GiB host, and tune only after a representative benchmark on archived copies. DuckDB supports persistent storage and larger-than-memory spill, but benchmark the actual query mix and keep temporary storage on a verified local filesystem. These are selected design constraints, not runtime acceptance evidence.
+DuckDB is embedded and its MVP access model is single-writer-process. Serialize ingestion and analysis access under a process lock; do not run a second process as a concurrent writer. Start with two threads and a 4 GiB memory cap on the 16 GiB host, and tune only after a representative benchmark on archived copies. This is a cap, not memory reserved from the host. DuckDB supports persistent storage and larger-than-memory spill, but benchmark the actual query mix and keep temporary storage on a verified local filesystem. These are selected design constraints, not runtime acceptance evidence.
+
+#### Python runtime and dependency lifecycle
+
+The verified host runtime is Python 3.14.4. Pin the DuckDB Python dependency to `duckdb==2.0.0` in `research/tools/xauusd_market_data/requirements-research.txt`; the 2.0.0 Python client requires Python 3.11 or newer. The project environment is one persistent virtual environment at `$HOME/.venvs/jolla-xauusd-research`, deliberately outside the repository and all worktrees. It is shared across branches and reused by research ingestion, the snapshot publisher and benchmark tools. The combined research requirements include the publisher's existing JSON Schema requirement plus the pinned DuckDB client. The publisher-only requirements file remains a minimal option for users who only run publication. Install the combined environment once; do not create/delete a venv per benchmark, reinstall DuckDB on each run, or install packages into system Python. Environment setup and reuse are operational prerequisites, not part of the DuckDB database schema.
+
+#### Preliminary host diagnostic — not acceptance evidence
+
+A validated HFM LIVE / HFMarketsKE-Live2 / XAUUSD complete-batch prefix of 183,272 rows (tick sequences 1–183,272) was prepared from eight closed hourly CSV chunks. The final cross-hour batch 50850 was reconciled against active hour 19 and excluded from the benchmark fixture. The repository validator reported zero per-file and cross-chunk issues for the resulting prefix, and all eight source hashes were rechecked unchanged.
+
+One Python-batched load diagnostic reported SQLite at 4.968 seconds and DuckDB Appender at 6.178 seconds. It is a single sample, includes Python parsing and validation, and does not establish engine throughput or justify a storage change. The aggregate counts and timestamp bounds matched; average spread differed by approximately 1.65e-14 because floating-point aggregation is not bit-identical. The first benchmark's result comparator still aborted and has not yet been fully explained. No query timing, storage-footprint result or host-performance acceptance is claimed. The next benchmark must use a numeric comparator with field-specific tolerances, report exact integer/key equivalence, separate engine loading from source parsing where possible, repeat measurements, and include the target's representative analytical query mix.
 
 The normalized store is not implemented by this milestone. The existing SQLite run/chunk/spec/quality tables remain archive/index metadata, not analytical fact tables. Before code, finish the typed table schema, append checkpoint/replay protocol, malformed/duplicate/late-record policy, quality propagation, recovery behavior and host benchmark. Do not silently drop source occurrences or create a second authority for broker facts.
 
