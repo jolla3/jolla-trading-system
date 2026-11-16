@@ -117,7 +117,7 @@ Keep three distinct records:
 2. AI decision: what it proposed and which model/prompt/schema produced it.
 3. Broker execution: what the broker actually did.
 
-Broker orders, deals and positions are authoritative for execution reality. Record NO_NEW_EXPOSURE, rejected, expired, superseded and missing-data outcomes. Use SQLite for structured metadata and versioned local files for larger market/event archives. No vector database or online self-modification in V1.
+Broker orders, deals and positions are authoritative for execution reality. Record NO_NEW_EXPOSURE, rejected, expired, superseded and missing-data outcomes. Keep the future decision/risk/execution ledger in SQLite. For the current XAUUSD research path, immutable CSV/JSON bytes are raw evidence, SQLite `index.sqlite3` is only the archive catalogue, one DuckDB `research.duckdb` is the selected normalized analytical store (not yet implemented), and Parquet is an on-demand frozen-dataset export rather than a permanent mirror. DuckDB has no broker-command authority. No vector database or online self-modification in V1.
 
 ## Legacy facts and cautions
 
@@ -131,6 +131,15 @@ Broker orders, deals and positions are authoritative for execution reality. Reco
 
 Read PRD.md, architecture.md and this file. Challenge assumptions against source and data. Do not modify V29 in place, do not assume an old module is correct because it exists, and do not begin implementation before Gate 0, architecture decisions and the applicable authorization stage are satisfied.
 
+
+
+### Current XAUUSD research storage (selected; benchmark acceptance pending)
+
+- Active research tuple: HFM LIVE / HFMarketsKE-Live2 / exact symbol XAUUSD. XAUUSD247 remains a separate historical CFD and is excluded from the current research input.
+- Preserve the immutable source CSV/JSON archive. SQLite `index.sqlite3` remains the raw-archive catalogue only. The selected normalized analytical store is one persistent local DuckDB `research.duckdb`; Parquet is exported only for frozen datasets. The separate future account decision/risk/execution ledger remains SQLite.
+- The normalizer and normalized DuckDB store are not implemented yet. Read only immutable archived bytes; preserve source hash/path/row lineage, broker-server time semantics, and append-only checkpoint/replay safety. DuckDB MVP access is one writer process, two threads initially, 4 GiB memory cap.
+- Host fixture: eight closed LIVE XAUUSD chunks, 183,273 physical rows; sequence 183,273 is excluded because its batch crosses the hourly boundary. Benchmark prefix is exactly 183,272 rows, sequences 1–183,272. All eight source hashes remained unchanged during schema audit.
+- Benchmark three source-to-store paths: SQLite executemany, DuckDB Appender and DuckDB native CSV ingestion. Repeat in rotated order; measure index/checkpoint cost, source-to-commit time, storage footprint and representative queries separately. Exact integer/key/text/provenance comparison; tolerance only for floats; independent aggregate reference. The old generic comparator failure remains unresolved until the replacement diagnostic explains it. No performance acceptance is claimed.
 
 ## 12. Gold-first research data path
 
