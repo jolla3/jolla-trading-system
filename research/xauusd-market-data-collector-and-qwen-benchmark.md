@@ -443,6 +443,31 @@ The snapshot publisher writes immutable final JSON payloads with byte/hash valid
 
 These are archive prerequisites, not responsibilities to duplicate inside a second normalizer. The catalogue stays SQLite; normalized facts/checkpoints stay DuckDB.
 
+#### SQLite archive-catalogue revision schema
+
+The archive catalogue needs the following additive migration before the normalizer can rely on source-version history:
+
+| SQLite table | Purpose | Identity/rule |
+|---|---|---|
+| `source_file_observations` | Append-only record of an observed source-path head transition | monotonically increasing observation ID; run + relative path + transition sequence; old/new chunk IDs and digests; observed time, size and source mtime |
+| `source_path_heads` | Current observed source version for each logical path | primary key `(run_id, relative_path)`; current chunk ID/digest, monotonic revision, state and last observation ID |
+| `quality_event_occurrences` | Occurrence-safe replacement for content-deduplicated diagnostic events | unique `(run_id, relative_path, source_record_number)`; include source SHA-256, row fingerprint and exact event fields |
+| `run_quality_assessments` | Versioned run/symbol validation result | run + symbol + source-set fingerprint + ruleset version; link to the prior assessment it supersedes |
+| `batch_quality_assessments` | Versioned cross-file batch assessment | run + symbol + batch sequence + source-set fingerprint + ruleset version; retain prior incomplete assessment as history |
+| `snapshot_objects` or shared source-object registration | Immutable published JSON packet archive/catalogue | snapshot ID + payload SHA-256; source path, archive object, byte size, schema version, environment/server/symbol and capture time |
+
+`source_file_observations` records first-seen and actual head transitions only. An unchanged scan whose digest equals the current head is a no-op; it must not write an event on every poll. If the observed digest changes from A to B and later returns to A, record both transitions even though A already exists in `chunks`. The transition row is evidence of what the archiver observed, not proof that B was an append or A was corrupt; prefix validation and the normalized checkpoint determine append compatibility.
+
+Update `chunks`, `source_file_observations` and `source_path_heads` within one SQLite transaction after the immutable gzip object is durably published and verified. A detected return to a previously observed hash, file truncation or other revision regression sets the path head to a visible quarantined state. Do not silently skip the known hash and leave the previous head pointer in place. The normalizer refuses a quarantined path until an explicit reconciliation decision is recorded.
+
+Archive object publication and the SQLite transaction cannot be atomic together. A complete gzip object left without a catalogue row is an unreferenced orphan, not a reason to roll back raw bytes or delete files during recovery. On retry, hash/size-verify the orphan and register it. Conversely, a catalogue row whose gzip object is missing or corrupt must be surfaced; if the current stable source file still has the same full hash, the archiver may recreate and verify the deterministic object, but the normalizer itself never reaches back into the live source tree to repair it.
+
+The current catalogue cannot reconstruct all historical path-head transitions from `chunks.ingested_utc`: an A → B → A transition was not recorded when A already existed. Migration must bootstrap each `source_path_heads` row from the current stable source file and record that as the migration's initial observation. If a historical source path is no longer available for a fresh observation, mark its head `UNKNOWN_REQUIRES_RECONCILIATION`; do not guess that the chunk with the latest `ingested_utc` was the final version.
+
+The current `quality_events` table has already collapsed duplicate rows when their `row_fingerprint` matched. Build `quality_event_occurrences` from the immutable archived `events.csv` objects and verify reconstructed counts per source object. Do not merely copy surviving `quality_events` rows, since that cannot restore duplicates already collapsed. Keep the old table as legacy migration evidence until the rebuild is reconciled. If an archived event object is unavailable, record exactly which source path/hash could not be reconstructed.
+
+For quality assessments, compute a deterministic source-set fingerprint over the sorted set of current source-path heads for the run/symbol. Recompute an assessment when that set or the validator/ruleset version changes. An earlier assessment remains immutable; a new result supersedes it for current eligibility. This allows a later hourly archive to complete a previously incomplete cross-hour batch without pretending that the earlier assessment never happened.
+
 #### Cross-database consistency and ownership
 
 SQLite and DuckDB are independent database files. The normalizer reads a bounded catalogue snapshot from SQLite and closes that connection before heavy parsing/loading. It does not update SQLite processing status inside a DuckDB transaction and does not claim a distributed transaction. DuckDB documentation states that transactions are atomic per database file and cross-attached-database writes are not atomic; a transaction may write to only one attached database at a time.
