@@ -382,7 +382,15 @@ def publish_ready_manifest(
     _require(ready_path.resolve().parent == handoff_root, "readiness manifest escapes handoff directory")
     _require(ready_path.is_file(), "readiness manifest is not a regular file")
 
-    manifest_bytes = ready_path.read_bytes()
+    try:
+        manifest_stat = ready_path.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise HandoffError(f"cannot stat readiness manifest: {exc}") from exc
+    _require(
+        manifest_stat.st_size > 0 and manifest_stat.st_size <= 64 * 1024,
+        "readiness manifest size is invalid",
+    )
+    manifest_bytes = _read_stable_file(ready_path, manifest_stat.st_size)
     manifest = _decode_json(manifest_bytes, "readiness manifest")
     snapshot_id, payload_file, payload_bytes = validate_manifest(
         manifest, ready_path, expected_environment
