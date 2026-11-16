@@ -354,3 +354,49 @@ The current HFM data capture remains the first baseline. Do not mutate or regene
 - BLS CPI schedule: https://www.bls.gov/schedule/news_release/cpi.htm
 - BLS Employment Situation schedule: https://www.bls.gov/schedule/news_release/empsit.htm
 - BEA release schedule: https://www.bea.gov/news/schedule/
+
+
+## 11. Dated implementation update — 2026-11-16
+
+This section supersedes earlier planning statements only for the current milestone. The earlier broker inventory, Demo/Live observations and design rationale remain historical evidence. Preserve them; do not treat older planned two-symbol allowlists as the active XAUUSD research configuration.
+
+### 11.1 Current active research scope
+
+The active research input is exact HFM LIVE / HFMarketsKE-Live2 / XAUUSD. The collector run inspected on 2026-11-16 had runtime manifest `configured_symbols=XAUUSD` and `run_status=RUNNING`. The source input default still contains `XAUUSD,XAUUSD247`; a source default is not runtime proof. Do not change, stop, restart or reconfigure the active collector as part of this documentation and database work. XAUUSD247 remains a separate CFD with preserved historical evidence and is excluded from the active normalized store and XAUUSD conclusions.
+
+### 11.2 Current storage choice
+
+Keep the original CSV/JSON bytes as immutable evidence and archive closed objects as content-hashed gzip copies. The existing SQLite `index.sqlite3` remains the archive catalogue for run/chunk identity, paths, hashes, validation, specifications and ingestion state. The selected normalized analytical store is one persistent local DuckDB `research.duckdb`; it is not yet implemented. Parquet is only for frozen reproducible dataset exports, not a permanent mirror. The future decision/risk/execution ledger remains SQLite and separate from research DuckDB.
+
+The normalizer will read only immutable archived bytes, never actively appended MT5 Common Files. It will preserve run identity, source-relative path, full source SHA-256 and physical CSV row number, and use append-only source checkpoints with prefix fingerprints and a single atomic data/checkpoint transaction. Raw broker-server timestamps remain authoritative; no naive timestamp is silently converted to UTC.
+
+### 11.3 Audited host fixture
+
+The eight closed LIVE XAUUSD tick chunks from hours 11–18 of run `20261116_125554_93567973` contain 183,273 physical rows with a continuous sequence 1–183,273. The last closed-file row is sequence 183,273 from batch 50850. That batch reports three returned and two fresh rows and crosses into the next hourly file, so sequence 183,273 is excluded from the conservative benchmark prefix. The fixture is exactly 183,272 rows, sequences 1–183,272. The raw row is preserved in the source. All eight full-file SHA-256 hashes remained unchanged during both audits.
+
+All 25 source columns were inspected across all physical rows. No blank fields, invalid integer/decimal values, non-finite numeric values, malformed timestamp strings, wrong symbol/run identity, sequence gaps, nonpositive bids or crossed quotes were found. The source contained zero CopyTicks errors and no capped batches. Clock quality counts: 178,386 `fresh_quote_crosscheck`, 4,887 `calculated_only`. Boundary counts: 178,649 `VERIFIED`, 4,624 `INITIAL_WINDOW`. `last`, `volume` and `volume_real` were zero across this sample; those remain observed zero values and are not rewritten as NULL. This audit describes this run only and is not proof that the collector has complete market coverage.
+
+### 11.4 Benchmark protocol and review
+
+The prior one-shot comparison reported SQLite load at 4.968 seconds and DuckDB Appender at 6.178 seconds. It included Python CSV parsing/validation, was not repeated, and cannot establish engine throughput. The generic `full_summary` comparator aborted; its exact failing field/type is unknown. The small average-spread difference of approximately 1.65e-14 is not enough to explain or dismiss that abort.
+
+The replacement host benchmark compares:
+1. SQLite `executemany` with Python CSV parsing/type conversion.
+2. DuckDB Python Appender with the same Python parsing/type conversion.
+3. DuckDB native `read_csv` / `INSERT ... SELECT` with explicit field types and no inference.
+
+Each is measured source-to-committed-store, not as pure engine CPU time. Run three fresh-database repetitions per path in a rotated order on the verified ext4 home filesystem. SQLite uses WAL and `synchronous=FULL`; DuckDB is capped at two threads and 4 GiB. Measure load/commit, post-load unique-index construction and checkpoint separately; also report total durable completion and storage footprint. Do not claim cold-cache timings when the OS page cache has not been cleared.
+
+The provisional typed fact row preserves the 25 raw fields. Integer fields are sequences, broker millisecond timestamp, offsets, lags, flags, counts and volumes; quote/real-volume fields are floating point; the cap field is boolean; identifiers, quality and raw broker/calculated time strings are text. Add source-relative path, source SHA-256 and physical row number. The candidate unique identity is `(run_id, symbol, tick_sequence)`; enforce/check it after bulk load and measure index construction independently. Keep all original clock strings and millisecond values; do not invent UTC semantics.
+
+Correctness comes before latency. Compare row count and sequence bounds, exact ordered identity/provenance, exact integers/text/booleans/nulls and all source columns. Floating-point comparisons use explicit per-field absolute/relative tolerance, with detailed mismatch reports. Test comparator behavior on tiny numerical noise and material errors. Independently validate row counts, sequence bounds and spread/frequency aggregates against a Python reference. Query mix: full-run summary, clock/boundary category aggregates, time-window spread/frequency and selective sequence lookups. Repeat warm queries; report median and dispersion. Report a post-reopen first query separately, not as a cold-disk measurement.
+
+Native DuckDB CSV ingestion may be faster because parsing moves into DuckDB; that does not prove the engine itself is faster than SQLite. The SQLite executemany vs DuckDB Appender comparison shares the Python parser path and is the closer comparison of database insertion under that pipeline. A storage decision is accepted only if correctness, provenance, durability, indexing, storage footprint and the actual analytical query mix are acceptable. The benchmark can reject or revise the current engine choice; it is not designed to manufacture a DuckDB victory.
+
+The benchmark uses temporary databases only. It does not create the production `research.duckdb`, modify source chunks, alter the active collector, ingest XAUUSD247, or create a second permanent Parquet mirror. No performance acceptance is claimed until the repeatable results are reviewed.
+
+### 11.5 Plan challenge
+
+- **Failure modes:** parser-work asymmetry, implicit numeric inference, float comparison errors, index cost hidden inside load timing, different durability/checkpoint accounting, warm-cache bias and accidental inclusion of the cross-hour terminal batch.
+- **Overkill to reject:** Kafka/Redis/streaming cluster, parallel DuckDB writers, multi-process DuckDB, permanent Parquet mirror, multi-symbol ingestion and dashboards before the analytical query contract is accepted.
+- **Previously missing controls now explicit:** source row lineage, three ingestion modes, rotated repeats, independent aggregate checks, detailed comparator diagnostics, post-load index timing, checkpoint timing and the exact 183,272-row fixture boundary.
