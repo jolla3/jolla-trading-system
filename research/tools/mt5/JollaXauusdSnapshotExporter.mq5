@@ -1088,6 +1088,12 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
    }
 
+   if(InpExpectedAccountMode=="LIVE" && InpTickSampleCount>0)
+   {
+      Print("REFUSED: CopyTicks sampling is DEMO-only; LIVE sampling must remain disabled.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+
    if(!TerminalInfoInteger(TERMINAL_CONNECTED))
    {
       Print("REFUSED: terminal is not connected.");
