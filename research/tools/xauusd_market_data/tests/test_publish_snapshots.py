@@ -287,6 +287,7 @@ class SnapshotPublisherTests(unittest.TestCase):
         payload_path.write_bytes(raw)
         manifest = json.loads(ready.read_text(encoding="utf-8"))
         manifest["payload_bytes"] = len(raw)
+        manifest["payload_sha256"] = publisher.sha256_bytes(raw)
         ready.write_text(json.dumps(manifest), encoding="utf-8")
 
         results, errors = publisher.publish_once(self.handoff, self.published)
