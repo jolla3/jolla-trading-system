@@ -63,8 +63,8 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertNotRegex(self.code, r"\bFileMove\s*\(")
 
     def test_exporter_never_uses_collector_namespace(self) -> None:
-        self.assertNotIn("JollaResearch\\HFM", self.source)
-        self.assertIn("JollaResearch\\QwenShadow", self.source)
+        self.assertNotIn(r"JollaResearch\\HFM", self.source)
+        self.assertIn(r"JollaResearch\\QwenShadow", self.source)
 
     def test_no_network_or_shell_execution(self) -> None:
         for pattern in (r"\bWebRequest\s*\(", r"\bShellExecute\s*\(", r"\bWinExec\s*\("):
