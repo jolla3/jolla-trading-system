@@ -260,7 +260,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
         self.assertEqual(caught.exception.reason_code, "OBSERVED_HEAD_MISSING_OR_DUPLICATE")
 
-        state = duckdb.connect(":memory:")
+        state = duckdb.connect(str(self.root / "quarantine.duckdb"))
         try:
             initialize_state(state)
             result = apply_catalogue_failure(
@@ -555,6 +555,36 @@ class CatalogueSnapshotTests(unittest.TestCase):
             )
         with self.assertRaises(adapter.CatalogueIntegrityError):
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+
+    def test_missing_accepted_archive_blocks_append_but_not_reconciliation_snapshot(self) -> None:
+        first = self._first_data()
+        self._add_revision(first, "FIRST_SEEN", None)
+        baseline = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(baseline)
+        with sqlite3.connect(self.catalogue_path) as db:
+            archive_rel = db.execute(
+                "SELECT archive_path FROM source_objects WHERE source_object_id=?",
+                (checkpoint.source_object_id,),
+            ).fetchone()[0]
+        (self.archive_root / archive_rel).unlink()
+
+        second = first + (",".join(sample_row(2)) + "\n").encode()
+        self._add_revision(second, "APPEND_ONLY", checkpoint.sha256)
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(
+                self.catalogue_path, self.archive_root, KEY, checkpoint
+            )
+        self.assertEqual(caught.exception.reason_code, "ARCHIVE_MISSING")
+
+        reconciled = adapter.build_path_snapshot(
+            self.catalogue_path,
+            self.archive_root,
+            KEY,
+            checkpoint,
+            reconciliation=True,
+        )
+        self.assertTrue(reconciled.snapshot.head.archive_verified)
+        self.assertFalse(reconciled.snapshot.observations[0].archive_verified)
 
     def test_reconciliation_does_not_require_old_archive_to_exist(self) -> None:
         first = self._first_data()

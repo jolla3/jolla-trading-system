@@ -172,6 +172,8 @@ def _validate_checkpoint(checkpoint: AcceptedCheckpoint | None) -> None:
         or not isinstance(checkpoint.record_count, int)
         or isinstance(checkpoint.record_count, bool)
         or checkpoint.record_count < 0
+        or not isinstance(checkpoint.source_epoch_id, str)
+        or not checkpoint.source_epoch_id.strip()
         or not isinstance(checkpoint.source_object_id, str)
         or not checkpoint.source_object_id.strip()
         or not isinstance(checkpoint.sha256, str)

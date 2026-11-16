@@ -920,8 +920,7 @@ def apply_catalogue_failure(
         or ".." in path.parts
         or path.as_posix() != key.source_relative_path
         or "\\" in key.source_relative_path
-        or not path.name.startswith("ticks_XAUUSD_")
-        or not path.name.endswith(".csv")
+        or re.fullmatch(r"(?:.*/)?ticks_XAUUSD_[A-Za-z0-9_.-]+\.csv", key.source_relative_path) is None
     ):
         return AdmissionResult(
             AdmissionAction.REJECTED_SCOPE,
