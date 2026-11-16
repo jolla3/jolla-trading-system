@@ -317,6 +317,114 @@ class ArchiveCatalogueTests(unittest.TestCase):
             self.assertEqual(fh.read(), payload)
         db.close()
 
+    def test_snapshot_retry_repairs_missing_archive_from_exact_payload(self) -> None:
+        db = self._connect()
+        payload = json.dumps({"snapshot_id": "missing-repair", "symbol": "XAUUSD"}).encode()
+        object_id = ac.archive_published_snapshot(
+            db, self.archive, snapshot_id="missing-repair", payload=payload,
+            account_mode="real", server="HFMarketsKE-Live2",
+        )
+        row = db.execute(
+            "SELECT archive_path, sha256, original_size FROM snapshot_objects "
+            "WHERE snapshot_object_id=?", (object_id,)
+        ).fetchone()
+        path = ac.safe_join(self.archive, *Path(row[0]).parts)
+        path.unlink()
+
+        retry_id = ac.archive_published_snapshot(
+            db, self.archive, snapshot_id="missing-repair", payload=payload,
+            account_mode="real", server="HFMarketsKE-Live2",
+        )
+
+        self.assertEqual(retry_id, object_id)
+        self.assertEqual(ac.verify_archived_gzip(self.archive, row[0], row[1], row[2]), [])
+        self.assertEqual(
+            db.execute(
+                "SELECT COUNT(*) FROM snapshot_objects WHERE snapshot_id='missing-repair'"
+            ).fetchone()[0],
+            1,
+        )
+        findings = {
+            item[0] for item in db.execute(
+                "SELECT finding_code FROM archive_integrity_findings WHERE object_id=?",
+                (object_id,),
+            )
+        }
+        self.assertIn("MISSING_ARCHIVE", findings)
+        self.assertIn("ARCHIVE_REPAIRED", findings)
+        db.close()
+
+    def test_snapshot_retry_rejects_corrupt_archive_without_overwriting(self) -> None:
+        db = self._connect()
+        payload = json.dumps({"snapshot_id": "corrupt-retry", "symbol": "XAUUSD"}).encode()
+        object_id = ac.archive_published_snapshot(
+            db, self.archive, snapshot_id="corrupt-retry", payload=payload,
+            account_mode="real", server="HFMarketsKE-Live2",
+        )
+        row = db.execute(
+            "SELECT archive_path, sha256, original_size FROM snapshot_objects "
+            "WHERE snapshot_object_id=?", (object_id,)
+        ).fetchone()
+        path = ac.safe_join(self.archive, *Path(row[0]).parts)
+        corrupt_bytes = b"INTENTIONALLY CORRUPTED"
+        path.write_bytes(corrupt_bytes)
+
+        with self.assertRaises(ac.ArchiveObjectConflict):
+            ac.archive_published_snapshot(
+                db, self.archive, snapshot_id="corrupt-retry", payload=payload,
+                account_mode="real", server="HFMarketsKE-Live2",
+            )
+
+        self.assertEqual(path.read_bytes(), corrupt_bytes)
+        self.assertIn(
+            "GZIP_CORRUPT",
+            ac.verify_archived_gzip(self.archive, row[0], row[1], row[2]),
+        )
+        finding = db.execute(
+            """
+            SELECT 1 FROM archive_integrity_findings
+            WHERE finding_code='GZIP_CORRUPT' AND object_kind='snapshot_object'
+              AND object_id=? AND archive_path=?
+            """,
+            (object_id, row[0]),
+        ).fetchone()
+        self.assertIsNotNone(finding)
+        db.close()
+
+    def test_snapshot_retry_registers_archive_orphan_after_crash(self) -> None:
+        db = self._connect()
+        payload = json.dumps({"snapshot_id": "orphan-retry", "symbol": "XAUUSD"}).encode()
+
+        with self.assertRaises(ac.CatalogueCrash):
+            ac.archive_published_snapshot(
+                db, self.archive, snapshot_id="orphan-retry", payload=payload,
+                account_mode="real", server="HFMarketsKE-Live2",
+                crash_point="after_rename_before_catalogue",
+            )
+        self.assertEqual(
+            db.execute(
+                "SELECT COUNT(*) FROM snapshot_objects WHERE snapshot_id='orphan-retry'"
+            ).fetchone()[0],
+            0,
+        )
+
+        object_id = ac.archive_published_snapshot(
+            db, self.archive, snapshot_id="orphan-retry", payload=payload,
+            account_mode="real", server="HFMarketsKE-Live2",
+        )
+        row = db.execute(
+            "SELECT archive_path, sha256, original_size FROM snapshot_objects "
+            "WHERE snapshot_object_id=?", (object_id,)
+        ).fetchone()
+        self.assertEqual(ac.verify_archived_gzip(self.archive, row[0], row[1], row[2]), [])
+        self.assertEqual(
+            db.execute(
+                "SELECT COUNT(*) FROM snapshot_objects WHERE snapshot_id='orphan-retry'"
+            ).fetchone()[0],
+            1,
+        )
+        db.close()
+
     def test_assessment_versioning(self) -> None:
         db = self._connect()
         plan = ac.plan_source_observation(

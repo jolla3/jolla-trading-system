@@ -1017,6 +1017,37 @@ def record_run_assessments(
     return assessment_id
 
 
+def _record_archive_integrity_finding(
+    db: sqlite3.Connection,
+    *,
+    finding_code: str,
+    object_kind: str,
+    object_id: str,
+    archive_path: str,
+    detail: str,
+) -> None:
+    """Append one deduplicated integrity finding for an immutable archive object."""
+    exists = db.execute(
+        """
+        SELECT 1 FROM archive_integrity_findings
+        WHERE finding_code=? AND object_kind=? AND object_id=?
+          AND archive_path=? AND detail=?
+        LIMIT 1
+        """,
+        (finding_code, object_kind, object_id, archive_path, detail),
+    ).fetchone()
+    if exists:
+        return
+    db.execute(
+        """
+        INSERT INTO archive_integrity_findings
+        (finding_code, object_kind, object_id, archive_path, detail, observed_utc)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (finding_code, object_kind, object_id, archive_path, detail, utc_now()),
+    )
+
+
 def archive_published_snapshot(
     db: sqlite3.Connection,
     archive_root: Path,
@@ -1029,12 +1060,14 @@ def archive_published_snapshot(
     schema_version: str | None = None,
     crash_point: str | None = None,
 ) -> str:
-    """Archive snapshot JSON. Identity is (snapshot_id, sha256).
+    """Archive snapshot JSON with verified, recoverable idempotency.
 
-    Same snapshot_id + same content → idempotent.
-    Same snapshot_id + different content → ArchiveObjectConflict.
-    Different snapshot_ids + same content → both rows; content deduped on disk.
-    Returned ID always corresponds to a persisted row.
+    Same snapshot_id + same content + healthy archive -> idempotent success.
+    A missing archive may be rebuilt only from exact hash/size-matching bytes.
+    A corrupt or conflicting archive is preserved and causes a hard failure.
+    Same snapshot_id + different content -> ArchiveObjectConflict.
+    Different snapshot_ids + same content -> separate rows sharing one gzip object.
+    Returned ID always corresponds to a persisted and verified row.
     """
     digest = sha256_bytes(payload)
     size = len(payload)
@@ -1044,23 +1077,115 @@ def archive_published_snapshot(
         "SELECT snapshot_object_id, sha256 FROM snapshot_objects WHERE snapshot_id=?",
         (snapshot_id,),
     ).fetchall()
-    for eid, esha in existing_same_id:
-        if esha == digest:
-            return eid
+    if existing_same_id:
+        if any(existing_sha != digest for _existing_id, existing_sha in existing_same_id):
+            raise ArchiveObjectConflict(
+                f"snapshot_id {snapshot_id} already registered with different SHA-256"
+            )
+
+        existing_id = existing_same_id[0][0]
+        row = db.execute(
+            """
+            SELECT archive_path, sha256, original_size
+            FROM snapshot_objects WHERE snapshot_object_id=?
+            """,
+            (existing_id,),
+        ).fetchone()
+        if row is None:
+            raise ArchiveObjectConflict(
+                f"snapshot_id {snapshot_id} has an identity row that cannot be loaded"
+            )
+        archive_path, stored_sha256, stored_size = row
+        if stored_sha256 != digest or stored_size != size:
+            raise ArchiveObjectConflict(
+                f"snapshot_id {snapshot_id} catalogue metadata does not match supplied bytes"
+            )
+
+        findings = verify_archived_gzip(archive_root, archive_path, stored_sha256, stored_size)
+        if not findings:
+            return existing_id
+
+        for finding in findings:
+            _record_archive_integrity_finding(
+                db,
+                finding_code=finding,
+                object_kind="snapshot_object",
+                object_id=existing_id,
+                archive_path=archive_path,
+                detail=f"existing snapshot archive failed verification: {finding}",
+            )
+
+        # Only a genuinely missing object may be reconstructed from the exact
+        # payload whose hash and size match the immutable catalogue metadata.
+        # Corrupt, mismatched, path-escaping and symlinked objects are never replaced.
+        if findings == ["MISSING_ARCHIVE"]:
+            try:
+                repaired = repair_missing_archive_from_bytes(
+                    db,
+                    archive_root,
+                    snapshot_object_id=existing_id,
+                    data=payload,
+                )
+            except (OSError, ArchiveObjectConflict, ArchivePathError) as exc:
+                raise ArchiveObjectConflict(
+                    f"snapshot archive is missing and exact-byte repair failed: {archive_path}: {exc}"
+                ) from exc
+            if repaired:
+                remaining = verify_archived_gzip(
+                    archive_root, archive_path, stored_sha256, stored_size
+                )
+                if not remaining:
+                    _record_archive_integrity_finding(
+                        db,
+                        finding_code="ARCHIVE_REPAIRED",
+                        object_kind="snapshot_object",
+                        object_id=existing_id,
+                        archive_path=archive_path,
+                        detail="missing gzip archive reconstructed from exact hash/size-verified payload",
+                    )
+                    return existing_id
+                for finding in remaining:
+                    _record_archive_integrity_finding(
+                        db,
+                        finding_code=finding,
+                        object_kind="snapshot_object",
+                        object_id=existing_id,
+                        archive_path=archive_path,
+                        detail=f"snapshot archive failed verification after repair: {finding}",
+                    )
+
         raise ArchiveObjectConflict(
-            f"snapshot_id {snapshot_id} already registered with different SHA-256"
+            f"existing snapshot archive is not trustworthy and was preserved: "
+            f"snapshot_id={snapshot_id}, findings={','.join(findings)}"
         )
 
-    # Content-addressed path shared across snapshot_ids with identical bytes
+    # Content-addressed path shared across snapshot_ids with identical bytes.
     rel = (
         Path("snapshots")
         / (account_mode or "unknown")
         / (server or "unknown")
         / f"{digest}.json.gz"
     )
-    publish_immutable_gzip(archive_root, rel, payload, crash_point=crash_point)
+    publish_immutable_gzip(
+        archive_root, rel, payload, expected_sha256=digest, crash_point=crash_point
+    )
     if crash_point == "after_rename_before_catalogue":
         raise CatalogueCrash("after_rename_before_catalogue")
+
+    findings = verify_archived_gzip(archive_root, rel, digest, size)
+    if findings:
+        for finding in findings:
+            _record_archive_integrity_finding(
+                db,
+                finding_code=finding,
+                object_kind="snapshot_archive_candidate",
+                object_id=soid,
+                archive_path=str(rel),
+                detail=f"new snapshot archive failed post-publication verification: {finding}",
+            )
+        raise ArchiveObjectConflict(
+            f"new snapshot archive failed verification: {','.join(findings)}"
+        )
 
     now = utc_now()
     db.execute(
@@ -1081,8 +1206,22 @@ def archive_published_snapshot(
     ).fetchone()
     if not row:
         raise RuntimeError(f"snapshot_object_id {soid} not persisted")
-    return soid
 
+    findings = verify_archived_gzip(archive_root, rel, digest, size)
+    if findings:
+        for finding in findings:
+            _record_archive_integrity_finding(
+                db,
+                finding_code=finding,
+                object_kind="snapshot_object",
+                object_id=soid,
+                archive_path=str(rel),
+                detail=f"snapshot archive failed final verification: {finding}",
+            )
+        raise ArchiveObjectConflict(
+            f"snapshot archive failed final verification: {','.join(findings)}"
+        )
+    return soid
 
 def recover_unreferenced_archive_objects(
     db: sqlite3.Connection,
