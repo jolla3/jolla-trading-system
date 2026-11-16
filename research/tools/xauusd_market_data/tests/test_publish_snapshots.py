@@ -251,6 +251,30 @@ class SnapshotPublisherTests(unittest.TestCase):
         self.assertEqual(results, [])
         self.assertTrue(any("server mismatch" in error for error in errors))
 
+    def test_demo_environment_is_separate_and_requires_explicit_selection(self) -> None:
+        packet = make_packet()
+        packet["instrument"]["account_mode"] = "demo"
+        packet["instrument"]["server"] = "HFMarketsKE-Demo2"
+        manifest_override = {
+            "account_environment": "DEMO",
+            "server": "HFMarketsKE-Demo2",
+        }
+        self.write_handoff(packet=packet, manifest_override=manifest_override)
+        demo_published = self.root / "published-demo"
+
+        default_results, default_errors = publisher.publish_once(
+            self.handoff, self.published
+        )
+        demo_results, demo_errors = publisher.publish_once(
+            self.handoff, demo_published, expected_environment="DEMO"
+        )
+
+        self.assertEqual(default_results, [])
+        self.assertTrue(any("wrong account environment" in error for error in default_errors))
+        self.assertEqual(demo_errors, [])
+        self.assertEqual(demo_results[0].status, "published")
+        self.assertTrue((demo_published / f"{SNAPSHOT_ID}.json").is_file())
+
     def test_stale_quote_is_rejected_even_when_schema_valid(self) -> None:
         packet = make_packet()
         packet["quote"]["age_ms"] = 30001
