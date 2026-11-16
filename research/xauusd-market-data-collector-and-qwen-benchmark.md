@@ -702,9 +702,9 @@ Normalized occurrence identity is `(source_epoch_id, source_record_number)`. Ord
 Snapshot catalogue coverage/reconciliation, exporter/collector coexistence and clean MetaEditor compile, gzip/ordinality cost, and CSV source-record semantics remain independent gates. Do not create production `research.duckdb` yet.
 
 
-### 11.10 Read-only SQLite catalogue snapshot adapter — design gate (2026-11-17)
+### 11.10 Read-only SQLite catalogue snapshot adapter — implementation draft (host acceptance pending, 2026-11-17)
 
-The next implementation slice is a dedicated read-only adapter at research/tools/xauusd_market_data/catalogue_snapshot.py. It will translate a consistent one-path SQLite catalogue view into the source_admission PathSnapshot contract. It will not read active Common Files, modify ingest.py's raw-preservation behavior, load normalized facts or create research.duckdb.
+The implementation draft is committed at research/tools/xauusd_market_data/catalogue_snapshot.py. It translates a consistent one-path SQLite catalogue view into the source_admission PathSnapshot contract. It does not read active Common Files, modify ingest.py's raw-preservation behavior, load normalized facts or create research.duckdb. Host execution of the adapter tests remains pending.
 
 #### Catalogue facts discovered during source audit
 
@@ -716,7 +716,7 @@ The exact source run ID is fully qualified as mode|server|source_run_id in SQLit
 
 #### Snapshot protocol
 
-Open index.sqlite3 with SQLite URI mode=ro and PRAGMA query_only=ON. Start one explicit read transaction. In that same transaction, read the run identity, path head, ordered path observations, source-object/chunk metadata and accepted-object metadata for prefix comparison. A second connection or later SELECT must not be used to fill missing fields in the same snapshot.
+Open index.sqlite3 with SQLite URI mode=ro and PRAGMA query_only=ON. Start one explicit read transaction. In that same transaction, read the run identity, path head, ordered path observations, source-object/chunk metadata and accepted-object metadata for prefix comparison. A second connection or later SELECT must not be used to fill missing fields in the same snapshot. The adapter implementation now follows this boundary.
 
 The path metadata must be materialized and the SQLite transaction closed before archive hashing/decompression. The catalogue writer uses DELETE journal mode; a long-lived reader can block writer commit. A later catalogue append after release does not invalidate the captured coherent view: immutable content-addressed objects can be verified independently, the captured observation cursor is accepted as-of that view, and a subsequent scan handles the later transition.
 
@@ -724,7 +724,7 @@ For an accepted checkpoint, prove its cursor exists for this path, the number of
 
 #### Archive and CSV verification
 
-The existing verify_archived_gzip helper reads the entire decompressed object into memory. Do not use it for tick archives. Stream each gzip file to EOF in fixed-size blocks, calculate decompressed SHA-256 and byte count, and let gzip trailer/CRC failures surface. Use safe_join to reject traversal and symlink components. Reopen each verified object for a streaming UTF-8-sig CSV pass; require unique/required tick headers, count logical data records, check row shape, and require symbol=XAUUSD and CSV run_id equal to the run_id suffix. Compute the header fingerprint from the ordered header names. Compare derived values against catalogue metadata when present. Use a per-snapshot object-ID cache to avoid decompressing the same content-addressed object more than once.
+The existing verify_archived_gzip helper reads the entire decompressed object into memory. The adapter does not use it for tick archives. It streams each gzip file to EOF in fixed-size blocks, calculates decompressed SHA-256 and byte count, and lets gzip trailer/CRC failures surface. It uses safe_join to reject traversal and symlink components. It then reopens the verified object for a streaming UTF-8-sig CSV pass; requires unique/required tick headers, counts logical data rows, checks row shape, and requires symbol=XAUUSD and CSV run_id equal to the run_id suffix. It derives the header fingerprint from ordered header names and compares derived values against catalogue metadata when present. Verification is cached per source-object ID for one snapshot. An unterminated incomplete final CSV row is counted as an observed row to match the ingestor's catalogue row_count, but excluded from complete_record_count; a short newline-terminated row is rejected. This distinction is what allows a partial append tail to DEFER and later complete without fabricating a tick.
 
 For APPEND, compare the current head's decompressed bytes with the previously accepted immutable object for exactly the checkpoint's accepted byte length. Require exact equality and verify the digest of that old prefix equals checkpoint.prefix_sha256. The current head is verified against its full catalogue hash and size separately. For both BASELINE and APPEND, the new checkpoint's accepted-prefix digest is the full current head SHA-256; the old checkpoint digest is only the prefix-comparison target.
 
@@ -732,7 +732,7 @@ Reconciliation is a deliberate new epoch: require complete ordered catalogue his
 
 #### Failure semantics and state-machine seam
 
-A permanent evidence-integrity defect must quarantine the logical source path. Some defects, including a missing current head, cannot be represented honestly by the existing PathSnapshot type. Add a dedicated DuckDB operation (provisionally apply_catalogue_failure) that stores a quarantine event with nullable observed object/cursor fields and never fabricates a head. It preserves the old epoch/checkpoint. Transient SQLite busy/locked, permissions, temporary I/O or database availability failures abort the scan without mutating DuckDB. The adapter must never repair or write SQLite.
+A permanent evidence-integrity defect must quarantine the logical source path. Some defects, including a missing current head, cannot be represented honestly by the existing PathSnapshot type. `source_admission.apply_catalogue_failure` now stores a quarantine event with nullable observed object/cursor fields and never fabricates a head. It preserves the old epoch/checkpoint. Transient SQLite busy/locked, permissions, temporary I/O or database availability failures raise CatalogueUnavailableError; they must abort the scan without mutating DuckDB. The adapter never repairs or writes SQLite.
 
 The state machine should allow optional historical record-count/header metadata only for reconciliation snapshots. The reconciliation path verifies full ordered cursor history and the current head; normal baseline/append still require verified object/schema/record metadata for every relevant revision.
 
@@ -744,4 +744,4 @@ Tests use temporary SQLite catalogue/archive fixtures and temporary DuckDB state
 - **What is overkill:** switching journal mode, a second catalogue, a full database clone, a cross-database transaction or a long-running admission service.
 - **What was missing:** accepted-cursor row identity/count proof, release of the read transaction before archive I/O, streamed verification, typed operational versus integrity failures, and quarantine without fake head metadata.
 
-The adapter design does not change the authority model: SQLite remains observed raw evidence; DuckDB remains accepted normalized state. It does not authorize facts or production database creation.
+Implementation files: `xauusd_market_data/catalogue_snapshot.py`, `xauusd_market_data/source_admission.py` and `tests/test_catalogue_snapshot.py`. The adapter fixture suite currently contains 26 tests; the source-admission suite contains 28 tests. These are authored test counts only. Host acceptance is pending. The adapter does not change the authority model: SQLite remains observed raw evidence; DuckDB remains accepted normalized state. It does not authorize facts or production database creation.

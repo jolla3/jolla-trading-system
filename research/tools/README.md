@@ -197,9 +197,9 @@ Host acceptance on 2026-11-17 at commit `f136fa09d54e5472e96861d382d31d01b8e7ff0
 - Normalize snapshots only from verified catalogue rows and gzip objects for the exact published JSON bytes.
 
 
-### Next implementation slice: read-only catalogue snapshot adapter
+### Read-only SQLite catalogue snapshot adapter — implementation draft
 
-The source audit has identified details the adapter must not guess:
+Implemented at `xauusd_market_data/catalogue_snapshot.py`; host acceptance is pending. The source adapter deliberately remains separate from `ingest.py`. Its verified details are:
 
 - source_file_observations.id is global AUTOINCREMENT; source_path_heads.observation_count is per path. IDs may have gaps.
 - source_objects.header_fingerprint is nullable and the current ingestor does not populate it. Derive it from verified archived CSV headers and cross-check any stored value.
@@ -208,8 +208,18 @@ The source audit has identified details the adapter must not guess:
 - Verify gzip SHA-256, decompressed byte count and CRC in constant memory; verify CSV headers, row count, symbol and run identity from immutable archive objects. Do not call the existing full-buffer gzip verifier for large tick files.
 - Permanent catalogue/archive integrity faults quarantine in DuckDB. Temporary SQLite busy/locked or availability failures abort without mutating state. A missing head needs an explicit quarantine API rather than a fabricated head.
 - No SQLite writes/migrations, active Common Files access, facts loader or production research.duckdb.
+- Unterminated incomplete tail rows are counted as raw observed CSV rows but excluded from complete-record count; the state evaluator returns DEFER when there is no new complete record.
 
-The detailed contract and failure matrix are in architecture.md §16.8.9 and PRD.md §17.10. Implement this adapter and its isolated fixtures before any normalized tick-fact code.
+Focused tests (terminal-only, bytecode disabled):
+
+```bash
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_catalogue_snapshot.py' -v
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_source_admission.py' -v
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
+```
+
+The detailed contract and failure matrix are in architecture.md §16.8.9 and PRD.md §17.10. This slice is not host-accepted yet and does not authorize normalized tick facts.
 
 ### Snapshot publishing operations
 

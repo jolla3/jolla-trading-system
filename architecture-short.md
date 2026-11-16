@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. The isolated DuckDB admission-state prototype passed 25/25 focused tests and 142/142 full research tests on the host at commit `f136fa0`; the read-only SQLite snapshot adapter is the next implementation gate. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. The isolated DuckDB admission-state prototype passed 25/25 focused tests and 142/142 full research tests on the host at commit `f136fa0`. The read-only SQLite catalogue adapter and 26-test fixture suite are implemented in draft at `5b1b182`; host acceptance is pending. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -279,6 +279,6 @@ Run the 25-test isolated admission-state suite on the host and fix any defects; 
 
 
 
-### Next XAUUSD research gate: read-only catalogue snapshot adapter
+### Next XAUUSD research gate: host acceptance of the read-only catalogue adapter
 
-The next code slice is a read-only SQLite snapshot adapter, not the normalized ingestor. It must prove the per-path observation generation and accepted cursor, read head/history/object metadata in one short mode=ro transaction, close the transaction before streaming gzip/CSV verification, and distinguish permanent evidence faults from transient SQLite availability errors. It must never modify SQLite or read active Common Files. See architecture.md §16.8.9 and PRD.md §17.10. No production research.duckdb is authorized.
+The next action is to pull the adapter commit, run the focused adapter and admission tests, then the full suite. The adapter reads one path in a short mode=ro transaction, closes it before streamed gzip/CSV verification, and distinguishes permanent evidence faults from transient SQLite availability errors. It never modifies SQLite or reads active Common Files. No production research.duckdb is authorized.

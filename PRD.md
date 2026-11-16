@@ -848,7 +848,7 @@ Facts, source-object metadata, occurrence quality, admission event and accepted 
 Host acceptance validates only the isolated state-machine contract against synthetic snapshots; it is not implementation evidence for the SQLite adapter, archive verifier or normalized fact loader. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, MetaEditor compile acceptance, DuckDB gzip/ordinality cost and CSV record-number semantics remain separate gates. Production `research.duckdb` must not be created until the approved implementation and all acceptance gates pass.
 
 
-## 17.10 Read-only SQLite catalogue snapshot adapter — design gate (2026-11-17)
+## 17.10 Read-only SQLite catalogue snapshot adapter — implementation draft (host acceptance pending, 2026-11-17)
 
 This is the next implementation slice. It authorizes a read-only adapter and disposable tests only. It does not authorize normalized tick facts, a production normalizer, a production DuckDB database, or changes to the active MT5 collector/runtime.
 
@@ -863,7 +863,7 @@ This is the next implementation slice. It authorizes a read-only adapter and dis
 
 ### Read transaction and snapshot boundary
 
-Implement research/tools/xauusd_market_data/catalogue_snapshot.py as a read-only provider for the existing source_admission.PathSnapshot contract.
+Implemented in research/tools/xauusd_market_data/catalogue_snapshot.py as a read-only provider for the existing source_admission.PathSnapshot contract. Host execution of the adapter tests is pending.
 
 1. Open the existing index.sqlite3 using a SQLite URI with mode=ro. Set query_only, use an explicit short read transaction, and validate the required table/column schema. Do not call connect_catalogue: that function creates directories, applies migrations and configures a writer connection.
 2. In that one SQLite snapshot, read the runs identity, source_path_heads row, ordered source_file_observations for the one logical path, matching source_objects and chunks metadata, and the accepted source-object metadata needed for prefix comparison. Use path-scoped queries; do not scan every run or materialize unrelated rows.
@@ -901,4 +901,27 @@ Tests must prove the SQLite read transaction is closed before slow archive verif
 - **What is overkill:** changing SQLite to WAL, adding a second catalogue, copying index.sqlite3 before every scan, adding a service/daemon, or introducing a cross-database lock/transaction. A short read-only transaction over one path is enough.
 - **What was missing:** explicit per-path generation validation, the accepted-cursor row identity proof, a no-fabrication quarantine path when the head is absent, streamed verification for large gzip files, and a clear boundary between persistent evidence faults and transient I/O faults.
 
-This design is documentation-only. The next code slice is the adapter plus its isolated tests and the minimal state-machine API needed to persist catalogue-integrity quarantine. It must not implement normalized tick facts or a production normalizer. The 25/25 and 142/142 host results at f136fa0 validate only the synthetic DuckDB state-machine prototype, not this adapter.
+The adapter implementation, isolated catalogue fixtures and minimal apply_catalogue_failure state-machine API are now committed on work/xauusd-snapshot-exporter-20261116. The 25/25 and 142/142 host results at f136fa0 validate only the earlier synthetic DuckDB state-machine prototype. The current adapter/state regression suites have not yet been run on the host. This slice still does not implement normalized tick facts or a production normalizer.
+
+
+### Host acceptance commands for the adapter slice
+
+Run from the repository root after syncing to the adapter commit:
+
+```bash
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_catalogue_snapshot.py' -v
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_source_admission.py' -v
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -v
+```
+
+Expected authored test modules currently contain 26 catalogue-adapter tests and 28 admission-state tests. Those are test-case counts, not host pass claims. Preserve terminal-only test output and verify the worktree remains clean.
