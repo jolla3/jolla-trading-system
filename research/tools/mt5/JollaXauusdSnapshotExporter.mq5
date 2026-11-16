@@ -720,35 +720,21 @@ bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
       }
    }
 
-   long actual_payload_bytes=0;
+   // A cached retry is the same immutable snapshot. Rewrite its pending
+   // payload from memory instead of trusting a same-length existing file.
    if(FileIsExist(payload_path,FILE_COMMON))
    {
       ResetLastError();
-      int existing=FileOpen(payload_path,FILE_READ|FILE_BIN|FILE_COMMON);
-      if(existing==INVALID_HANDLE)
+      if(!FileDelete(payload_path,FILE_COMMON))
       {
-         PrintFormat("EXPORTER_EXISTING_PAYLOAD_OPEN_FAILED id=%s error=%d",
+         PrintFormat("EXPORTER_EXISTING_PAYLOAD_DELETE_FAILED id=%s error=%d",
                      snapshot_id,GetLastError());
          return false;
       }
-      ulong existing_size=FileSize(existing);
-      FileClose(existing);
-      if(existing_size!=(ulong)StringLen(payload))
-      {
-         ResetLastError();
-         if(!FileDelete(payload_path,FILE_COMMON))
-         {
-            PrintFormat("EXPORTER_EXISTING_PAYLOAD_DELETE_FAILED id=%s error=%d",
-                        snapshot_id,GetLastError());
-            return false;
-         }
-      }
-      else
-         actual_payload_bytes=(long)existing_size;
    }
 
-   if(actual_payload_bytes==0 &&
-      !WriteClosedUtf8File(payload_path,payload,actual_payload_bytes))
+   long actual_payload_bytes=0;
+   if(!WriteClosedUtf8File(payload_path,payload,actual_payload_bytes))
       return false;
    string manifest="{";
    manifest+="\"protocol_version\":"+JQ(HANDOFF_PROTOCOL_VERSION);
