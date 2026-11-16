@@ -7,6 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SOURCE_PATH = REPO_ROOT / "research" / "tools" / "mt5" / "JollaXauusdSnapshotExporter.mq5"
+COLLECTOR_PATH = REPO_ROOT / "research" / "tools" / "mt5" / "JollaGoldReadOnlyCollector.mq5"
 
 
 class SnapshotExporterSourceContractTests(unittest.TestCase):
@@ -67,6 +68,22 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
     def test_exporter_never_uses_collector_namespace(self) -> None:
         self.assertNotIn(r"JollaResearch\\HFM", self.source)
         self.assertIn(r"JollaResearch\\QwenShadow", self.source)
+
+    def test_contract_fingerprint_algorithm_matches_existing_collector(self) -> None:
+        collector = COLLECTOR_PATH.read_text(encoding="utf-8")
+
+        def fingerprint_segment(source: str, end_marker: str) -> str:
+            start = source.index("string Sha256Text(const string value)")
+            end = source.index(end_marker, start)
+            return re.sub(r"\s+", " ", source[start:end]).strip()
+
+        collector_segment = fingerprint_segment(
+            collector, "void WriteSymbolSpecification"
+        )
+        exporter_segment = fingerprint_segment(
+            self.source, "string BuildInstrumentJson"
+        )
+        self.assertEqual(exporter_segment, collector_segment)
 
     def test_no_network_or_shell_execution(self) -> None:
         for pattern in (r"\bWebRequest\s*\(", r"\bShellExecute\s*\(", r"\bWinExec\s*\("):
