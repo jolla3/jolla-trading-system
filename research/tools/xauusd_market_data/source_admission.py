@@ -901,10 +901,13 @@ def apply_catalogue_failure(
         raise ValueError("reason_code must be non-empty")
     if not isinstance(detail, str) or not detail.strip():
         raise ValueError("detail must be non-empty")
+    run_parts = key.run_id.split("|")
     if (
         key.source_namespace != "hfm-mt5-ticks-v1"
-        or not key.run_id.startswith(f"{EXPECTED_ACCOUNT_MODE}|{EXPECTED_SERVER}|")
-        or not key.run_id.rsplit("|", 1)[-1]
+        or len(run_parts) != 3
+        or run_parts[0] != EXPECTED_ACCOUNT_MODE
+        or run_parts[1] != EXPECTED_SERVER
+        or not run_parts[2]
     ):
         return AdmissionResult(
             AdmissionAction.REJECTED_SCOPE,

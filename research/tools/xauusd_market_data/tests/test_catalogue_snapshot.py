@@ -474,6 +474,44 @@ class CatalogueSnapshotTests(unittest.TestCase):
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
         self.assertEqual(caught.exception.reason_code, "SOURCE_OBJECT_HEADER_FINGERPRINT_MISMATCH")
 
+    def test_archive_symlink_is_rejected(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            archive_rel = db.execute(
+                "SELECT archive_path FROM source_objects WHERE run_id=?",
+                (RUN_ID,),
+            ).fetchone()[0]
+        target = self.archive_root / archive_rel
+        real_target = self.root / "outside.gz"
+        real_target.write_bytes(target.read_bytes())
+        target.unlink()
+        target.symlink_to(real_target)
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "ARCHIVE_PATH_UNSAFE")
+
+    def test_source_object_identity_mismatch_is_rejected(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute(
+                "UPDATE source_objects SET source_object_id=? WHERE run_id=?",
+                ("forged-object-id", RUN_ID),
+            )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "SOURCE_OBJECT_IDENTITY_MISMATCH")
+
+    def test_catalogue_row_count_mismatch_is_rejected(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute(
+                "UPDATE chunks SET row_count=99 WHERE run_id=?",
+                (RUN_ID,),
+            )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CHUNK_RECORD_COUNT_MISMATCH")
+
     def test_archive_path_traversal_is_rejected(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
         with sqlite3.connect(self.catalogue_path) as db:

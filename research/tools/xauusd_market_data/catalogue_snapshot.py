@@ -156,6 +156,37 @@ def _classify_sqlite_error(exc: sqlite3.Error) -> CatalogueSnapshotError:
     return CatalogueUnavailableError(f"SQLite catalogue read failed: {exc}")
 
 
+def _validate_checkpoint(checkpoint: AcceptedCheckpoint | None) -> None:
+    if checkpoint is None:
+        return
+    if (
+        not isinstance(checkpoint.accepted_observation_id, int)
+        or isinstance(checkpoint.accepted_observation_id, bool)
+        or checkpoint.accepted_observation_id <= 0
+        or not isinstance(checkpoint.accepted_observation_count, int)
+        or isinstance(checkpoint.accepted_observation_count, bool)
+        or checkpoint.accepted_observation_count <= 0
+        or not isinstance(checkpoint.original_size, int)
+        or isinstance(checkpoint.original_size, bool)
+        or checkpoint.original_size <= 0
+        or not isinstance(checkpoint.record_count, int)
+        or isinstance(checkpoint.record_count, bool)
+        or checkpoint.record_count < 0
+        or not isinstance(checkpoint.source_object_id, str)
+        or not checkpoint.source_object_id.strip()
+        or not isinstance(checkpoint.sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", checkpoint.sha256) is None
+        or not isinstance(checkpoint.prefix_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", checkpoint.prefix_sha256) is None
+        or not isinstance(checkpoint.header_fingerprint, str)
+        or not checkpoint.header_fingerprint
+    ):
+        raise CatalogueIntegrityError(
+            "ACCEPTED_CHECKPOINT_INVALID",
+            "DuckDB accepted checkpoint contains invalid cursor, object, size, count, schema or digest metadata",
+        )
+
+
 def _validate_key(key: SourcePathKey) -> str:
     if key.source_namespace != SOURCE_NAMESPACE:
         raise CatalogueIntegrityError(
@@ -256,11 +287,35 @@ def _object_from_row(row: sqlite3.Row) -> _ObjectMetadata:
         chunk_validation_status=row["chunk_validation_status"],
     )
     if (
-        obj.run_id != row["run_id"]
+        not isinstance(obj.run_id, str)
+        or not obj.run_id
+        or not isinstance(obj.relative_path, str)
+        or not obj.relative_path
+        or not isinstance(obj.sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", obj.sha256) is None
+        or not isinstance(obj.original_size, int)
+        or isinstance(obj.original_size, bool)
+        or obj.original_size <= 0
+        or (obj.record_count is not None and (
+            not isinstance(obj.record_count, int)
+            or isinstance(obj.record_count, bool)
+            or obj.record_count < 0
+        ))
+        or (obj.chunk_row_count is not None and (
+            not isinstance(obj.chunk_row_count, int)
+            or isinstance(obj.chunk_row_count, bool)
+            or obj.chunk_row_count < 0
+        ))
+        or (obj.header_fingerprint is not None and (
+            not isinstance(obj.header_fingerprint, str)
+            or re.fullmatch(r"[0-9a-f]{64}", obj.header_fingerprint) is None
+        ))
+        or obj.run_id != row["run_id"]
         or obj.relative_path != row["relative_path"]
         or obj.sha256 != row["observed_sha256"]
         or obj.original_size != row["observed_size"]
         or obj.source_object_id != source_object_id(obj.run_id, obj.relative_path, obj.sha256)
+        or row["source_object_id"] != obj.source_object_id
     ):
         raise _integrity(
             "SOURCE_OBJECT_IDENTITY_MISMATCH",
@@ -340,6 +395,7 @@ def _read_metadata_snapshot(
     timeout: float,
 ) -> _CatalogueView:
     source_run_id = _validate_key(key)
+    _validate_checkpoint(checkpoint)
     connection: sqlite3.Connection | None = None
     try:
         path = catalogue_path.expanduser().resolve()
@@ -385,6 +441,19 @@ def _read_metadata_snapshot(
                 f"Expected one source_path_heads row, found {len(heads)}",
             )
         head_row = heads[0]
+        if (
+            not isinstance(head_row["head_sha256"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", head_row["head_sha256"]) is None
+            or not isinstance(head_row["head_source_object_id"], str)
+            or not head_row["head_source_object_id"]
+            or not isinstance(head_row["head_size"], int)
+            or isinstance(head_row["head_size"], bool)
+            or head_row["head_size"] <= 0
+        ):
+            raise CatalogueIntegrityError(
+                "OBSERVED_HEAD_METADATA_INVALID",
+                "source_path_heads contains invalid head hash, object ID or size",
+            )
         total_count = connection.execute(
             """
             SELECT COUNT(*) AS n FROM source_file_observations
