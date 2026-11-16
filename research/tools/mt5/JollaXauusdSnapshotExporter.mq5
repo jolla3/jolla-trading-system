@@ -225,7 +225,7 @@ bool WriteClosedUtf8File(const string relative_path,const string content,
    ulong file_size=FileSize(handle);
    FileClose(handle);
 
-   if(written==0 || file_size==0)
+   if(written==0 || file_size==0 || (ulong)written!=file_size)
    {
       PrintFormat("EXPORTER_FILE_WRITE_ERROR path=%s written=%u size=%I64u",
                   relative_path,written,file_size);
