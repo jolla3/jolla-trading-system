@@ -155,13 +155,12 @@ The additive migration 0002_archive_catalogue_hardening preserves legacy tables 
 - snapshot_objects and archive_integrity_findings;
 - integrity verification, safe path handling, immutable no-replace gzip publication, orphan discovery and explicit missing-object repair.
 
-The final hardening implementation was published in commits c88f74bb6b5b61882113e25769cf49512b9a2550 and 1bcc3553f374cc513149ce7cfaddf46322d32739. The host test suite passed 113 tests after those commits. Two separate disposable probes on 2026-11-17 found follow-up defects not covered by that run.
+The final hardening implementation was published in commits c88f74bb6b5b61882113e25769cf49512b9a2550 and 1bcc3553f374cc513149ce7cfaddf46322d32739. Snapshot retry integrity was subsequently fixed in commit 01585c4216987cb57dc7a065486e5a21c4ad47b4. On the host, 40 archive-catalogue tests and 116 tests across the complete research suite passed after that fix. Existing non-failing ResourceWarnings remain in test fixtures/connection handling.
 
 ### Current limitations that affect normalizer readiness
 
 1. **Observed source head is not accepted normalized state.** ingest.py records revision relationships and updates source_path_heads for changed hashes, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have chunks.validation_status='valid'. The normalizer must not use either field as its sole admission authority.
-2. **Assessment A→B→A identity is incomplete.** source_set_fingerprint uses sorted path/current-head-digest pairs only. With identical findings, A→B→A reuses the original A assessment ID. Include observation identity or a monotonic revision generation; unchanged scans remain no-ops.
-3. **Snapshot idempotency does not prove archive integrity.** archive_published_snapshot returns the existing object ID for matching snapshot ID/hash before verifying gzip. A deliberately corrupted archive remained GZIP_CORRUPT after a retry returned the same ID. Missing-object repair exists separately but is not called by this path; corrupt evidence must be preserved, not overwritten.
+2. **Assessment A→B→A identity remains open.** source_set_fingerprint currently uses path/current-head-digest pairs only. The planned fix adds head_source_object_id and monotonic source_path_heads.observation_count to the fingerprint; unchanged scans must not advance the counter. Supersession ordering will use created_utc DESC, rowid DESC to resolve same-second timestamp ties. Regression acceptance requires A1 → B → A2 with the correct supersedes chain and unchanged scans remaining no-ops.
 4. **Snapshot archival is opt-in.** publish_snapshots.py only archives/registers snapshot JSON when --archive-root is provided. The publisher first publishes final JSON and then archives/registers it, so a failure can leave published JSON without a catalogue row. Orphan scanning records findings but does not auto-register snapshot identity.
 
 ### Rules the future normalizer must enforce
@@ -179,7 +178,7 @@ The final hardening implementation was published in commits c88f74bb6b5b61882113
 
 ### Snapshot publishing operations
 
-The --archive-root flag remains optional for backward compatibility. For any LIVE snapshot intended for normalized research, use --archive-root and audit catalogue coverage. A published JSON file by itself is not evidence that its bytes are in the raw archive catalogue. Retrying the same ready manifest can complete a missing registration if the handoff remains available, but this is not automatic reconciliation of all published files. The follow-up must verify existing archive bytes before idempotent success, repair only missing objects from exact matching bytes, and preserve/fail on corrupt objects.
+The --archive-root flag remains optional for backward compatibility. For any LIVE snapshot intended for normalized research, use --archive-root and audit catalogue coverage. A published JSON file by itself is not evidence that its bytes are in the raw archive catalogue. Retrying the same ready manifest can complete a missing registration if the handoff remains available, but this is not automatic reconciliation of all published files. The snapshot retry implementation now verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. These cases are covered by the 116-test host acceptance run.
 
 ### Gzip and suffix processing
 

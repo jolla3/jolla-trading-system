@@ -266,3 +266,10 @@ DuckDB native read_csv over gzip with an ordinality filter may still decompress 
 ### Remaining gates
 
 Fix snapshot retry/reconciliation and A→B→A assessment identity; specify observed-head versus accepted-checkpoint quarantine; add tests for non-append revisions, persistent quarantine, snapshot archive corruption/missing objects and crash/retry boundaries; verify snapshot catalogue coverage; finish collector/exporter coexistence and source-default host verification; measure gzip/ordinality ingestion cost. Only then implement the normalized LIVE / HFMarketsKE-Live2 / XAUUSD tick store. Do not create production research.duckdb yet. XAUUSD247 remains excluded and preserved separately.
+
+
+### Assessment identity correction (planned; not yet implemented)
+
+The snapshot retry fix is published in commit 01585c4216987cb57dc7a065486e5a21c4ad47b4. The focused archive suite passed 40/40 and the full research suite passed 116/116 on the host.
+
+The remaining assessment defect is A→B→A aliasing. The planned fix adds each path's current source-object ID and monotonic observation_count to the source-set fingerprint. Unchanged scans do not advance that counter. Assessment supersession uses created_utc DESC, rowid DESC so same-second inserts remain deterministic. Acceptance requires A1 → B → A2 with a correct supersedes chain and unchanged scans remaining idempotent. This does not establish DuckDB admission or clear source quarantine.

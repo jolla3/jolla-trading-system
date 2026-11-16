@@ -736,3 +736,42 @@ DuckDB native CSV ingestion from gzip is the preferred benchmark candidate, but 
 8. Only then implement the normalizer in narrow slices, beginning with archived LIVE XAUUSD ticks and the DuckDB-owned transactional checkpoint.
 
 The next milestone remains the DuckDB normalized research ingestor. It is not implementation-ready until the recovery, eligibility and acceptance gates above are closed or explicitly waived with recorded evidence. XAUUSD247 remains preserved historical evidence and is excluded from the active LIVE XAUUSD research path.
+
+
+## 17.8 Assessment revision identity correction plan (2026-11-17)
+
+This is the next narrow SQLite-catalogue follow-up. It does not authorize normalized ingestion or alter any collector, exporter, trading or execution behavior.
+
+### Current verified position
+
+Snapshot retry integrity is corrected in commit 01585c4216987cb57dc7a065486e5a21c4ad47b4 on work/xauusd-snapshot-exporter-20261116. Existing snapshot objects are verified before idempotent success; only missing objects can be repaired from exact hash/size-matching bytes; corrupt objects are retained and cause failure. Three regression tests cover missing-object repair, corruption refusal and retry after the archive/catalogue crash boundary.
+
+The host validation on 2026-11-17 passed 40/40 archive-catalogue tests and 116/116 tests across the complete research suite. The worktree was clean after testing. Two non-failing ResourceWarnings remain in existing tests/fixture connection handling; they do not change the test result. The active MT5 collector remains untouched, and no production research.duckdb exists.
+
+### Remaining reproduced defect
+
+The current assessment fingerprint identifies only sorted path/current-head-hash pairs. A→B→A therefore returns to the original A fingerprint when findings and ruleset are unchanged, even though the source observation history has advanced. This aliases a later revision state to an earlier assessment.
+
+### Implementation decision before code
+
+Extend source_set_fingerprint to include, for every source path, its current head hash, head source-object ID and monotonic source_path_heads.observation_count. That counter advances only when commit_source_observation records a changed source revision; an unchanged hash is already a no-op and must not advance it. The counter therefore distinguishes A→B→A without relying on timestamps or changing the stable content identity of source_objects.
+
+Make assessment supersession ordering deterministic with created_utc DESC, rowid DESC. created_utc is currently second-resolution; rowid is the insertion-order tie-breaker for the append-only assessment history. Do not add a schema migration or timestamp precision change for this fix.
+
+### Acceptance tests
+
+1. A first A observation creates assessment A1.
+2. An unchanged A rescan leaves the path observation count and assessment count unchanged and returns A1.
+3. B creates a distinct assessment B that supersedes A1.
+4. Reversion to A creates distinct assessment A2 that supersedes B, rather than reusing A1.
+5. An unchanged rescan after A2 returns A2 and adds no assessment.
+6. Repeated rapid assessments with equal created_utc values still form the correct supersession chain.
+7. The complete research suite remains green and the worktree is clean.
+
+### Plan challenge
+
+- **What can break:** a head counter that advances on unchanged scans would create assessment churn; a timestamp-only supersedes query can pick the wrong predecessor when several assessments are created in one second; old assessments use the previous fingerprint format and must remain immutable historical rows.
+- **What is overkill:** a new migration, a global event sequence table, higher timestamp precision, or a separate assessment service. The existing path-head generation already records the required revision progression.
+- **What was missing:** deterministic tie-breaking for supersession and an explicit test that an unchanged scan after a reversion remains a no-op.
+
+This correction changes assessment identity only. It does not convert SQLite observed heads into DuckDB accepted checkpoints, clear quarantine, or authorize the normalizer.

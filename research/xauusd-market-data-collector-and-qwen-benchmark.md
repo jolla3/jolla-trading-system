@@ -621,3 +621,14 @@ Before selecting a production implementation, measure DuckDB 2.0.0 on representa
 8. Only after these gates, implement archived LIVE XAUUSD ticks and transactional checkpoints first; add other fact groups in later accepted slices.
 
 The active scope remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD. XAUUSD247 remains preserved historical evidence and is excluded from active input. The normalizer remains unimplemented and production research.duckdb must not be created until the gates above pass.
+
+
+### 11.8 Assessment revision identity correction plan (2026-11-17)
+
+The snapshot archive retry defect is fixed in commit 01585c4216987cb57dc7a065486e5a21c4ad47b4. The host archive-catalogue suite passed 40 tests and the complete research suite passed 116 tests after the fix. Snapshot retry now verifies a matching existing archive, repairs only a missing object from exact hash/size-matching bytes and rejects corruption without overwriting it. No production DuckDB file or normalizer was created.
+
+One assessment defect remains. The current source-set fingerprint returns to the same value after A→B→A when the path head hash and findings return to A. The implementation plan is to add the per-path head_source_object_id and monotonic source_path_heads.observation_count to the sorted fingerprint inputs. observation_count is advanced only by an actual changed source observation; unchanged scans remain idempotent. The assessment supersedes lookup will order by created_utc DESC, rowid DESC because created_utc has one-second precision.
+
+The regression test must create A1, rescan unchanged A without a new assessment, create B superseding A1, revert to A creating A2 superseding B, then rescan unchanged A without creating another row. It must also cover rapid same-second assessment inserts and a ruleset-version change. No database migration or global sequence table is required.
+
+The fix affects assessment identity and history only. It does not change raw source preservation, decide normalized eligibility, release quarantine or replace the DuckDB-owned accepted checkpoint. Those remain separate normalizer gates.

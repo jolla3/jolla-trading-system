@@ -1230,3 +1230,21 @@ Before the normalizer is implementation-ready:
 8. Implement narrow slices, starting with archived LIVE / HFMarketsKE-Live2 / XAUUSD tick observations and a DuckDB-owned transactional checkpoint, then add other fact groups.
 
 The raw evidence source remains the immutable archive. SQLite records observed archive inventory/history. DuckDB owns accepted normalized facts and checkpoints. The active research scope remains LIVE / HFMarketsKE-Live2 / XAUUSD; XAUUSD247 remains excluded and separately preserved. No production database, Qwen decision authority or broker-command path is authorized by this section.
+
+
+#### 16.8.7 Assessment revision identity — implementation decision (2026-11-17)
+
+The remaining A→B→A assessment defect is addressed without changing the catalogue schema. source_set_fingerprint will hash the sorted per-path tuple:
+
+- relative_path;
+- head_sha256;
+- head_source_object_id;
+- observation_count.
+
+observation_count is the monotonic source-path revision generation maintained by commit_source_observation. A real changed observation advances it; an unchanged scan does not. The source-object ID preserves exact immutable content identity, while the generation distinguishes a later return to previously seen content. This avoids timestamp-based identity and requires no new migration.
+
+Assessment supersession will use ORDER BY created_utc DESC, rowid DESC. created_utc is stored at one-second precision, so rowid is the deterministic insertion-order tie-breaker when multiple assessments share a timestamp. The assessment table remains append-only; historical assessment IDs and findings are not rewritten.
+
+Regression acceptance: A1 → B → A2 yields three distinct IDs with B.supersedes=A1 and A2.supersedes=B. Repeated unchanged scans before and after the reversion must return the existing ID and must not increment source_path_heads.observation_count or append an assessment. A ruleset change still creates a new assessment. Rapid same-second inserts must preserve the exact supersession chain.
+
+The choice deliberately avoids a schema migration, global sequence table, timestamp precision change or service dependency. The normalizer's persistent quarantine and DuckDB-owned accepted checkpoint remain separate gates; this fingerprint does not authorize non-append source revisions.
