@@ -523,7 +523,10 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
                 batch_actual_counts[batch] += 1
 
                 for category in source_category_counts:
-                    source_category_counts[category][str(data[category])] += 1
+                    category_value = str(data[category])
+                    if category == "batch_capped":
+                        category_value = category_value.lower()
+                    source_category_counts[category][category_value] += 1
 
                 if sequence <= EXPECTED_BENCHMARK_MAX_SEQUENCE:
                     eligible_rows += 1
@@ -646,7 +649,16 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
         window_bounds.append((start, end))
 
     for tick_msc, spread, quote_lag in eligible_times:
-        index = min(3, ((tick_msc - min_time_msc) * 4) // span)
+        index = next(
+            (
+                candidate
+                for candidate, (start, end) in enumerate(window_bounds)
+                if start <= tick_msc < end
+            ),
+            None,
+        )
+        if index is None:
+            raise BenchmarkError(f"Tick timestamp outside benchmark windows: {tick_msc}")
         window_counts[index] += 1
         window_spreads[index].append(spread)
         window_quote_lags[index].append(quote_lag)
@@ -1607,8 +1619,8 @@ def self_test() -> None:
             last_sequence=2,
         )
         database = root / "native-self-test.duckdb"
-        connection = create_duckdb_connection(database, root / "spill")
         (root / "spill").mkdir(exist_ok=True)
+        connection = create_duckdb_connection(database, root / "spill")
         create_duckdb_table(connection)
         connection.execute("BEGIN TRANSACTION")
         native_csv_insert_one(connection, source_file, maximum_sequence=2)
