@@ -22,9 +22,15 @@ from typing import Any, Callable
 PROTOCOL_VERSION = "jolla.snapshot-handoff.v1"
 SCHEMA_VERSION = "xauusd.market-state.v1"
 EXPECTED_COMPANY_TOKEN = "HFM"
-EXPECTED_ACCOUNT_MODE = "real"
 EXPECTED_ENVIRONMENT = "LIVE"
-EXPECTED_SERVER = "HFMarketsKE-Live2"
+EXPECTED_SERVERS = {
+    "LIVE": "HFMarketsKE-Live2",
+    "DEMO": "HFMarketsKE-Demo2",
+}
+EXPECTED_ACCOUNT_MODES = {
+    "LIVE": "real",
+    "DEMO": "demo",
+}
 EXPECTED_SYMBOL = "XAUUSD"
 SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 MANIFEST_FIELDS = {
@@ -131,7 +137,11 @@ def _require(condition: bool, message: str) -> None:
         raise HandoffError(message)
 
 
-def validate_manifest(manifest: Any, ready_path: Path) -> tuple[str, str, int]:
+def validate_manifest(
+    manifest: Any,
+    ready_path: Path,
+    expected_environment: str = EXPECTED_ENVIRONMENT,
+) -> tuple[str, str, int]:
     _require(isinstance(manifest, dict), "readiness manifest root must be an object")
     _require(set(manifest) == MANIFEST_FIELDS, "readiness manifest fields differ from protocol v1")
     _require(manifest["protocol_version"] == PROTOCOL_VERSION, "unsupported handoff protocol")
@@ -162,8 +172,12 @@ def validate_manifest(manifest: Any, ready_path: Path) -> tuple[str, str, int]:
         isinstance(manifest["exporter_version"], str) and bool(manifest["exporter_version"]),
         "exporter_version is missing",
     )
-    _require(manifest["account_environment"] == EXPECTED_ENVIRONMENT, "wrong account environment")
-    _require(manifest["server"] == EXPECTED_SERVER, "wrong MT5 server")
+    _require(expected_environment in EXPECTED_SERVERS, "unsupported expected account environment")
+    _require(manifest["account_environment"] == expected_environment, "wrong account environment")
+    _require(
+        manifest["server"] == EXPECTED_SERVERS[expected_environment],
+        "wrong MT5 server",
+    )
     _require(manifest["symbol"] == EXPECTED_SYMBOL, "wrong broker symbol")
     fingerprint = manifest["contract_fingerprint"]
     _require(
@@ -179,6 +193,7 @@ def validate_snapshot_contract(
     packet: Any,
     manifest: dict[str, Any],
     validate_schema: Callable[[Any], None],
+    expected_environment: str = EXPECTED_ENVIRONMENT,
 ) -> None:
     validate_schema(packet)
     _require(isinstance(packet, dict), "snapshot root must be an object")
@@ -203,8 +218,14 @@ def validate_snapshot_contract(
         isinstance(company, str) and EXPECTED_COMPANY_TOKEN in company.upper(),
         "snapshot broker company is not HFM",
     )
-    _require(instrument.get("account_mode") == EXPECTED_ACCOUNT_MODE, "snapshot is not a LIVE/real account")
-    _require(instrument.get("server") == EXPECTED_SERVER, "snapshot server mismatch")
+    _require(
+        instrument.get("account_mode") == EXPECTED_ACCOUNT_MODES[expected_environment],
+        "snapshot account mode does not match requested environment",
+    )
+    _require(
+        instrument.get("server") == EXPECTED_SERVERS[expected_environment],
+        "snapshot server mismatch",
+    )
     _require(instrument.get("symbol") == EXPECTED_SYMBOL, "snapshot instrument mismatch")
     _require(scope.get("kind") == "entry", "snapshot decision scope must be entry")
     _require(scope.get("symbol") == EXPECTED_SYMBOL, "decision scope symbol mismatch")
@@ -343,6 +364,7 @@ def publish_ready_manifest(
     handoff_dir: Path,
     published_dir: Path,
     validate_schema: Callable[[Any], None],
+    expected_environment: str = EXPECTED_ENVIRONMENT,
 ) -> PublishResult:
     handoff_root = handoff_dir.resolve()
     published_root = published_dir.resolve()
@@ -353,7 +375,9 @@ def publish_ready_manifest(
 
     manifest_bytes = ready_path.read_bytes()
     manifest = _decode_json(manifest_bytes, "readiness manifest")
-    snapshot_id, payload_file, payload_bytes = validate_manifest(manifest, ready_path)
+    snapshot_id, payload_file, payload_bytes = validate_manifest(
+        manifest, ready_path, expected_environment
+    )
 
     payload_path = handoff_dir / payload_file
     _require(not payload_path.is_symlink(), "payload is a symlink")
@@ -362,7 +386,7 @@ def publish_ready_manifest(
     raw = _read_stable_file(payload_path, payload_bytes)
     digest = sha256_bytes(raw)
     packet = _decode_json(raw, "snapshot payload")
-    validate_snapshot_contract(packet, manifest, validate_schema)
+    validate_snapshot_contract(packet, manifest, validate_schema, expected_environment)
 
     destination = published_root / f"{snapshot_id}.json"
     status = _atomic_publish(raw, digest, destination)
@@ -398,6 +422,7 @@ def publish_once(
     handoff_dir: Path,
     published_dir: Path,
     schema_path: Path = DEFAULT_SCHEMA_PATH,
+    expected_environment: str = EXPECTED_ENVIRONMENT,
 ) -> tuple[list[PublishResult], list[str]]:
     _require(handoff_dir.is_dir(), f"handoff directory does not exist: {handoff_dir}")
     published_dir.mkdir(parents=True, exist_ok=True)
@@ -415,6 +440,7 @@ def publish_once(
                         handoff_dir,
                         published_dir,
                         validate_schema,
+                        expected_environment,
                     )
                 )
             except HandoffError as exc:
@@ -429,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--handoff-dir", type=Path, required=True)
     parser.add_argument("--published-dir", type=Path, required=True)
     parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA_PATH)
+    parser.add_argument("--environment", choices=tuple(EXPECTED_SERVERS), default="LIVE")
     args = parser.parse_args(argv)
 
     try:
@@ -436,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
             args.handoff_dir,
             args.published_dir,
             args.schema,
+            args.environment,
         )
     except HandoffError as exc:
         print(json.dumps({"status": "failed", "error": str(exc)}, sort_keys=True))
