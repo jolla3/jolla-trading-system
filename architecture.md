@@ -1005,6 +1005,12 @@ Keep all raw time strings as broker/calculated clock text and `tick_time_msc_ser
 
 The candidate tick identity is `(run_id, symbol, tick_sequence)`. Store all repeated-millisecond ticks independently. Build/validate uniqueness only after loading in the benchmark and report index construction separately. Each row retains source path, full-file hash and physical source row so any derived value can be traced back to immutable bytes.
 
+DuckDB 2.0's native CSV `columns` option supplies an explicit source schema and disables type autodetection. The filename virtual column can identify the source file, but the benchmark must still attach the precomputed complete-file SHA-256 and deterministic physical CSV row number. Do not rely on inferred types or a path-only lineage record.
+
+A compound unique index can enforce the composite candidate identity after load. In DuckDB, compound ART indexes are not eligible for ART index scans; index scans are limited to eligible single-column indexes. Treat the composite unique index as a correctness constraint, not an assumed lookup accelerator. Capture `EXPLAIN` plans for selective sequence queries and measure a separate single-column `tick_sequence` index only as an explicit optional variant. Its build time, database footprint and memory cost must be visible. Do not add it by default merely to make a benchmark query look faster.
+
+DuckDB Appender buffers rows and flushes on explicit `flush()` or successful context-manager exit. The benchmark must make the transaction boundary explicit and roll back on conversion/append failure; a partially flushed Appender batch must never be mistaken for a successfully committed complete dataset. The SQLite comparison explicitly sets WAL plus `synchronous=FULL`; this is not interchangeable with the faster but less durable WAL/NORMAL profile.
+
 #### Host benchmark protocol and plan challenge (not acceptance)
 
 The failed preliminary `full_summary` result comparator remains unexplained. The 1.65e-14 spread-average difference is not, by itself, proof that the comparator failure was harmless. The replacement must report the exact query, column, row, Python types and values for every mismatch. Integers, text, booleans, NULLs, row counts and ordered identity/provenance compare exactly. Floating-point outputs use declared per-field absolute and relative tolerances. Unit tests must show that a tiny rounding difference passes and an actual value/key/NULL/type/shape mismatch fails.
