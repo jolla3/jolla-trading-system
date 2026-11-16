@@ -1,7 +1,7 @@
 # Jolla AI Trading System — Architecture Short
 
 **Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. Future execution remains separately gated.  
-**Version:** 0.7  
+**Version:** 0.8  
 **Last updated:** 2026-11-16  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
@@ -189,7 +189,9 @@ This is the current delivery position, not a replacement for the product destina
 - Add one persistent DuckDB `research.duckdb` for normalized analytical observations. Parquet is an on-demand export format for frozen datasets, not a second permanent copy.
 - Normalize only from archived bytes. Use append-only row checkpoints, prefix verification and atomic data/checkpoint transactions. Preserve run/source hash/row-number lineage.
 - Active scope is LIVE / HFMarketsKE-Live2 / XAUUSD only. The future execution/risk ledger remains separate SQLite.
-- DuckDB access is single-writer-process in this MVP; serialize ingestion and queries. Begin with two threads and 4 GiB memory, then benchmark archived data on the host. This is a decision, not implemented or performance-accepted evidence.
+- DuckDB access is single-writer-process in this MVP; serialize ingestion and queries. Begin with two threads and a 4 GiB memory cap, then benchmark archived data on the host. This is a decision, not performance-accepted evidence.
+- Pin `duckdb==2.0.0` for Python 3.11+; the host's Python 3.14.4 was verified. Reuse one persistent environment at `$HOME/.venvs/jolla-xauusd-research` across worktrees. Never reinstall per benchmark or install into system Python.
+- Preliminary diagnostic only: 183,272 LIVE XAUUSD ticks passed the repository's per-file and cross-chunk validators after excluding the cross-hour terminal batch. A single SQLite/DuckDB load timing and a floating-point summary discrepancy were observed; the comparator failure remains unresolved, so no performance acceptance is claimed.
 
 ### What is still missing
 
