@@ -1012,7 +1012,10 @@ def run_duckdb_native_load(
 
 def open_read_connection(engine: str, database_path: Path):
     if engine == "sqlite_executemany":
-        return sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
+        # The disposable SQLite file remains in a writable temp directory.
+        # Reopen read/write because WAL mode may need to recreate -shm/-wal
+        # after the explicit checkpoint and close; the query suite issues SELECTs only.
+        return sqlite3.connect(database_path)
     return duckdb.connect(
         str(database_path),
         read_only=True,
