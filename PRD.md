@@ -603,11 +603,42 @@ DuckDB is an embedded analytical store, not a service. The MVP permits one ownin
 
 **Preliminary storage diagnostic (not benchmark acceptance):** on 2026-11-16, the selected LIVE run supplied a validated complete-batch prefix of 183,272 XAUUSD ticks (sequence 1–183,272; batch 50850 excluded because it crossed into the active hour-19 file). A preliminary SQLite/DuckDB load reported 4.968 s and 6.178 s respectively, but this single measurement includes Python CSV parsing/validation and is not a controlled engine-throughput conclusion. Both stores returned the same count and timestamp bounds. The average-spread results differed by approximately 1.65e-14, consistent with floating-point aggregation order. The first query-equivalence gate nevertheless aborted and its comparator failure remains unresolved. No query timings or engine-performance acceptance may be claimed from this attempt.
 
+
+#### Read-only source and schema audit (2026-11-16)
+
+A second-pass audit inspected all eight closed HFM LIVE / HFMarketsKE-Live2 / XAUUSD tick chunks from hours 11 through 18 in run `20261116_125554_93567973`. The original eight CSV files remained unchanged; their SHA-256 digests were checked before/after inspection and are recorded in the operator's terminal evidence. The files contain 183,273 physical rows with a continuous sequence 1–183,273. The benchmark fixture is the conservative prefix 1–183,272. Sequence 183,273 is the only row from batch 50850 in the closed prefix; the batch reports three returned rows and two fresh rows and crosses into the next hourly file. That final partial batch row is excluded from the benchmark fixture, not deleted or rewritten.
+
+All 25 CSV columns were checked across all 183,273 rows. The observed rows had no blank fields, invalid integer/decimal values, non-finite numeric values, malformed broker-time strings, unexpected symbol/run identity, sequence discontinuity, nonpositive bid or crossed quote. `copy_error` was zero throughout; `batch_capped` was false throughout. The observed clock-quality distribution was 178,386 `fresh_quote_crosscheck` and 4,887 `calculated_only`; boundary status was 178,649 `VERIFIED` and 4,624 `INITIAL_WINDOW`. `last`, `volume` and `volume_real` were zero throughout this sample and remain literal observed values, not null/missing values. This audit establishes properties of this run/prefix only; it does not prove collector completeness or generalize to future runs.
+
+The host-side combined environment check passed with Python 3.14.4, DuckDB 2.0.0 and JSON Schema 4.26.0. `pip check` and a DuckDB Appender write/read smoke test passed. The existing publisher/ingestion/source-contract test suite passed 64 tests. Those tests do not implement or validate the normalized DuckDB research store.
+
+#### Benchmark protocol and plan challenge (acceptance pending)
+
+The first benchmark's generic `full_summary` comparator failure is unresolved. It must not be dismissed as floating-point noise merely because one reported average-spread difference was approximately 1.65e-14. The replacement comparator must identify the exact row/column/type mismatch, compare integer and text/provenance fields exactly, treat booleans explicitly rather than as integers, and use declared absolute/relative tolerances only for floating-point results. A small comparator self-test must prove that a known tiny float difference passes while a materially different value, key, null, type or row count fails.
+
+The host comparison will measure three end-to-end paths against the same frozen 183,272-row input:
+1. SQLite `executemany` using the common Python CSV/type-conversion path.
+2. DuckDB Python Appender using that same Python CSV/type-conversion path.
+3. DuckDB native `read_csv` / `INSERT ... SELECT` using an explicit column schema, with no schema sniffing.
+
+The three figures are source-to-committed-store timings for those ingestion paths, not a claim of isolated database-engine CPU time. Repeat each path three times in a rotated order using fresh temporary databases. Report load/commit, uniqueness-index construction and checkpoint separately, plus the combined durable completion time and final file footprint. Use SQLite WAL with `synchronous=FULL`; use DuckDB with two threads and a 4 GiB memory cap. Run all temporary stores on the verified local ext4 home filesystem. OS page-cache effects cannot be assumed cleared and must be recorded as a limitation.
+
+Every path must use the same typed fields and carry `source_relative_path`, the full source-file SHA-256 and physical CSV row number alongside each tick. The source timestamp strings remain broker/server-time text; `tick_time_msc_server` remains an integer. No blanket UTC conversion is allowed. The candidate identity is `(run_id, symbol, tick_sequence)`; uniqueness is checked exactly and any unique index is built after bulk load, with index-build time measured separately. Do not add a permanent DuckDB table or production archive as part of the benchmark.
+
+Correctness is a prerequisite to timing acceptance. Compare row count, min/max sequence, exact ordered identity/provenance, all non-floating fields and representative source-derived reference results. Floating-point comparisons use documented field-specific absolute/relative tolerances and print the actual mismatch on failure. The query mix must include a full-run summary, category/boundary aggregation, time-window spread/frequency aggregation and selective sequence lookups. Warm query latency is repeated and reported by median and spread; it is not to be confused with a cold-disk benchmark. A Python reference pass provides an independent check for core counts, bounds and spread aggregates.
+
+Do not overfit this one 183k-row sample, infer production performance from one run, or declare DuckDB accepted merely because its native CSV parser beats Python parsing. The native path and Appender path answer different operational questions. A materially faster load that creates disproportionate storage, memory use or poor analytical query latency is not a win. The benchmark may challenge the selected storage choice; it must not silently convert that choice into an assumed result. Raw CSV evidence and the active collector remain untouched.
+
+Plan challenge:
+- **What can break:** different CSV parsing/conversion work between native and Python paths; optimizer/type semantics; floating-point aggregation order; key/index build cost; checkpoint/durability differences; warm filesystem cache; and accidentally admitting the terminal cross-hour batch.
+- **What is overkill:** a streaming cluster, parallel ingestion workers, permanent Parquet mirror, multi-process DuckDB writers, broad multi-symbol ingestion, or a dashboard before the query model is accepted.
+- **What was missing:** exact result diagnostics, physical source row lineage, a three-path load comparison, durability/checkpoint accounting, repeated measurements and an explicit boundary-prefix rule.
+
 ### 17.5 Next milestone sequence
 
 1. Complete exporter/coexistence observation without altering, restarting or reconfiguring the running collector; record the exact duration and limits of each observation.
 2. Reconcile the collector source default, runtime configuration, README, PRD and detailed research specification. Preserve XAUUSD247 historical evidence as a separate instrument and dataset; do not silently fold it into XAUUSD or delete historical records. The active XAUUSD milestone and Qwen input remain single-symbol.
-3. Complete the schema-level design and host benchmark for the selected SQLite-catalogue + DuckDB-normalized-store architecture: canonical identities, broker-time semantics, append-only checkpoints, duplicate handling, idempotent replay, quality propagation, raw-to-normalized lineage and recovery.
+3. Complete the typed fact schema and reproducible host benchmark protocol for the selected SQLite archive-catalogue + DuckDB normalized-store architecture. Resolve the prior comparator failure; compare SQLite executemany, DuckDB Appender and DuckDB native CSV ingestion; validate identity/provenance exactly; measure index construction, checkpoints, durable load, storage footprint and representative analytical queries before accepting host performance.
 4. Implement and test normalization and analytical datasets only after the schema, append/replay protocol and benchmark acceptance are reviewed.
 5. Implement the strict one-symbol Qwen entry-shadow contract and runner using only validated immutable snapshots and normalized, point-in-time evidence. No broker command path.
 6. Verify and pin the installed local model and benchmark factual grounding, decision quality, latency and abstention against baselines.
