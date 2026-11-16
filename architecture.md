@@ -820,7 +820,7 @@ Emit the existing `xauusd.market-state.v1` schema, not a new input schema. Requi
 
 The existing v1 schema intentionally has no top-level `last` or tick-flags quote field; include those observed tick values as typed `measurements`, without adding unapproved properties to the input contract. Its session envelope contains schedule references rather than the full session timetable; report unmeasured schedules as unknown/not measured. Macro/event/news arrays may be empty only with explicit data-quality issues stating that these feeds are not connected. Unknown values are null or marked unknown; they are never calculated from guesses.
 
-The payload hash cannot be embedded in the payload bytes it hashes. Keep `snapshot_hash_sha256`, payload byte length and snapshot identity in the separate readiness manifest / publisher record. The optional input-schema hash field is null or omitted for this protocol.
+The payload hash cannot be embedded in the payload bytes it hashes. Keep `payload_sha256`, payload byte length and snapshot identity in the separate readiness manifest / publisher record. The optional input-schema hash field is null or omitted for this protocol.
 
 **Closed-file handoff and atomic publication**
 
