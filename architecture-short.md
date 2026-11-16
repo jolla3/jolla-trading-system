@@ -277,5 +277,3 @@ DuckDB native \`read_csv\` over gzip with \`WITH ORDINALITY\` filtering may stil
 
 Implement and test the §16.8.8 persistent admission/quarantine/source-epoch protocol; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; complete exporter/collector coexistence and source-default host verification with clean MetaEditor compile; measure gzip/ordinality processing cost and prove source-record numbering. Only then implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production \`research.duckdb\` remains uncreated. XAUUSD247 remains excluded and preserved separately.
 
-
-## One-symbol XAUUSD snapshot exporter

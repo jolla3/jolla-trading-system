@@ -189,31 +189,6 @@ DuckDB native \`read_csv\` over gzip with \`WITH ORDINALITY\` filtering may stil
 
 Implement and test the persistent DuckDB admission/quarantine/source-epoch protocol; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; finish exporter/collector coexistence and source-default host verification with a clean MetaEditor compile; measure gzip/ordinality processing cost and prove source record numbering. Only then implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production \`research.duckdb\` remains uncreated. XAUUSD247 remains excluded and separately preserved.
 
-### Rules the future normalizer must enforce
-
-- SQLite records observed source history; DuckDB owns the accepted source checkpoint.
-- FIRST_SEEN is eligible only after full archive, identity and schema verification.
-- APPEND_ONLY is eligible only after exact prefix comparison with the accepted DuckDB checkpoint.
-- UNCHANGED is a no-op only when it matches that accepted checkpoint.
-- REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN are quarantined. MIGRATION_BOOTSTRAP requires explicit reconciliation.
-- Quarantine persists until an auditable reconciliation establishes a new baseline.
-- Never use chunks.validation_status alone to admit a source revision.
-- Source occurrence identity is (run_id, source_relative_path, source_record_number); market tick identity (run_id, symbol, tick_sequence) remains non-unique.
-- DuckDB facts, source-object metadata, quality state and checkpoint commit in one DuckDB transaction. SQLite is read-only upstream inventory during normalization; no cross-database atomicity is claimed.
-- Normalize snapshot facts only from verified catalogue rows and gzip objects for the exact published JSON bytes.
-
-### Snapshot publishing operations
-
-The --archive-root flag remains optional for backward compatibility. For any LIVE snapshot intended for normalized research, use --archive-root and audit catalogue coverage. A published JSON file by itself is not evidence that its bytes are in the raw archive catalogue. Retrying the same ready manifest can complete a missing registration if the handoff remains available, but this is not automatic reconciliation of all published files. The snapshot retry implementation now verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. These cases are covered by the 117-test full research host acceptance run (41 focused archive-catalogue tests).
-
-### Gzip and suffix processing
-
-DuckDB native read_csv over gzip with WITH ORDINALITY filtering may still decompress and parse the complete compressed object before filtering already-committed rows. Logical suffix-only insertion does not establish physical suffix-only processing. Benchmark the pinned DuckDB 2.0.0 behavior and prove BOM/newline/quoted-field/physical-row-number semantics before choosing the production append strategy. Do not split CSV by newline without a proven one-record-per-physical-line contract.
-
-### Required gates before implementation
-
-Fix snapshot retry/reconciliation and assessment A→B→A identity; specify observed-head versus accepted-checkpoint quarantine; add tests for snapshot missing/corrupt objects and publication/catalogue crash windows; verify snapshot catalogue coverage; finish exporter/collector coexistence and source-default host verification; measure gzip/ordinality processing cost. Only then implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production research.duckdb remains uncreated. XAUUSD247 remains excluded and separately preserved.
-
 ## One-symbol XAUUSD snapshot exporter
 
 Source: `mt5/JollaXauusdSnapshotExporter.mq5` (EA version 1.00).
