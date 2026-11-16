@@ -69,6 +69,15 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertNotIn(r"JollaResearch\\HFM", self.source)
         self.assertIn(r"JollaResearch\\QwenShadow", self.source)
 
+    def test_incomplete_owned_handoffs_are_cleaned_on_abandon_and_shutdown(self) -> None:
+        self.assertIn("DeletePendingSnapshotFiles(g_cached_snapshot_id)", self.code)
+        self.assertIn("SNAPSHOT_INCOMPLETE_HANDOFF_CLEANED", self.code)
+        self.assertIn("SNAPSHOT_PENDING_HANDOFF_ABANDONED", self.code)
+
+    def test_tick_provenance_reports_disabled_default(self) -> None:
+        self.assertIn("ticks-disabled-v1", self.code)
+        self.assertIn("recent-ticks-64-v1", self.code)
+
     def test_forming_bar_keeps_explicit_timezone_offset(self) -> None:
         self.assertIn("forming?IsoTimeWithOffset(bar.time,offset_seconds):IsoTime(bar.time)", self.code)
         self.assertIn("BarJson(current,true,offset_seconds)", self.code)
