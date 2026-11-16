@@ -206,7 +206,7 @@ This is the current delivery position, not a replacement for the product destina
 ### What is still missing
 
 1. Finish and document bounded coexistence acceptance without modifying the active collector.
-2. Reconcile collector source default, actual runtime configuration, README and research docs.
+2. Verify the XAUUSD-only source-default patch with the full host test suite and a clean MetaEditor compile; confirm no active runtime was changed.
 3. Finalize the typed DuckDB schema and append/replay/checkpoint design for the selected normalized research store. The host benchmark is complete for the audited fixture; existing raw CSV archive/index metadata and JSON snapshot publisher are not that database.
 4. Define and test raw-to-normalized lineage, broker-time semantics, append-only checkpoints, idempotency, duplicate/late-record handling, quality propagation and replay.
 5. Build reproducible analytical datasets: frequency, spread, quote gaps, volatility, sessions, regimes and price action.
