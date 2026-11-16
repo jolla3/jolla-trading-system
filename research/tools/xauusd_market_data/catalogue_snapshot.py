@@ -844,7 +844,7 @@ def build_path_snapshot(
             checkpoint.original_size,
             checkpoint.prefix_sha256,
         )
-        accepted_prefix_sha256 = checkpoint.prefix_sha256
+        accepted_prefix_sha256 = head_observation.observed_sha256
 
     head = ObservedHead(
         observation_id=head_observation.observation_id,

@@ -504,6 +504,8 @@ def _checkpoint_from_snapshot(
     if not _valid_sha256(prefix_sha256):
         raise ValueError("accepted prefix digest must be a lowercase SHA-256")
     head = snapshot.head
+    if prefix_sha256 != head.sha256:
+        raise ValueError("accepted prefix digest must equal the fully accepted current source object's SHA-256")
     return AcceptedCheckpoint(
         source_epoch_id=source_epoch_id,
         source_object_id=head.source_object_id,
@@ -765,6 +767,12 @@ def apply_snapshot(
             decision = _quarantine(
                 "ACCEPTED_PREFIX_DIGEST_MISSING",
                 "A baseline/append cannot commit without the SHA-256 of its accepted raw-byte prefix",
+            )
+            return _persist_quarantine(db, key, snapshot, decision, decision_id, control)
+        if accepted_prefix_sha256 != snapshot.head.sha256:
+            decision = _quarantine(
+                "ACCEPTED_PREFIX_DIGEST_MISMATCH",
+                "The newly accepted byte prefix must hash to the current immutable source object's SHA-256",
             )
             return _persist_quarantine(db, key, snapshot, decision, decision_id, control)
 
@@ -1081,6 +1089,8 @@ def reconcile_quarantine(
         raise ValueError("evidence_refs must contain at least one non-empty reference")
     if not _valid_sha256(accepted_prefix_sha256):
         raise ValueError("accepted_prefix_sha256 must be a lowercase SHA-256")
+    if accepted_prefix_sha256 != snapshot.head.sha256:
+        raise ValueError("reconciliation accepted-prefix digest must equal the selected current head SHA-256")
     if source_epoch_id is not None and (not isinstance(source_epoch_id, str) or not source_epoch_id.strip()):
         raise ValueError("source_epoch_id must be non-empty when supplied")
     if not _scope_matches_key(key, snapshot):

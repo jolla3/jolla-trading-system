@@ -127,7 +127,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             source_key,
             initial,
             exact_prefix_matches_checkpoint=None,
-            accepted_prefix_sha256=digest("p"),
+            accepted_prefix_sha256=initial.head.sha256,
             decision_id="baseline-" + source_key.run_id,
             source_epoch_id=epoch_id,
             write_facts=lambda db: db.execute(
@@ -282,7 +282,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             self.key,
             candidate,
             exact_prefix_matches_checkpoint=True,
-            accepted_prefix_sha256=digest("q"),
+            accepted_prefix_sha256=candidate.head.sha256,
             decision_id="append-1",
             write_facts=self.write_fact_range(epoch_id, 2, 11),
         )
@@ -339,7 +339,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             self.key,
             candidate,
             exact_prefix_matches_checkpoint=True,
-            accepted_prefix_sha256=digest("r"),
+            accepted_prefix_sha256=candidate.head.sha256,
             decision_id="append-after-incomplete-observation",
             write_facts=self.write_fact_range(epoch_id, 2, 21),
         )
@@ -688,7 +688,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             self.db,
             self.key,
             current_head,
-            accepted_prefix_sha256=digest("r"),
+            accepted_prefix_sha256=current_head.head.sha256,
             decision_id="operator-rebase-1",
             operator_id="jolla",
             reason="Rebase after reviewing immutable archive and source transition history",
@@ -809,7 +809,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
                 self.key,
                 self.append_snapshot(),
                 exact_prefix_matches_checkpoint=True,
-                accepted_prefix_sha256=digest("q"),
+                accepted_prefix_sha256=self.append_snapshot().head.sha256,
                 decision_id="failed-append",
                 write_facts=fail_after_fact_write,
             )
@@ -834,7 +834,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
                 self.key,
                 self.make_first_seen(),
                 exact_prefix_matches_checkpoint=None,
-                accepted_prefix_sha256=digest("p"),
+                accepted_prefix_sha256=self.make_first_seen().head.sha256,
                 decision_id="failed-baseline",
                 source_epoch_id="never-committed",
                 write_facts=fail_after_fact_write,

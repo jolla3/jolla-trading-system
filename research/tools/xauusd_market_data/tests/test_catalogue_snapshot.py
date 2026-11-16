@@ -292,7 +292,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self.assertEqual(len(bundle.snapshot.observations), 1)
         self.assertGreater(bundle.snapshot.observations[0].observation_id, checkpoint.accepted_observation_id)
         self.assertTrue(bundle.exact_prefix_matches_checkpoint)
-        self.assertEqual(bundle.accepted_prefix_sha256, checkpoint.prefix_sha256)
+        self.assertEqual(bundle.accepted_prefix_sha256, bundle.snapshot.head.sha256)
         self.assertEqual(bundle.snapshot.head.record_count, 2)
 
     def test_unchanged_accepted_head_is_a_verified_noop_snapshot(self) -> None:
