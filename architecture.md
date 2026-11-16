@@ -928,3 +928,59 @@ The journal is append-only. A correction is a new annotation/event referencing t
 - Exact local model tag/digest/quantization/runtime and available memory under MT5+Ollama load.
 - Shadow journal format and location, separate from source code, raw archive and future execution ledger.
 - Root-cause and property mapping for the `terminal_trade_allowed=true` manifest discrepancy.
+
+
+## 16. Milestone overlay — XAUUSD research data foundation (2026-11-16)
+
+This dated overlay records implementation reality without superseding the target architecture in Sections 1–13 or the longer-term Gold Workbench/Qwen shadow design in Section 15. The full destination remains the portfolio-aware AI trading system: one account-level decision authority, separate entry and per-position management requests, deterministic account supervision, durable reservations, one execution coordinator, reconciliation and staged authorization. The current milestone implements only the research data foundation needed by those later components.
+
+### 16.1 Current runtime topology
+
+The observed LIVE topology is:
+
+- Existing collector: read-only MQL5 EA, collector v1.05, run `20261116_125554_93567973`, HFM LIVE / HFMarketsKE-Live2, runtime manifest `configured_symbols=XAUUSD`, `run_status=RUNNING`. Its symbol inventory and tick files contained XAUUSD only.
+- Collector source default: `InpSymbols="XAUUSD,XAUUSD247"`. This is a source default, not proof of the active run's configuration. The runtime manifest is authoritative for that run. Documentation and startup configuration must be reconciled so future runs do not depend on an unnoticed default.
+- Snapshot exporter: separate EA/chart, exact XAUUSD, separate `JollaResearch/QwenShadow` handoff namespace. It samples at completed M15 boundaries and captures M1/M5/M15/H1/H4 completed plus forming bars and a quote.
+- Publisher: consumes readiness manifests and closed payloads, validates identity/schema/size/digest, and publishes immutable snapshots through a same-filesystem temporary file and `os.replace`.
+- The exporter does not read or write the collector namespace. Both EAs still share terminal, broker connection, CPU, memory and history resources; non-interference is therefore measured, never assumed.
+
+### 16.2 Observed evidence and limits
+
+- MetaEditor compile log: 0 errors, 0 warnings; EX5 installed. This is compile evidence, not full runtime proof.
+- Python tests: 64 passed, covering publisher/ingestion and static source contracts. They do not exercise the EA inside MT5.
+- Nine LIVE XAUUSD M15 snapshots (opens 15:45 through 17:45 broker time) were published and validated. The tested manifests, source/published bytes and SHA-256 values matched; all five timeframe series contained 64 sorted unique completed bars; tested M1/M5/M15 OHLC aggregations matched exactly.
+- One 60-second coexistence sample showed collector poll/file progression and no sign of degradation in the observed records. Sampled process CPU averaged 9.60% of one core, peaked at 17%, and RSS was approximately 152–154 MiB. This is not a before/after baseline, proof of zero impact or a guarantee against rare timer lag.
+- The current packet is degraded by design: tick sampling is disabled; external context and session schedule are not materialized; instrument class is unknown. It is not approved as an unqualified AI decision input.
+- Completed-bar timestamps are naive broker-server wall time. The observed server clock was UTC+2 and EAT UTC+3. Do not silently convert those values to UTC.
+
+### 16.3 Data architecture gap
+
+The present raw CSV ingestion/archive and JSON snapshot publication paths do not yet constitute a normalized analytical research database. Keep these responsibilities distinct:
+
+1. **Immutable raw archive:** preserve original bytes, source/run identity, hashes, timestamps and provenance.
+2. **Validation/index metadata:** schema/version checks, sequence and boundary findings, quality events, stable-file state and publication journal.
+3. **Normalized research store:** queryable canonical ticks, quotes, bars, clocks, sessions and time-valid instrument specifications, each linked to raw source records.
+4. **Derived analytical datasets:** reproducible frequency, spread, quote-gap, volatility, session, regime and price-action measurements with formula/version, units, input lineage and observation time.
+5. **Consumers:** replay, benchmark and eventually the Qwen shadow path. Consumers read validated immutable or normalized data, never actively appended collector files.
+
+The normalized store is not implemented by the evidence recorded in this milestone. Do not claim that SQLite's current run/chunk/index metadata is already the analytical database. Before implementation, settle timestamp/timezone semantics, stable identity keys, duplicate handling, idempotent re-ingestion, late/corrected records, quality propagation, raw-to-normalized lineage and replay reproducibility. Avoid a second source of truth for broker facts.
+
+### 16.4 Instrument scope and historical preservation
+
+The current LIVE collection and first Qwen shadow scope are exact broker symbol XAUUSD on HFMarketsKE-Live2. XAUUSD247 remains a separately identified CFD with historical broker evidence and must never be merged into XAUUSD price history. Its historical references remain useful for explaining earlier research decisions and possible future allowlist expansion, but they are not part of the current active input tuple.
+
+For the observed collector run, the manifest says XAUUSD only even though the source default lists XAUUSD and XAUUSD247. Resolve that configuration/documentation drift explicitly. Do not infer runtime configuration from source defaults, and do not alter the currently running collector as part of documentation reconciliation.
+
+### 16.5 Current implementation state
+
+**Implemented and evidenced:** exporter source/build, separate readiness handoff, publisher validation/atomic publication, 64 passing Python/static tests, nine validated snapshots, and one bounded coexistence observation.
+
+**Pending:** longer observation and acceptance review; collector configuration/documentation reconciliation; normalized research-store design and implementation; analytical dataset pipeline; Qwen output schema/runner/journal; exact local model pin and benchmark; four-week coverage assessment; V29 runtime root-cause reproduction.
+
+The V29 source-level audit is complete but the historical multi-symbol runtime failure has not been reproduced. No V29 patch is authorized by the source audit alone.
+
+### 16.6 Transition to the target system
+
+The milestone sequence is: finish bounded exporter/coexistence validation → reconcile symbol configuration while preserving historical XAUUSD247 evidence → design normalized store and raw-to-normalized lineage → implement analytical datasets → build one-symbol XAUUSD entry-shadow schema/runner → pin and benchmark the local model → run point-in-time replay and shadow evaluation → consider Demo execution only after the existing account, risk, coordinator, recovery and authorization gates pass.
+
+This sequence does not remove or weaken the target architecture. It makes the dependency path explicit: the future AI trader depends on trustworthy market/event data, reproducible evidence and independent evaluation before it can be considered for any broker authority.
