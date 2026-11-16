@@ -439,6 +439,36 @@ class CatalogueSnapshotTests(unittest.TestCase):
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY, wrong)
         self.assertEqual(caught.exception.reason_code, "ACCEPTED_OBSERVATION_CURSOR_MISSING")
 
+    def test_gzip_crc_trailer_corruption_is_rejected(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            archive_rel = db.execute(
+                "SELECT archive_path FROM source_objects WHERE run_id=?",
+                (RUN_ID,),
+            ).fetchone()[0]
+        archive = self.archive_root / archive_rel
+        raw = bytearray(archive.read_bytes())
+        raw[-8] ^= 0x01
+        archive.write_bytes(raw)
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "ARCHIVE_GZIP_CORRUPT")
+
+    def test_source_object_record_count_mismatch_is_rejected(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with sqlite3.connect(self.catalogue_path) as db:
+            db.execute(
+                "UPDATE source_objects SET record_count=99 WHERE run_id=?",
+                (RUN_ID,),
+            )
+            db.execute(
+                "UPDATE chunks SET row_count=1 WHERE run_id=?",
+                (RUN_ID,),
+            )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "SOURCE_OBJECT_RECORD_COUNT_MISMATCH")
+
     def test_corrupt_gzip_is_integrity_failure(self) -> None:
         data = self._first_data()
         _, _, digest, _ = self._add_revision(data, "FIRST_SEEN", None)
@@ -494,8 +524,8 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
         with sqlite3.connect(self.catalogue_path) as db:
             db.execute(
-                "UPDATE source_objects SET source_object_id=? WHERE run_id=?",
-                ("forged-object-id", RUN_ID),
+                "UPDATE source_objects SET run_id=? WHERE run_id=?",
+                ("LIVE|HFMarketsKE-Live2|forged-run", RUN_ID),
             )
         with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)

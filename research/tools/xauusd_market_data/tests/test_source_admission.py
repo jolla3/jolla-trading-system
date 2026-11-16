@@ -275,6 +275,24 @@ class SourceAdmissionStateTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(event, (None, None))
 
+    def test_accepted_checkpoint_digest_must_match_full_current_head(self) -> None:
+        result = apply_snapshot(
+            self.db,
+            self.key,
+            self.make_first_seen(),
+            exact_prefix_matches_checkpoint=None,
+            accepted_prefix_sha256=digest("not-the-source"),
+            decision_id="wrong-baseline-prefix-digest",
+            source_epoch_id="wrong-prefix-epoch",
+            write_facts=lambda db: db.execute(
+                "INSERT INTO test_facts VALUES ('wrong-prefix-epoch', 1, 'row')"
+            ),
+        )
+        self.assertEqual(result.action, AdmissionAction.QUARANTINE)
+        self.assertEqual(result.reason_code, "ACCEPTED_PREFIX_DIGEST_MISMATCH")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_path_epochs").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 0)
+
     def test_baseline_without_fact_writer_quarantines_instead_of_advancing_checkpoint(self) -> None:
         result = apply_snapshot(
             self.db,
