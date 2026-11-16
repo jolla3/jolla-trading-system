@@ -419,6 +419,9 @@ Every repeat passed exact ordered identity/provenance and non-floating field com
 Decision: use DuckDB for the normalized analytical research store on this tested host/workload, with native CSV ingestion as the initial bulk-load candidate. Retain SQLite for the raw archive catalogue and the independent account decision/risk/execution ledger. This is fixture-scoped host benchmark acceptance, not production-scale acceptance. Normalized schema implementation, immutable-source checkpoint/replay, rollback/recovery and multi-run tests remain required. The earlier preliminary comparator abort is still unexplained historically; the replacement comparator and repeated benchmark all passed.
 ### 11.5 Plan challenge
 
+- **Failure modes:** parser-work asymmetry, implicit numeric inference, float comparison errors, index cost hidden inside load timing, different durability/checkpoint accounting, warm-cache bias and accidental inclusion of the cross-hour terminal batch.
+- **Overkill to reject:** Kafka/Redis/streaming cluster, parallel DuckDB writers, multi-process DuckDB, permanent Parquet mirror, multi-symbol ingestion and dashboards before the analytical query contract is accepted.
+- **Previously missing controls now explicit:** source row lineage, three ingestion modes, rotated repeats, independent aggregate checks, detailed comparator diagnostics, post-load index timing, checkpoint timing and the exact 183,272-row fixture boundary.
 
 ### 11.6 Normalized-store design review and archive prerequisites (2026-11-16)
 
@@ -500,7 +503,9 @@ Before creating the production `research.duckdb`, tests must cover first ingesti
 
 The existing 60-second exporter/collector coexistence sample is preliminary, not acceptance. The collector source default remains XAUUSD,XAUUSD247 and needs a repository-only correction to XAUUSD; the active terminal instance must not be changed. The archive-catalogue and JSON snapshot gaps above must be corrected before normalization. This review is a design baseline, not evidence that the normalizer or production DuckDB database exists.
 
-
-- **Failure modes:** parser-work asymmetry, implicit numeric inference, float comparison errors, index cost hidden inside load timing, different durability/checkpoint accounting, warm-cache bias and accidental inclusion of the cross-hour terminal batch.
-- **Overkill to reject:** Kafka/Redis/streaming cluster, parallel DuckDB writers, multi-process DuckDB, permanent Parquet mirror, multi-symbol ingestion and dashboards before the analytical query contract is accepted.
-- **Previously missing controls now explicit:** source row lineage, three ingestion modes, rotated repeats, independent aggregate checks, detailed comparator diagnostics, post-load index timing, checkpoint timing and the exact 183,272-row fixture boundary.
+**DuckDB 2.0 technical references used for this design:**
+- CSV import, explicit columns and gzip input: https://duckdb.org/docs/2.0/guides/file_formats/csv_import
+- Table-function WITH ORDINALITY: https://duckdb.org/docs/2.0/sql/query_syntax/from
+- Transaction semantics: https://duckdb.org/docs/2.0/sql/statements/transactions
+- Attached-database transaction limits: https://duckdb.org/docs/2.0/sql/statements/attach
+- DuckDB 2.0 transaction invalidation and storage-format migration notes: https://duckdb.org/docs/2.0/operations_manual/migration
