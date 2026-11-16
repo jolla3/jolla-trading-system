@@ -143,7 +143,7 @@ Run unit tests:
 python3 -m unittest discover -s research/tools/xauusd_market_data/tests -v
 \`\`\`
 
-## One-symbol XAUUSD snapshot exporter## Normalizer readiness: archive-catalogue work is still required
+## Normalizer readiness: archive-catalogue work is still required
 
 The DuckDB host benchmark is accepted for the tested 183,272-row analytical fixture. The production normalizer is not ready to run against the existing catalogue without further work.
 
