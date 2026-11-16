@@ -95,6 +95,13 @@ INTEGER_FIELDS = {
 FLOAT_FIELDS = {"bid", "ask", "last", "volume_real"}
 BOOLEAN_FIELDS = {"batch_capped"}
 TEXT_FIELDS = set(RAW_FIELDS) - INTEGER_FIELDS - FLOAT_FIELDS - BOOLEAN_FIELDS
+TIME_FIELDS = (
+    "tick_time_server",
+    "receive_server_time_calculated",
+    "last_quote_server_time",
+    "receive_gmt_time",
+    "receive_local_time",
+)
 
 PROVENANCE_FIELDS = (
     "source_relative_path",
@@ -376,15 +383,16 @@ def field_kind(field: str) -> str:
 
 ROW_KINDS = [field_kind(field) for field in ALL_FIELDS]
 PLACEHOLDERS = ",".join("?" for _ in ALL_FIELDS)
-COLUMN_SQL = ", ".join(ALL_FIELDS)
+COLUMN_SQL = ", ".join('"' + name + '"' for name in ALL_FIELDS)
+RAW_COLUMN_SQL = ", ".join('"' + name + '"' for name in RAW_FIELDS)
 SQLITE_CREATE_TABLE = (
     "CREATE TABLE ticks ("
-    + ", ".join(f"{name} {SQLITE_TYPES[name]}" for name in ALL_FIELDS)
+    + ", ".join(f'"{name}" {SQLITE_TYPES[name]}' for name in ALL_FIELDS)
     + ")"
 )
 DUCKDB_CREATE_TABLE = (
     "CREATE TABLE ticks ("
-    + ", ".join(f"{name} {DUCK_TYPES[name]}" for name in ALL_FIELDS)
+    + ", ".join(f'"{name}" {DUCK_TYPES[name]}' for name in ALL_FIELDS)
     + ")"
 )
 
@@ -459,6 +467,14 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
                     physical_row_number,
                 )
                 data = dict(zip(ALL_FIELDS, row_typed))
+                for time_field in TIME_FIELDS:
+                    try:
+                        datetime.strptime(data[time_field], "%Y.%m.%d %H:%M:%S")
+                    except ValueError as exc:
+                        raise BenchmarkError(
+                            f"Invalid broker/calculated time {time_field}="
+                            f"{data[time_field]!r} at {path.name}:{physical_row_number}"
+                        ) from exc
 
                 if data["symbol"] != EXPECTED_SYMBOL:
                     raise BenchmarkError(
@@ -783,7 +799,7 @@ def native_csv_insert_one(
     source_sql = f"""
         INSERT INTO ticks ({COLUMN_SQL})
         SELECT
-            {", ".join(RAW_FIELDS)},
+            {RAW_COLUMN_SQL},
             ? AS source_relative_path,
             ? AS source_sha256,
             source_row_number
@@ -800,8 +816,8 @@ def native_csv_insert_one(
                 encoding='utf-8'
             )
         ) AS parsed
-        WHERE tick_sequence <= ?
-        ORDER BY tick_sequence
+        WHERE "tick_sequence" <= ?
+        ORDER BY "tick_sequence"
     """
     connection.execute(
         source_sql,
