@@ -42,6 +42,18 @@ class SnapshotExporterSourceContractTests(unittest.TestCase):
         self.assertIn("SymbolInfoInteger(InpSymbol,SYMBOL_SELECT)", self.code)
         self.assertNotRegex(self.code, r"\bSymbolSelect\s*\(")
 
+    def test_account_server_mode_and_symbol_are_revalidated_each_timer(self) -> None:
+        self.assertIn("bool RuntimeIdentityMatches()", self.code)
+        self.assertIn("RuntimeIdentityMatches()", self.code)
+        self.assertIn("ACCOUNT_SERVER", self.code)
+        self.assertIn("ACCOUNT_TRADE_MODE", self.code)
+        self.assertIn("SYMBOL_SELECT", self.code)
+        self.assertIn("EXPORTER_STOP reason=ACCOUNT_SERVER_MODE_OR_SYMBOL_SELECTION_CHANGED", self.code)
+
+    def test_hfm_company_label_is_normalized_in_source(self) -> None:
+        self.assertIn('StringReplace(company_upper," ","")', self.code)
+        self.assertIn('StringFind(company_upper,"HFM")!=0', self.code)
+
     def test_only_supported_environment_symbol_tuples_are_accepted(self) -> None:
         self.assertIn('InpExpectedServer=="HFMarketsKE-Live2"', self.code)
         self.assertIn('InpExpectedServer=="HFMarketsKE-Demo2"', self.code)
