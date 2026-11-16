@@ -2,7 +2,7 @@
 #property version   "1.05"
 #property description "Jolla HFM Gold Research Collector - READ ONLY. No trade or position APIs."
 
-input string InpSymbols                   = "XAUUSD,XAUUSD247";
+input string InpSymbols                   = "XAUUSD";
 input int    InpTimerMilliseconds          = 500;
 input int    InpInitialTickLookbackMinutes= 15;
 input int    InpMaxTicksPerPoll            = 20000;
