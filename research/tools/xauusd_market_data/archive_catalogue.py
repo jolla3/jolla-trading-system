@@ -963,9 +963,15 @@ def reconstruct_quality_event_occurrences(
 
 
 def source_set_fingerprint(db: sqlite3.Connection, run_id: str) -> str:
+    """Fingerprint current source content and each path's observed revision generation.
+
+    The generation distinguishes A→B→A even when the current content hash returns
+    to A. Unchanged observations do not advance source_path_heads.observation_count,
+    so identical rescans retain the same fingerprint and assessment identity.
+    """
     rows = db.execute(
         """
-        SELECT relative_path, head_sha256
+        SELECT relative_path, head_sha256, head_source_object_id, observation_count
         FROM source_path_heads
         WHERE run_id=?
         ORDER BY relative_path
@@ -1000,7 +1006,7 @@ def record_run_assessments(
         """
         SELECT assessment_id FROM quality_assessments
         WHERE run_id=? AND scope=?
-        ORDER BY created_utc DESC LIMIT 1
+        ORDER BY created_utc DESC, rowid DESC LIMIT 1
         """,
         (run_id, scope),
     ).fetchone()

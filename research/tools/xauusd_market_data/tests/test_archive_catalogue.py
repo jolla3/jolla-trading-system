@@ -458,6 +458,108 @@ class ArchiveCatalogueTests(unittest.TestCase):
         self.assertNotEqual(id3, id4)
         db.close()
 
+    def test_assessment_identity_tracks_a_b_a_and_unchanged_is_noop(self) -> None:
+        db = self._connect()
+        run_id = "assessment-a-b-a"
+        findings = {"validation": "same"}
+
+        def observe(sha: str, size: int):
+            plan = ac.plan_source_observation(
+                db,
+                run_id=run_id,
+                relative_path="events.csv",
+                observed_sha256=sha,
+                observed_size=size,
+            )
+            object_id = ac.commit_source_observation(
+                db,
+                plan,
+                run_id=run_id,
+                relative_path="events.csv",
+                observed_sha256=sha,
+                observed_size=size,
+                archive_path=f"{sha}.events.csv.gz",
+            )
+            return plan, object_id
+
+        first_plan, first_object = observe("A", 10)
+        self.assertEqual(first_plan.relationship, ac.RELATIONSHIP_FIRST_SEEN)
+        assessment_a1 = ac.record_run_assessments(
+            db, run_id=run_id, findings=findings
+        )
+        generation_a1 = ac.load_head(db, run_id, "events.csv")["observation_count"]
+
+        unchanged_plan, unchanged_object = observe("A", 10)
+        self.assertEqual(unchanged_plan.relationship, ac.RELATIONSHIP_UNCHANGED)
+        self.assertEqual(unchanged_object, first_object)
+        self.assertEqual(
+            ac.record_run_assessments(db, run_id=run_id, findings=findings),
+            assessment_a1,
+        )
+        self.assertEqual(
+            ac.load_head(db, run_id, "events.csv")["observation_count"],
+            generation_a1,
+        )
+
+        plan_b, _object_b = observe("B", 20)
+        self.assertNotEqual(plan_b.relationship, ac.RELATIONSHIP_UNCHANGED)
+        assessment_b = ac.record_run_assessments(
+            db, run_id=run_id, findings=findings
+        )
+        self.assertNotEqual(assessment_b, assessment_a1)
+        # Force equal timestamps to exercise the deterministic rowid tie-breaker.
+        db.execute(
+            "UPDATE quality_assessments SET created_utc='2026-11-17T00:00:00Z' "
+            "WHERE run_id=?",
+            (run_id,),
+        )
+
+        plan_a2, object_a2 = observe("A", 10)
+        self.assertEqual(plan_a2.relationship, ac.RELATIONSHIP_REVERSION)
+        self.assertEqual(object_a2, first_object)
+        assessment_a2 = ac.record_run_assessments(
+            db, run_id=run_id, findings=findings
+        )
+        self.assertNotEqual(assessment_a2, assessment_a1)
+        self.assertNotEqual(assessment_a2, assessment_b)
+
+        supersedes_b = db.execute(
+            "SELECT supersedes FROM quality_assessments WHERE assessment_id=?",
+            (assessment_b,),
+        ).fetchone()[0]
+        supersedes_a2 = db.execute(
+            "SELECT supersedes FROM quality_assessments WHERE assessment_id=?",
+            (assessment_a2,),
+        ).fetchone()[0]
+        self.assertEqual(supersedes_b, assessment_a1)
+        self.assertEqual(supersedes_a2, assessment_b)
+
+        count_before_unchanged = db.execute(
+            "SELECT COUNT(*) FROM quality_assessments WHERE run_id=?",
+            (run_id,),
+        ).fetchone()[0]
+        generation_a2 = ac.load_head(db, run_id, "events.csv")["observation_count"]
+
+        final_unchanged, final_object = observe("A", 10)
+        self.assertEqual(final_unchanged.relationship, ac.RELATIONSHIP_UNCHANGED)
+        self.assertEqual(final_object, first_object)
+        self.assertEqual(
+            ac.record_run_assessments(db, run_id=run_id, findings=findings),
+            assessment_a2,
+        )
+        self.assertEqual(
+            ac.load_head(db, run_id, "events.csv")["observation_count"],
+            generation_a2,
+        )
+        self.assertEqual(
+            db.execute(
+                "SELECT COUNT(*) FROM quality_assessments WHERE run_id=?",
+                (run_id,),
+            ).fetchone()[0],
+            count_before_unchanged,
+        )
+        db.close()
+
     def test_recovery_gap_on_missing_archive(self) -> None:
         db = self._connect()
         db.execute(
