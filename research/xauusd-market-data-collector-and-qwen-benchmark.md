@@ -362,7 +362,7 @@ This section supersedes earlier planning statements only for the current milesto
 
 ### 11.1 Current active research scope
 
-The active research input is exact HFM LIVE / HFMarketsKE-Live2 / XAUUSD. The collector run inspected on 2026-11-16 had runtime manifest `configured_symbols=XAUUSD` and `run_status=RUNNING`. The source input default still contains `XAUUSD,XAUUSD247`; a source default is not runtime proof. Do not change, stop, restart or reconfigure the active collector as part of this documentation and database work. XAUUSD247 remains a separate CFD with preserved historical evidence and is excluded from the active normalized store and XAUUSD conclusions.
+The active research input is exact HFM LIVE / HFMarketsKE-Live2 / XAUUSD. The collector run inspected on 2026-11-16 had runtime manifest `configured_symbols=XAUUSD` and `run_status=RUNNING`. At the time of the initial run audit, the repository source input default was `XAUUSD,XAUUSD247`; a source default is not runtime proof. The repository default has since been narrowed to XAUUSD only, with host test and clean MetaEditor compile still pending. Do not change, stop, restart or reconfigure the active collector as part of this documentation and database work. XAUUSD247 remains a separate CFD with preserved historical evidence and is excluded from the active normalized store and XAUUSD conclusions.
 
 ### 11.2 Current storage choice
 
