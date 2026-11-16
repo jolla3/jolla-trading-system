@@ -74,6 +74,48 @@ The audited fixture is the first 183,272 rows (tick sequences 1–183,272) from 
 The replacement benchmark compares SQLite `executemany`, DuckDB Python Appender and DuckDB native `read_csv` ingestion with explicit column types. It repeats each path in rotated order, records comparator and exact mismatch details, measures uniqueness-index creation and checkpoint separately, and evaluates representative analytical queries. These are source-to-committed-store timings, not a pure CPU/engine microbenchmark. No storage-performance acceptance is claimed until correctness, provenance, durability, query behaviour and storage footprint all pass.
 
 
+
+## Disposable SQLite/DuckDB host benchmark
+
+Source: `xauusd_market_data/benchmark_storage.py`.
+
+This is a host benchmark harness, not the normalized research ingestor. It reads only the exact pinned LIVE / HFMarketsKE-Live2 / XAUUSD run fixture documented in PRD.md and the detailed research specification. It requires the eight audited hour-11 through hour-18 source files to match their recorded SHA-256 hashes. The fixture has 183,273 physical rows; sequence 183,273 is excluded because batch 50850 crosses the hourly boundary. The benchmark loads exactly 183,272 rows and retains the excluded source row untouched.
+
+The harness compares SQLite `executemany`, DuckDB Python Appender and DuckDB native `read_csv` with explicit field types. It checks complete ordered row/provenance equality, independent Python aggregate references, point lookups, unique-key construction, checkpoints and the representative query mix. It repeats the three paths in rotated order three times. It refuses non-ext4 home storage, fewer than 3 GiB free disk, mismatched source hashes, changed schema or any fixture drift.
+
+The source-to-store numbers include parsing and conversion where applicable; native DuckDB CSV parsing is an end-to-end ingestion path, not a pure engine-speed measurement. The benchmark uses temporary databases under the home directory and deletes them at exit. It does not create `research.duckdb`, modify raw CSVs, write benchmark logs/results, or touch the active MT5 collector. Performance acceptance remains a human architecture review after the output is examined.
+
+Run the comparator/API integration self-test first:
+
+```bash
+REPO="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B \
+  "$REPO/research/tools/xauusd_market_data/benchmark_storage.py" \
+  --self-test
+```
+
+Run the complete three-repeat host benchmark only after the self-test passes:
+
+```bash
+REPO="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+RUN="$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files/JollaResearch/HFM/LIVE/HFMarketsKE-Live2/20261116_125554_93567973"
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B \
+  "$REPO/research/tools/xauusd_market_data/benchmark_storage.py" \
+  --run-dir "$RUN"
+```
+
+The full existing test suite includes comparator tests and the small DuckDB integration self-test. Run it with bytecode generation disabled to keep the repository clean:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 "$HOME/.venvs/jolla-xauusd-research/bin/python" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
+```
+
+
 ## Python ingestor
 
 Source: \`xauusd_market_data/ingest.py\`
