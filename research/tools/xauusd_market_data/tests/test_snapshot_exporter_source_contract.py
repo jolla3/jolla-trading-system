@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+SOURCE_PATH = REPO_ROOT / "research" / "tools" / "mt5" / "JollaXauusdSnapshotExporter.mq5"
+
+
+class SnapshotExporterSourceContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.source = SOURCE_PATH.read_text(encoding="utf-8")
+        cls.code = re.sub(r"//[^\n]*|/\*.*?\*/", "", cls.source, flags=re.DOTALL)
+
+    def test_source_file_exists_and_is_nonempty(self) -> None:
+        self.assertTrue(SOURCE_PATH.is_file())
+        self.assertGreater(len(self.source), 1000)
+
+    def test_no_tick_or_trade_event_handlers(self) -> None:
+        self.assertNotRegex(self.code, r"\bOnTick\s*\(")
+        self.assertNotRegex(self.code, r"\bOnTradeTransaction\s*\(")
+
+    def test_no_trade_or_position_api_surface(self) -> None:
+        forbidden = (
+            r"\bCTrade\b",
+            r"\bOrderSend(?:Async)?\s*\(",
+            r"\bOrderCheck\s*\(",
+            r"\bPosition(?:Select|SelectByTicket|Get|Close)\w*\s*\(",
+            r"\bPositionsTotal\s*\(",
+            r"\bOrdersTotal\s*\(",
+            r"\bHistory(?:Deal|Order)\w*\s*\(",
+        )
+        for pattern in forbidden:
+            with self.subTest(pattern=pattern):
+                self.assertNotRegex(self.code, pattern)
+
+    def test_never_changes_market_watch_selection(self) -> None:
+        self.assertIn("SymbolInfoInteger(InpSymbol,SYMBOL_SELECT)", self.code)
+        self.assertNotRegex(self.code, r"\bSymbolSelect\s*\(")
+
+    def test_only_supported_environment_symbol_tuples_are_accepted(self) -> None:
+        self.assertIn('InpExpectedServer=="HFMarketsKE-Live2"', self.code)
+        self.assertIn('InpExpectedServer=="HFMarketsKE-Demo2"', self.code)
+        self.assertIn('InpSymbol!="XAUUSD"', self.code)
+
+    def test_low_frequency_timer_and_fixed_read_bounds(self) -> None:
+        self.assertIn("InpTimerSeconds!=5", self.code)
+        self.assertIn("InpBarsPerTimeframe!=64", self.code)
+        self.assertIn("InpTickSampleCount>64", self.code)
+        self.assertIn("EventSetTimer(InpTimerSeconds)", self.code)
+        self.assertIn("CopyRates(InpSymbol,timeframe,1,InpBarsPerTimeframe,completed)", self.code)
+        self.assertIn("CopyTicks(InpSymbol,sample_ticks,COPY_TICKS_ALL,0,", self.code)
+
+    def test_handoff_writes_closed_payload_before_ready_manifest(self) -> None:
+        payload_write = self.code.index("WriteClosedUtf8File(payload_path,payload,actual_payload_bytes)")
+        manifest_write = self.code.index("WriteClosedUtf8File(ready_path,manifest,manifest_bytes)")
+        self.assertLess(payload_write, manifest_write)
+        self.assertIn(".pending.json", self.source)
+        self.assertIn(".ready.json", self.source)
+        self.assertNotRegex(self.code, r"\bFileMove\s*\(")
+
+    def test_exporter_never_uses_collector_namespace(self) -> None:
+        self.assertNotIn("JollaResearch\\HFM", self.source)
+        self.assertIn("JollaResearch\\QwenShadow", self.source)
+
+    def test_no_network_or_shell_execution(self) -> None:
+        for pattern in (r"\bWebRequest\s*\(", r"\bShellExecute\s*\(", r"\bWinExec\s*\("):
+            with self.subTest(pattern=pattern):
+                self.assertNotRegex(self.code, pattern)
+
+
+if __name__ == "__main__":
+    unittest.main()
