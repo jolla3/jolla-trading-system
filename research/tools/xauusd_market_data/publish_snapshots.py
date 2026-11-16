@@ -167,8 +167,10 @@ def validate_manifest(
     )
     payload_bytes = manifest["payload_bytes"]
     _require(
-        isinstance(payload_bytes, int) and not isinstance(payload_bytes, bool) and payload_bytes > 0,
-        "payload_bytes must be a positive integer",
+        isinstance(payload_bytes, int)
+        and not isinstance(payload_bytes, bool)
+        and 0 < payload_bytes <= 2_000_000,
+        "payload_bytes must be between 1 byte and 2,000,000 bytes",
     )
     _require(manifest["schema_version"] == SCHEMA_VERSION, "unsupported input schema version")
     _require(
@@ -298,22 +300,22 @@ def _read_stable_file(path: Path, expected_size: int) -> bytes:
     try:
         before = path.stat(follow_symlinks=False)
     except OSError as exc:
-        raise HandoffError(f"cannot stat payload: {exc}") from exc
+        raise HandoffError(f"cannot stat handoff file: {exc}") from exc
     _require(path.is_file() and not path.is_symlink(), "payload is not a regular file")
-    _require(before.st_size == expected_size, "payload size does not match readiness manifest")
+    _require(before.st_size == expected_size, "handoff file size does not match expected size")
 
     try:
         data = path.read_bytes()
         after = path.stat(follow_symlinks=False)
     except OSError as exc:
-        raise HandoffError(f"cannot read payload: {exc}") from exc
+        raise HandoffError(f"cannot read handoff file: {exc}") from exc
 
     _require(
         (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
         == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
-        "payload changed while being read",
+        "handoff file changed while being read",
     )
-    _require(len(data) == expected_size, "payload byte length changed during read")
+    _require(len(data) == expected_size, "handoff file byte length changed during read")
     return data
 
 
