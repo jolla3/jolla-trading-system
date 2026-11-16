@@ -487,7 +487,7 @@ Version the run/symbol/batch assessment against the exact current set of archive
 
 #### Index and query policy
 
-Keep the compound tick identity index as an integrity constraint; the host benchmark showed it does not accelerate the tested point lookups. Do not add a one-column `tick_sequence` index until the normalized multi-run workload shows a material benefit after accounting for index build, storage and incremental-write cost. Native CSV is the selected bulk-ingest candidate for this tested workload; the Python Appender is not the performance winner. SQLite remains the raw archive catalogue and separate future account decision/risk/execution ledger.
+Do not carry the benchmark's unique `(run_id, symbol, tick_sequence)` index into the production fact table; it would reject duplicate market-key observations that must be preserved. Enforce uniqueness on `(run_id, source_relative_path, source_record_number)` for source-occurrence identity. Treat `(run_id, symbol, tick_sequence)` as a non-unique assessment/grouping key. The host benchmark showed DuckDB's tested compound index did not accelerate point lookups. Do not add a one-column `tick_sequence` index until the normalized multi-run workload shows a material benefit after accounting for index build, storage and incremental-write cost. Native CSV is the selected bulk-ingest candidate for this tested workload; the Python Appender is not the performance winner. SQLite remains the raw archive catalogue and separate future account decision/risk/execution ledger.
 
 #### Implementation slices and acceptance
 
