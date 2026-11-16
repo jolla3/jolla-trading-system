@@ -93,6 +93,16 @@ string IsoTime(const datetime value)
                        dt.year,dt.mon,dt.day,dt.hour,dt.min,dt.sec);
 }
 
+string IsoTimeWithOffset(const datetime value,const long offset_seconds)
+{
+   long total_minutes=(long)MathRound((double)offset_seconds/60.0);
+   string sign=(total_minutes<0?"-":"+");
+   long absolute_minutes=(long)MathAbs((double)total_minutes);
+   int hours=(int)(absolute_minutes/60);
+   int minutes=(int)(absolute_minutes%60);
+   return IsoTime(value)+StringFormat("%s%02d:%02d",sign,hours,minutes);
+}
+
 string ServerTime(const datetime value)
 {
    return TimeToString(value,TIME_DATE|TIME_SECONDS);
@@ -335,10 +345,11 @@ bool SeriesIsSynchronized(const ENUM_TIMEFRAMES timeframe)
    return (synchronized!=0);
 }
 
-string BarJson(const MqlRates &bar,const bool forming)
+string BarJson(const MqlRates &bar,const bool forming,const long offset_seconds)
 {
    string result="{";
-   result+="\"bar_open_server_time\":"+JQ(IsoTime(bar.time));
+   string bar_time=(forming?IsoTimeWithOffset(bar.time,offset_seconds):IsoTime(bar.time));
+   result+="\"bar_open_server_time\":"+JQ(bar_time);
    result+=",\"open\":"+JD(bar.open,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
    result+=",\"high\":"+JD(bar.high,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
    result+=",\"low\":"+JD(bar.low,(int)SymbolInfoInteger(InpSymbol,SYMBOL_DIGITS));
@@ -350,7 +361,8 @@ string BarJson(const MqlRates &bar,const bool forming)
    return result;
 }
 
-bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json)
+bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json,
+                        const long offset_seconds)
 {
    json="";
    if(!SeriesIsSynchronized(timeframe)) return false;
@@ -384,7 +396,7 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json)
          return false;
 
       if(i>0) bars+=",";
-      bars+=BarJson(bar,false);
+      bars+=BarJson(bar,false,offset_seconds);
    }
 
    MqlRates current=forming[0];
@@ -395,7 +407,7 @@ bool BuildBarSeriesJson(const ENUM_TIMEFRAMES timeframe,string &json)
       return false;
 
    json="{\"status\":\"complete\",\"completed_bars\":"+bars+
-        "],\"forming_bar\":"+BarJson(current,true)+
+        "],\"forming_bar\":"+BarJson(current,true,offset_seconds)+
         ",\"raw_chunk_refs\":[]}";
    return true;
 }
@@ -546,11 +558,11 @@ string BuildClockJson(const datetime server_now,const datetime gmt_now,
 
 string BuildQuoteJson(const MqlTick &tick,const datetime server_now,
                       const long age_ms,const double spread_price,
-                      const double spread_points,const int digits)
+                      const double spread_points,const int digits,
+                      const long offset_seconds)
 {
    long tick_time_msc=(long)tick.time_msc;
-   datetime utc_tick=(datetime)((long)tick.time-
-                     ((long)server_now-(long)TimeGMT()));
+   datetime utc_tick=(datetime)((long)tick.time-offset_seconds);
    string result="{";
    result+="\"bid\":"+JD(tick.bid,digits);
    result+=",\"ask\":"+JD(tick.ask,digits);
@@ -559,7 +571,7 @@ string BuildQuoteJson(const MqlTick &tick,const datetime server_now,
    result+=",\"spread_points\":"+JD(spread_points,4);
    result+=",\"tick_time_server\":"+JQ(IsoTime(tick.time));
    result+=",\"tick_time_msc_server\":"+JI(tick_time_msc);
-   result+=",\"tick_time_utc_estimate\":"+JQ(IsoTime(utc_tick));
+   result+=",\"tick_time_utc_estimate\":"+JQ(IsoTime(utc_tick)+"Z");
    result+=",\"received_at\":"+ServerTimePoint(server_now,"TimeTradeServer");
    result+=",\"age_ms\":"+JI(age_ms);
    result+=",\"status\":\"fresh\"";
@@ -569,7 +581,8 @@ string BuildQuoteJson(const MqlTick &tick,const datetime server_now,
 
 string BuildSnapshotJson(const string snapshot_id,
                          const datetime server_now,const datetime gmt_now,
-                         const datetime local_now,const MqlTick &quote_tick,
+                         const datetime local_now,const long offset_seconds,
+                         const MqlTick &quote_tick,
                          const long quote_age_ms,const double spread_price,
                          const double spread_points,const string bars_json[],
                          const MqlTick &sample_ticks[],const int sample_count,
@@ -589,7 +602,7 @@ string BuildSnapshotJson(const string snapshot_id,
       "bitmask","latest_quote","mql5.mqltick.flags","observed",
       server_now,"quote_tick.flags");
    measurements+=","+MeasurementJson("quote_tick_volume",JU(quote_tick.volume),
-      "lots_or_contracts","latest_quote","mql5.mqltick.volume","observed",
+      "broker_reported_volume","latest_quote","mql5.mqltick.volume","observed",
       server_now,"quote_tick.volume");
    measurements+=","+MeasurementJson("copyticks_duration_ms",
       JD((double)copy_ticks_duration_us/1000.0,3),"milliseconds",
@@ -636,7 +649,7 @@ string BuildSnapshotJson(const string snapshot_id,
    root+=",\"instrument\":"+BuildInstrumentJson(server_now);
    root+=",\"clock\":"+BuildClockJson(server_now,gmt_now,local_now);
    root+=",\"quote\":"+BuildQuoteJson(quote_tick,server_now,quote_age_ms,
-                                        spread_price,spread_points,digits);
+                                        spread_price,spread_points,digits,offset_seconds);
    root+=",\"bars\":"+bars;
    root+=",\"ticks\":"+tick_json;
    root+=",\"measurements\":"+measurements;
@@ -656,7 +669,7 @@ string BuildSnapshotJson(const string snapshot_id,
 // Snapshot construction and closed-file handoff
 // -----------------------------------------------------------------------------
 bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
-                          const datetime server_now,const long payload_bytes)
+                          const datetime server_now)
 {
    string payload_file=snapshot_id+".pending.json";
    string ready_file=snapshot_id+".ready.json";
@@ -673,13 +686,6 @@ bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
    long actual_payload_bytes=0;
    if(!WriteClosedUtf8File(payload_path,payload,actual_payload_bytes))
       return false;
-   if(actual_payload_bytes!=payload_bytes)
-   {
-      PrintFormat("EXPORTER_PAYLOAD_SIZE_MISMATCH id=%s expected=%I64d actual=%I64d",
-                  snapshot_id,payload_bytes,actual_payload_bytes);
-      return false;
-   }
-
    string manifest="{";
    manifest+="\"protocol_version\":"+JQ(HANDOFF_PROTOCOL_VERSION);
    manifest+=",\"status\":\"READY\"";
@@ -709,10 +715,25 @@ bool WriteSnapshotHandoff(const string snapshot_id,const string payload,
 
 bool BuildSnapshot(const datetime completed_m15_open)
 {
+   MqlTick preflight_tick;
+   if(!SymbolInfoTick(InpSymbol,preflight_tick) ||
+      preflight_tick.time<=0 || preflight_tick.bid<=0.0 ||
+      preflight_tick.ask<preflight_tick.bid)
+      return false;
+   datetime preflight_server=TimeTradeServer();
+   long preflight_age_ms=((long)preflight_server-(long)preflight_tick.time)*1000;
+   if(preflight_server<=0 || preflight_age_ms<0 ||
+      preflight_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
+   {
+      PrintFormat("SNAPSHOT_SKIP reason=STALE_PREFLIGHT_QUOTE age_ms=%I64d",preflight_age_ms);
+      return false;
+   }
+
+   long initial_offset=(long)preflight_server-(long)TimeGMT();
    string bars_json[5];
    for(int i=0;i<5;i++)
    {
-      if(!BuildBarSeriesJson(g_timeframes[i],bars_json[i]))
+      if(!BuildBarSeriesJson(g_timeframes[i],bars_json[i],initial_offset))
       {
          PrintFormat("SNAPSHOT_SKIP reason=BAR_SERIES_NOT_READY timeframe=%s",
                      EnumToString(g_timeframes[i]));
@@ -795,7 +816,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
 
    string snapshot_id=MakeSnapshotId(completed_m15_open);
    string payload=BuildSnapshotJson(snapshot_id,server_now,gmt_now,local_now,
-      quote_tick,quote_age_ms,spread_price,spread_points,bars_json,
+      local_now,initial_offset,quote_tick,quote_age_ms,spread_price,spread_points,bars_json,
       sample_ticks,sample_count,sample_capped,sample_failed,
       copy_ticks_duration_us);
 
@@ -805,8 +826,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
       return false;
    }
 
-   long estimated_bytes=StringLen(payload);
-   if(!WriteSnapshotHandoff(snapshot_id,payload,server_now,estimated_bytes))
+   if(!WriteSnapshotHandoff(snapshot_id,payload,server_now))
       return false;
 
    PrintFormat("SNAPSHOT_COMPLETE id=%s m15_open=%s bars_per_tf=%d ticks=%d",
@@ -850,7 +870,8 @@ int OnInit()
 
    string company_upper=g_company;
    StringToUpper(company_upper);
-   if(StringFind(company_upper,"HFM")<0 || g_server!=InpExpectedServer)
+   if(StringFind(company_upper,"HFM")<0 || g_server!=InpExpectedServer ||
+      StringLen(g_account_currency)<3 || StringLen(g_account_currency)>8)
    {
       PrintFormat("REFUSED: company/server mismatch company=%s server=%s",
                   g_company,g_server);
@@ -927,6 +948,9 @@ void OnTimer()
 
    if(current_m15_open>g_last_seen_m15_open)
    {
+      if(g_pending_m15_open>0)
+         PrintFormat("SNAPSHOT_BOUNDARY_SUPERSEDED old=%s new=%s",
+                     ServerTime(g_pending_m15_open),ServerTime(current_m15_open));
       g_last_seen_m15_open=current_m15_open;
       g_pending_m15_open=current_m15_open;
       g_pending_attempts=0;
