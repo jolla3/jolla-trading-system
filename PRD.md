@@ -744,26 +744,26 @@ This completed SQLite-catalogue correction changes assessment identity and super
 
 ### Implemented
 
-- \`source_set_fingerprint\` hashes the sorted per-path tuple \`(relative_path, head_sha256, head_source_object_id, observation_count)\`.
-- \`observation_count\` advances only when a changed source observation advances the path head. An unchanged observation remains a no-op.
-- Assessment predecessor lookup orders by \`created_utc DESC, rowid DESC\`. The rowid tie-breaker makes append-only supersession deterministic when multiple assessments share the same second-resolution timestamp.
+- `source_set_fingerprint` hashes the sorted per-path tuple `(relative_path, head_sha256, head_source_object_id, observation_count)`.
+- `observation_count` advances only when a changed source observation advances the path head. An unchanged observation remains a no-op.
+- Assessment predecessor lookup orders by `created_utc DESC, rowid DESC`. The rowid tie-breaker makes append-only supersession deterministic when multiple assessments share the same second-resolution timestamp.
 - No catalogue migration, timestamp precision change, global sequence or service was added. Existing assessment rows remain immutable historical evidence.
 
 ### Host acceptance
 
-Implementation: commit \`e05052232b5e5a584da39e90b570cc1d989a5c0e\` on \`work/xauusd-snapshot-exporter-20261116\`.
+Implementation: commit `e05052232b5e5a584da39e90b570cc1d989a5c0e` on `work/xauusd-snapshot-exporter-20261116`.
 
 On 2026-11-17, the host pulled the branch through that commit and reported:
 
 - Focused archive-catalogue suite: **41/41 passed**.
 - Full research suite: **117/117 passed**.
-- Working tree clean and local branch equal to the remote branch at \`e050522\`.
+- Working tree clean and local branch equal to the remote branch at `e050522`.
 
-The test run emitted non-failing \`ResourceWarning\` diagnostics from existing test fixtures/connection handling. They do not change the result and remain cleanup work, not hidden test failures. No production \`research.duckdb\` was created, and the active MT5 collector was not modified.
+The test run emitted non-failing `ResourceWarning` diagnostics from existing test fixtures/connection handling. They do not change the result and remain cleanup work, not hidden test failures. No production `research.duckdb` was created, and the active MT5 collector was not modified.
 
 ### Regression covered
 
-The test \`test_assessment_identity_tracks_a_b_a_and_unchanged_is_noop\` verifies A1 → B → A2, including the supersession chain, equal-second ordering, and unchanged scans before and after reversion. Returning to content A after observing B creates a new assessment identity instead of aliasing the original A assessment.
+The test `test_assessment_identity_tracks_a_b_a_and_unchanged_is_noop` verifies A1 → B → A2, including the supersession chain, equal-second ordering, and unchanged scans before and after reversion. Returning to content A after observing B creates a new assessment identity instead of aliasing the original A assessment.
 
 ### Plan challenge
 
@@ -780,35 +780,35 @@ This is a documentation/design slice. No DuckDB normalizer, production database 
 
 ### Observed facts from the current implementation
 
-\`ingest.process_run\` computes a relationship for each changed CSV revision and calls \`commit_source_observation\`. That method appends the transition and advances \`source_path_heads\` for every changed hash, including \`REVERSION\`, \`SHRUNK\`, \`PREFIX_CHANGED\` and \`PREFIX_UNKNOWN\`. A later return to a previously seen hash is still recorded as a new observation. Unchanged hashes do not advance the head generation.
+`ingest.process_run` computes a relationship for each changed CSV revision and calls `commit_source_observation`. That method appends the transition and advances `source_path_heads` for every changed hash, including `REVERSION`, `SHRUNK`, `PREFIX_CHANGED` and `PREFIX_UNKNOWN`. A later return to a previously seen hash is still recorded as a new observation. Unchanged hashes do not advance the head generation.
 
-The chunk's \`validation_status\` is calculated from structural/collector validation issues. A syntactically valid file can therefore be stored as \`valid\` while its source revision is not append-compatible. This is appropriate for preserving raw evidence; neither the observed head nor chunk status is an admission decision.
+The chunk's `validation_status` is calculated from structural/collector validation issues. A syntactically valid file can therefore be stored as `valid` while its source revision is not append-compatible. This is appropriate for preserving raw evidence; neither the observed head nor chunk status is an admission decision.
 
 ### Ownership boundary
 
 - Immutable gzip objects are the raw evidence.
-- SQLite \`index.sqlite3\` records observed object inventory and append-only source transition history. The normalizer opens a bounded, read-only catalogue snapshot and does not write admission state back to SQLite.
+- SQLite `index.sqlite3` records observed object inventory and append-only source transition history. The normalizer opens a bounded, read-only catalogue snapshot and does not write admission state back to SQLite.
 - DuckDB alone owns accepted normalized checkpoints, active source quarantine, source epochs and admission decisions. There is no cross-database transaction.
-- The logical source key is \`(source_namespace, run_id, source_relative_path)\`. The active research allowlist remains LIVE / HFMarketsKE-Live2 / XAUUSD; XAUUSD247 remains excluded.
+- The logical source key is `(source_namespace, run_id, source_relative_path)`. The active research allowlist remains LIVE / HFMarketsKE-Live2 / XAUUSD; XAUUSD247 remains excluded.
 
 ### DuckDB state model
 
-1. \`source_path_control\`: one row per logical source key, naming the active \`source_epoch_id\`, its state (\`ACTIVE\` or \`QUARANTINED\`), active quarantine event, and last observed catalogue cursor.
-2. \`source_path_epochs\` and \`source_path_checkpoints\`: an epoch identifies one continuous source lineage. Its checkpoint records the accepted immutable source-object ID/hash, accepted data-record count, header/schema fingerprint, exact raw-byte prefix SHA-256, and last accepted SQLite source-observation ID/generation. Closed epochs and their checkpoints remain queryable.
-3. \`source_admission_events\`: append-only decisions containing logical source key, epoch, catalogue observation/object identity, observed relationship, decision, reason code, ruleset version, timestamp and reconciliation reference.
+1. `source_path_control`: one row per logical source key, naming the active `source_epoch_id`, its state (`ACTIVE` or `QUARANTINED`), active quarantine event, and last observed catalogue cursor.
+2. `source_path_epochs` and `source_path_checkpoints`: an epoch identifies one continuous source lineage. Its checkpoint records the accepted immutable source-object ID/hash, accepted data-record count, header/schema fingerprint, exact raw-byte prefix SHA-256, and last accepted SQLite source-observation ID/generation. Closed epochs and their checkpoints remain queryable.
+3. `source_admission_events`: append-only decisions containing logical source key, epoch, catalogue observation/object identity, observed relationship, decision, reason code, ruleset version, timestamp and reconciliation reference.
 
-These are DuckDB-owned tables. They do not belong in the SQLite raw catalogue. Do not add a quarantine flag to \`chunks\`, overwrite \`source_path_heads\`, or reinterpret \`validation_status\`.
+These are DuckDB-owned tables. They do not belong in the SQLite raw catalogue. Do not add a quarantine flag to `chunks`, overwrite `source_path_heads`, or reinterpret `validation_status`.
 
 ### Admission protocol
 
-1. Read the current observed head and all \`source_file_observations\` for the logical path, in observation order, from one bounded SQLite read snapshot. With an accepted checkpoint, begin after its accepted observation cursor. Persist both the accepted observation ID and path generation so a missing cursor, generation regression or inconsistent history fails closed.
+1. Read the current observed head and all `source_file_observations` for the logical path, in observation order, from one bounded SQLite read snapshot. With an accepted checkpoint, begin after its accepted observation cursor. Persist both the accepted observation ID and path generation so a missing cursor, generation regression or inconsistent history fails closed.
 2. Verify each candidate immutable archive object against its catalogue hash and original byte size. Validate exact account mode, broker/server, symbol, source schema/header and record-count semantics. Never open a live Common Files file as normalizer input.
-3. With no accepted epoch, \`FIRST_SEEN\` can establish an initial baseline only if the complete observation history contains no unsafe transition and the current immutable object passes full verification. \`MIGRATION_BOOTSTRAP\` is not a trustworthy chronology and always requires explicit reconciliation.
-4. With an accepted checkpoint, inspect the entire transition history since its accepted observation cursor. Any \`REVERSION\`, \`SHRUNK\`, \`PREFIX_CHANGED\`, \`PREFIX_UNKNOWN\`, \`MIGRATION_BOOTSTRAP\`, missing/corrupt archive object, missing cursor or inconsistent history quarantines the path. Do not inspect only the latest relationship: a later append-compatible observation must not hide an earlier unsafe transition.
-5. \`APPEND_ONLY\` is only a candidate signal. Compare the current immutable source byte-for-byte against the exact raw-byte prefix represented by the accepted checkpoint, then verify header/schema and source-record mapping. Insert only source occurrences after the accepted record count. \`UNCHANGED\` is a no-op only when the observed object and prefix agree with the accepted checkpoint.
+3. With no accepted epoch, `FIRST_SEEN` can establish an initial baseline only if the complete observation history contains no unsafe transition and the current immutable object passes full verification. `MIGRATION_BOOTSTRAP` is not a trustworthy chronology and always requires explicit reconciliation.
+4. With an accepted checkpoint, inspect the entire transition history since its accepted observation cursor. Any `REVERSION`, `SHRUNK`, `PREFIX_CHANGED`, `PREFIX_UNKNOWN`, `MIGRATION_BOOTSTRAP`, missing/corrupt archive object, missing cursor or inconsistent history quarantines the path. Do not inspect only the latest relationship: a later append-compatible observation must not hide an earlier unsafe transition.
+5. `APPEND_ONLY` is only a candidate signal. Compare the current immutable source byte-for-byte against the exact raw-byte prefix represented by the accepted checkpoint, then verify header/schema and source-record mapping. Insert only source occurrences after the accepted record count. `UNCHANGED` is a no-op only when the observed object and prefix agree with the accepted checkpoint.
 6. Structural validity, revision compatibility and analytical eligibility remain separate. A structurally valid but revision-quarantined file is archived and remains unavailable to normalized ingestion. Quality findings may exclude individual occurrences from analytical views without deleting their source rows.
 
-When quarantine is detected, one DuckDB transaction appends the admission/quarantine event and changes \`source_path_control\` to \`QUARANTINED\`; it does not advance the accepted checkpoint or insert candidate facts. Later scans may continue to add raw SQLite archive evidence, but cannot clear the DuckDB quarantine. Regular ingestion must refuse the path while that state is active, even if a newer observed relationship is \`APPEND_ONLY\`.
+When quarantine is detected, one DuckDB transaction appends the admission/quarantine event and changes `source_path_control` to `QUARANTINED`; it does not advance the accepted checkpoint or insert candidate facts. Later scans may continue to add raw SQLite archive evidence, but cannot clear the DuckDB quarantine. Regular ingestion must refuse the path while that state is active, even if a newer observed relationship is `APPEND_ONLY`.
 
 ### Explicit reconciliation and source epochs
 
@@ -816,7 +816,7 @@ Quarantine release is an explicit operator decision, never a side effect of a la
 
 A successful rebase creates a **new source epoch** and a new baseline from the selected immutable object. It closes the prior epoch without deleting or rewriting its facts/checkpoint. The new epoch's full baseline facts, quality state, checkpoint, reconciliation record and active-control transition commit in one DuckDB transaction. A failed transaction leaves the quarantine active and the previous epoch untouched.
 
-Normalized source occurrence identity becomes \`(source_epoch_id, source_record_number)\`; the epoch retains its logical run/path identity. Ordinary append revisions remain in the same epoch and do not duplicate committed prefix occurrences. A reconciled rebase can therefore preserve a repeated record number or previously seen object as a distinct source occurrence without colliding with the closed epoch. Default analytical views must not silently stitch facts across epochs; any cross-epoch dataset must record an explicit reconciliation-aware policy and source-epoch set.
+Normalized source occurrence identity becomes `(source_epoch_id, source_record_number)`; the epoch retains its logical run/path identity. Ordinary append revisions remain in the same epoch and do not duplicate committed prefix occurrences. A reconciled rebase can therefore preserve a repeated record number or previously seen object as a distinct source occurrence without colliding with the closed epoch. Default analytical views must not silently stitch facts across epochs; any cross-epoch dataset must record an explicit reconciliation-aware policy and source-epoch set.
 
 No SQL edit or ad hoc checkpoint reset is an accepted reconciliation. If no verifiable current baseline can be selected, the path remains quarantined.
 
@@ -830,7 +830,7 @@ Facts, source-object metadata, occurrence quality, admission event and accepted 
 - Multiple APPEND_ONLY observations after the last accepted cursor can be coalesced only after exact prefix comparison against the accepted checkpoint.
 - Each unsafe relationship quarantines, including before a first baseline; a later APPEND_ONLY observation does not clear it.
 - An unsafe intermediate observation followed by a seemingly safe current head is still quarantined.
-- A \`chunks.validation_status='valid'\` row cannot bypass the gate.
+- A `chunks.validation_status='valid'` row cannot bypass the gate.
 - Missing/corrupt archive objects, missing observation cursors, generation regressions and incomplete transition history fail closed.
 - Quarantine survives restart and repeated scans.
 - Reconciliation is audited, idempotent by decision ID, starts a new epoch from the current observed head, preserves the old epoch/facts, and cannot clear quarantine on archive/schema failure.
@@ -843,4 +843,4 @@ Facts, source-object metadata, occurrence quality, admission event and accepted 
 - **What is overkill:** a second SQLite quarantine ledger, a distributed lock/service, a cross-database transaction or a general workflow engine. DuckDB is the one normalized-state authority and the existing SQLite event history is the observed-evidence input.
 - **What was missing:** an observation-history cursor, an explicit source-epoch boundary for rebases, and a defined default against silently joining facts across epochs.
 
-This design is not implementation evidence. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, MetaEditor compile acceptance, DuckDB gzip/ordinality cost and CSV record-number semantics remain separate gates. Production \`research.duckdb\` must not be created until the approved implementation and all acceptance gates pass.
+This design is not implementation evidence. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, MetaEditor compile acceptance, DuckDB gzip/ordinality cost and CSV record-number semantics remain separate gates. Production `research.duckdb` must not be created until the approved implementation and all acceptance gates pass.

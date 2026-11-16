@@ -498,18 +498,18 @@ The following is the proposed logical boundary. Exact SQL types and column nulla
 | Table | One row represents | Stable primary/unique identity | Important contents |
 |---|---|---|---|
 | `source_objects` | One immutable archived byte object | `source_object_id`; unique `(source_namespace, run_id, source_relative_path, full_sha256)` | source kind, archive-relative path, decompressed size, full SHA-256, schema/header fingerprint, record count, environment/server/symbol, catalogue observation reference |
-| \`source_path_control\` | Current admission/quarantine projection for one logical source path | \`(source_namespace, run_id, source_relative_path)\` | active epoch, ACTIVE/QUARANTINED state, active quarantine event and last observed catalogue cursor |
-| \`source_path_epochs\` | One continuous normalized lineage for a logical source path | \`source_epoch_id\` | logical source key, lifecycle, opening/closing decision references |
-| \`source_path_checkpoints\` | Accepted source position for one epoch | \`source_epoch_id\` | accepted source object/hash, committed data-record ordinal, header fingerprint, exact raw-byte prefix SHA-256, accepted observation cursor/generation |
-| \`source_admission_events\` | Append-only admission, no-op, quarantine and reconciliation history | admission event ID | logical source key, epoch, candidate object/observation, decision, reason, ruleset and reconciliation reference |
-| \`tick_observations\` | One source tick row occurrence within an epoch | \`(source_epoch_id, source_record_number)\` | all source tick fields, source object ID, source quality fields and derived eligibility reference |
-| \`tick_poll_observations\` | One CopyTicks API call, including empty/error calls | \`(source_epoch_id, source_record_number)\` | poll sequence, monotonic start/end/duration, request/cursor fields, result/error/status/cap/persistence outcome |
-| \`quote_observations\` | One captured quote row | \`(source_epoch_id, source_record_number)\` | symbol, poll sequence, Bid/Ask, tick time, receipt/capture clocks, quote age and status |
-| \`clock_observations\` | One clock sample row | \`(source_epoch_id, source_record_number)\` | broker-calculated, last-quote, GMT/local strings, millisecond/offset observations and quality |
-| \`bar_observations\` | One completed or forming bar sighting | \`(source_epoch_id, source_record_number)\` | symbol/timeframe, bar-open time, capture time, OHLCV/spread, completion state |
-| \`session_observations\` | One broker session schedule row | \`(source_epoch_id, source_record_number)\` | symbol, session type/day, raw seconds and source clock context |
-| \`instrument_spec_observations\` | One symbol-contract observation | \`(source_epoch_id, source_record_number)\` | contract fingerprint, raw row/spec fields, observed clock and reason |
-| \`collector_event_observations\` | One diagnostic event occurrence | \`(source_epoch_id, source_record_number)\` | event code/detail, batch/interval context and source provenance |
+| `source_path_control` | Current admission/quarantine projection for one logical source path | `(source_namespace, run_id, source_relative_path)` | active epoch, ACTIVE/QUARANTINED state, active quarantine event and last observed catalogue cursor |
+| `source_path_epochs` | One continuous normalized lineage for a logical source path | `source_epoch_id` | logical source key, lifecycle, opening/closing decision references |
+| `source_path_checkpoints` | Accepted source position for one epoch | `source_epoch_id` | accepted source object/hash, committed data-record ordinal, header fingerprint, exact raw-byte prefix SHA-256, accepted observation cursor/generation |
+| `source_admission_events` | Append-only admission, no-op, quarantine and reconciliation history | admission event ID | logical source key, epoch, candidate object/observation, decision, reason, ruleset and reconciliation reference |
+| `tick_observations` | One source tick row occurrence within an epoch | `(source_epoch_id, source_record_number)` | all source tick fields, source object ID, source quality fields and derived eligibility reference |
+| `tick_poll_observations` | One CopyTicks API call, including empty/error calls | `(source_epoch_id, source_record_number)` | poll sequence, monotonic start/end/duration, request/cursor fields, result/error/status/cap/persistence outcome |
+| `quote_observations` | One captured quote row | `(source_epoch_id, source_record_number)` | symbol, poll sequence, Bid/Ask, tick time, receipt/capture clocks, quote age and status |
+| `clock_observations` | One clock sample row | `(source_epoch_id, source_record_number)` | broker-calculated, last-quote, GMT/local strings, millisecond/offset observations and quality |
+| `bar_observations` | One completed or forming bar sighting | `(source_epoch_id, source_record_number)` | symbol/timeframe, bar-open time, capture time, OHLCV/spread, completion state |
+| `session_observations` | One broker session schedule row | `(source_epoch_id, source_record_number)` | symbol, session type/day, raw seconds and source clock context |
+| `instrument_spec_observations` | One symbol-contract observation | `(source_epoch_id, source_record_number)` | contract fingerprint, raw row/spec fields, observed clock and reason |
+| `collector_event_observations` | One diagnostic event occurrence | `(source_epoch_id, source_record_number)` | event code/detail, batch/interval context and source provenance |
 | `market_state_snapshots` | One immutable published JSON packet | snapshot ID plus payload SHA-256 | exact packet identity/schema/environment/symbol/capture time and source object |
 | `quality_assessments` / `quality_findings` | One versioned assessment and its findings | assessment ID; findings by assessment + occurrence + issue code | source-set fingerprint, ruleset version, scope, status, superseded assessment and eligibility |
 | `dataset_manifests` | One frozen analytical dataset definition/output | dataset ID + content digest | query/formula version, input source-set fingerprint, time range, row count, units, export path and creation time |
@@ -628,61 +628,61 @@ The active scope remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD. XAUUSD247 remain
 
 ### 11.8 Assessment revision identity correction — implemented and host-verified (2026-11-17)
 
-The snapshot archive retry defect is fixed in commit \`01585c4216987cb57dc7a065486e5a21c4ad47b4\`. The publisher verifies an existing matching gzip object before idempotent success, repairs only a missing object from exact hash/size-matching bytes, and rejects corruption without overwriting it.
+The snapshot archive retry defect is fixed in commit `01585c4216987cb57dc7a065486e5a21c4ad47b4`. The publisher verifies an existing matching gzip object before idempotent success, repairs only a missing object from exact hash/size-matching bytes, and rejects corruption without overwriting it.
 
-The A→B→A assessment identity defect is fixed in commit \`e05052232b5e5a584da39e90b570cc1d989a5c0e\`. \`source_set_fingerprint\` includes each path's \`head_source_object_id\` and monotonic \`observation_count\` alongside path and head hash. Unchanged observations do not advance the counter. Assessment supersession orders by \`created_utc DESC, rowid DESC\`, preserving deterministic insertion order for same-second assessments.
+The A→B→A assessment identity defect is fixed in commit `e05052232b5e5a584da39e90b570cc1d989a5c0e`. `source_set_fingerprint` includes each path's `head_source_object_id` and monotonic `observation_count` alongside path and head hash. Unchanged observations do not advance the counter. Assessment supersession orders by `created_utc DESC, rowid DESC`, preserving deterministic insertion order for same-second assessments.
 
-Host validation on 2026-11-17: **41/41** focused archive-catalogue tests and **117/117** tests across the complete research suite passed. The local worktree was clean at the remote branch head. Non-failing ResourceWarnings from existing test fixtures/connection handling remain cleanup work. No normalizer or production \`research.duckdb\` was created.
+Host validation on 2026-11-17: **41/41** focused archive-catalogue tests and **117/117** tests across the complete research suite passed. The local worktree was clean at the remote branch head. Non-failing ResourceWarnings from existing test fixtures/connection handling remain cleanup work. No normalizer or production `research.duckdb` was created.
 
 The regression test verifies A1 → B → A2, the exact supersession chain, equal-second ordering and unchanged-rescan idempotency after the reversion. The correction changes assessment identity/history only; it does not authorize normalized admission or clear quarantine.
 
 
 ### 11.9 Persistent source admission, quarantine and source epochs — design only (2026-11-17)
 
-This section turns the normative admission rules in §11.7 into an implementable state protocol. It is a design-only update; no DuckDB normalizer or production \`research.duckdb\` is authorized.
+This section turns the normative admission rules in §11.7 into an implementable state protocol. It is a design-only update; no DuckDB normalizer or production `research.duckdb` is authorized.
 
 #### Existing behavior and why the latest head is insufficient
 
-\`ingest.process_run\` plans each changed source revision and \`commit_source_observation\` appends the observation and advances \`source_path_heads\` for all changed hashes, including \`REVERSION\`, \`SHRUNK\`, \`PREFIX_CHANGED\` and \`PREFIX_UNKNOWN\`. It correctly preserves the raw observed state. \`chunks.validation_status\` is derived from structural/collector findings; a syntactically valid file can be marked \`valid\` even when its revision is unsafe to append.
+`ingest.process_run` plans each changed source revision and `commit_source_observation` appends the observation and advances `source_path_heads` for all changed hashes, including `REVERSION`, `SHRUNK`, `PREFIX_CHANGED` and `PREFIX_UNKNOWN`. It correctly preserves the raw observed state. `chunks.validation_status` is derived from structural/collector findings; a syntactically valid file can be marked `valid` even when its revision is unsafe to append.
 
-Therefore SQLite \`source_path_heads\` is the latest observed source state, not the accepted normalized checkpoint, and \`chunks.validation_status\` is not revision admission or analytical eligibility. The normalizer must inspect the complete transition history; a later append-looking head must not conceal an unsafe intermediate event.
+Therefore SQLite `source_path_heads` is the latest observed source state, not the accepted normalized checkpoint, and `chunks.validation_status` is not revision admission or analytical eligibility. The normalizer must inspect the complete transition history; a later append-looking head must not conceal an unsafe intermediate event.
 
 #### State ownership and identities
 
-SQLite \`index.sqlite3\` remains the read-only observed-evidence catalogue during normalization. DuckDB alone owns accepted checkpoints, active quarantine, source epochs and admission history. The logical source key is \`(source_namespace, run_id, source_relative_path)\`.
+SQLite `index.sqlite3` remains the read-only observed-evidence catalogue during normalization. DuckDB alone owns accepted checkpoints, active quarantine, source epochs and admission history. The logical source key is `(source_namespace, run_id, source_relative_path)`.
 
 DuckDB state consists of:
-- \`source_path_control\`: current projection per logical source key, including active epoch, \`ACTIVE\`/\`QUARANTINED\` state, active quarantine event and last observed catalogue cursor.
-- \`source_path_epochs\`: one continuous lineage per source path, with opening/closing decision references and lifecycle status.
-- \`source_path_checkpoints\`: accepted source object/hash, record count, header/schema fingerprint, exact accepted raw-byte prefix SHA-256, last accepted SQLite observation ID and path generation, keyed by \`source_epoch_id\`.
-- \`source_admission_events\`: append-only record of candidate, acceptance, no-op, quarantine and reconciliation outcomes, including observed relationship, reason, ruleset, timestamp and decision reference.
+- `source_path_control`: current projection per logical source key, including active epoch, `ACTIVE`/`QUARANTINED` state, active quarantine event and last observed catalogue cursor.
+- `source_path_epochs`: one continuous lineage per source path, with opening/closing decision references and lifecycle status.
+- `source_path_checkpoints`: accepted source object/hash, record count, header/schema fingerprint, exact accepted raw-byte prefix SHA-256, last accepted SQLite observation ID and path generation, keyed by `source_epoch_id`.
+- `source_admission_events`: append-only record of candidate, acceptance, no-op, quarantine and reconciliation outcomes, including observed relationship, reason, ruleset, timestamp and decision reference.
 
-The SQLite \`source_file_observations.id\` is the ordered cursor for a path's observation history. Persist the last accepted cursor and \`source_path_heads.observation_count\`. Read all later path observations in ID order from one bounded catalogue snapshot. If the cursor is missing, the generation regresses or history is inconsistent, fail closed. Unchanged scans are not new events and must not advance either cursor.
+The SQLite `source_file_observations.id` is the ordered cursor for a path's observation history. Persist the last accepted cursor and `source_path_heads.observation_count`. Read all later path observations in ID order from one bounded catalogue snapshot. If the cursor is missing, the generation regresses or history is inconsistent, fail closed. Unchanged scans are not new events and must not advance either cursor.
 
 #### Admission algorithm
 
 1. Read a bounded, read-only SQLite snapshot of the current observed head and transition rows after the accepted cursor. Do not hold a cross-database transaction open.
 2. Verify the candidate immutable gzip object against catalogue object ID, decompressed SHA-256 and original byte size. Confirm exact LIVE / HFMarketsKE-Live2 / XAUUSD identity, required schema/header and source-record semantics. Never read active Common Files data in the normalizer.
-3. Without an accepted epoch, \`FIRST_SEEN\` may establish a baseline only when the complete observed history has no unsafe transition and the current immutable object is fully verified. \`MIGRATION_BOOTSTRAP\` requires explicit reconciliation because legacy revision chronology is unknown.
-4. With an accepted epoch, any transition after the accepted cursor with relationship \`REVERSION\`, \`SHRUNK\`, \`PREFIX_CHANGED\`, \`PREFIX_UNKNOWN\` or \`MIGRATION_BOOTSTRAP\` quarantines the path. Missing/corrupt archive objects, missing cursors, generation regression and inconsistent history also quarantine. A later safe-looking event does not erase an earlier unsafe event.
-5. \`APPEND_ONLY\` is only a candidate. Compare the current immutable source byte-for-byte against the exact raw-byte prefix recorded in the accepted checkpoint; validate schema and row-number mapping; then add only source records after the accepted data-record count. \`UNCHANGED\` is a no-op only when object identity and prefix agree with that checkpoint.
+3. Without an accepted epoch, `FIRST_SEEN` may establish a baseline only when the complete observed history has no unsafe transition and the current immutable object is fully verified. `MIGRATION_BOOTSTRAP` requires explicit reconciliation because legacy revision chronology is unknown.
+4. With an accepted epoch, any transition after the accepted cursor with relationship `REVERSION`, `SHRUNK`, `PREFIX_CHANGED`, `PREFIX_UNKNOWN` or `MIGRATION_BOOTSTRAP` quarantines the path. Missing/corrupt archive objects, missing cursors, generation regression and inconsistent history also quarantine. A later safe-looking event does not erase an earlier unsafe event.
+5. `APPEND_ONLY` is only a candidate. Compare the current immutable source byte-for-byte against the exact raw-byte prefix recorded in the accepted checkpoint; validate schema and row-number mapping; then add only source records after the accepted data-record count. `UNCHANGED` is a no-op only when object identity and prefix agree with that checkpoint.
 6. Keep structural validity, revision compatibility and analytical eligibility independent. Preserve verified raw source occurrences; quality rules may exclude records from validated views, but source evidence is not silently deleted.
 
-When a path is quarantined, one DuckDB transaction appends the quarantine event and moves \`source_path_control\` to \`QUARANTINED\`. No candidate facts or checkpoint advancement are committed. The raw archiver continues independently; normalizer restarts and later scans refuse the path until explicit reconciliation.
+When a path is quarantined, one DuckDB transaction appends the quarantine event and moves `source_path_control` to `QUARANTINED`. No candidate facts or checkpoint advancement are committed. The raw archiver continues independently; normalizer restarts and later scans refuse the path until explicit reconciliation.
 
 #### Explicit reconciliation and epoch rebase
 
 An operator must issue an auditable reconciliation with a unique decision ID, operator identity, timestamp, reason, evidence references, prior quarantine event, and selected **current observed head** from the bounded catalogue snapshot. The selected object ID/hash/size/schema/record count must pass archive integrity and exact source identity checks.
 
-A successful reconciliation creates a new \`source_epoch_id\` and establishes a full baseline from the selected immutable object. The old epoch/checkpoint is closed but its facts and history are never deleted, edited or rolled backward. New-epoch facts, quality state, baseline checkpoint, reconciliation event and active-control transition commit in one DuckDB transaction. A crash or validation failure leaves the old epoch and active quarantine unchanged.
+A successful reconciliation creates a new `source_epoch_id` and establishes a full baseline from the selected immutable object. The old epoch/checkpoint is closed but its facts and history are never deleted, edited or rolled backward. New-epoch facts, quality state, baseline checkpoint, reconciliation event and active-control transition commit in one DuckDB transaction. A crash or validation failure leaves the old epoch and active quarantine unchanged.
 
-Normalized occurrence identity is \`(source_epoch_id, source_record_number)\`. Ordinary append revisions stay in one epoch, so committed prefix rows are not duplicated. A rebase starts a new epoch, allowing reused record numbers or previously seen source content to be preserved as distinct lineage without overwriting closed-epoch facts. Default analytical views use one epoch per logical path; any cross-epoch dataset must record the explicit epoch set and reconciliation-aware policy. A manual SQL checkpoint reset is not reconciliation.
+Normalized occurrence identity is `(source_epoch_id, source_record_number)`. Ordinary append revisions stay in one epoch, so committed prefix rows are not duplicated. A rebase starts a new epoch, allowing reused record numbers or previously seen source content to be preserved as distinct lineage without overwriting closed-epoch facts. Default analytical views use one epoch per logical path; any cross-epoch dataset must record the explicit epoch set and reconciliation-aware policy. A manual SQL checkpoint reset is not reconciliation.
 
 #### Failure and acceptance tests
 
 - FIRST_SEEN baseline with safe history, unchanged no-op and one-or-more append transitions after a single accepted cursor.
 - Each unsafe relationship before or after baseline, including an unsafe intermediate event followed by a safe-looking latest head.
-- \`chunks.validation_status='valid'\` cannot bypass revision quarantine.
+- `chunks.validation_status='valid'` cannot bypass revision quarantine.
 - Missing/corrupt archives, missing observation cursor, history inconsistency and generation regression.
 - Quarantine persistence across process restart and later raw scans.
 - Audited/idempotent reconciliation, exact current-head baseline validation, new-epoch creation and preservation of closed-epoch facts.
@@ -695,4 +695,4 @@ Normalized occurrence identity is \`(source_epoch_id, source_record_number)\`. O
 - **What is overkill:** a second SQLite quarantine ledger, a distributed admission service or cross-database transaction. DuckDB owns normalized state and SQLite already preserves observed transition history.
 - **What was missing:** a durable observation cursor, a persisted quarantine projection, and an epoch identity to make explicit rebase safe and auditable.
 
-This design remains unimplemented. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence and clean MetaEditor compile, gzip/ordinality cost, and CSV source-record semantics remain independent gates. Do not create production \`research.duckdb\` yet.
+This design remains unimplemented. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence and clean MetaEditor compile, gzip/ordinality cost, and CSV source-record semantics remain independent gates. Do not create production `research.duckdb` yet.
