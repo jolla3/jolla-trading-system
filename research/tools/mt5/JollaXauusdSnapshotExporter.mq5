@@ -965,6 +965,11 @@ bool BuildSnapshot(const datetime completed_m15_open)
    }
 
    long final_offset=(long)server_now-(long)gmt_now;
+   if(final_offset!=initial_offset)
+   {
+      Print("SNAPSHOT_SKIP reason=SERVER_GMT_OFFSET_CHANGED_DURING_BUILD");
+      return false;
+   }
    string payload=BuildSnapshotJson(snapshot_id,server_now,gmt_now,local_now,
       final_offset,quote_tick,quote_age_ms,spread_price,spread_points,bars_json,
       sample_ticks,sample_count,sample_capped,sample_failed,
