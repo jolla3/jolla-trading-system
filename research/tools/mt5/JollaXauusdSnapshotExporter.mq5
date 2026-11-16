@@ -602,19 +602,19 @@ string BuildSnapshotJson(const string snapshot_id,
    measurements+=MeasurementJson("last_price",
       JNullableDouble(quote_tick.last,digits,quote_tick.last>0.0),
       "price","latest_quote","mql5.mqltick.last",
-      (quote_tick.last>0.0?"observed":"unknown"),server_now,"quote_tick.last");
+      (quote_tick.last>0.0?"valid":"unknown"),server_now,"quote_tick.last");
    measurements+=","+MeasurementJson("quote_tick_flags",JI((long)quote_tick.flags),
-      "bitmask","latest_quote","mql5.mqltick.flags","observed",
+      "bitmask","latest_quote","mql5.mqltick.flags","valid",
       server_now,"quote_tick.flags");
    measurements+=","+MeasurementJson("quote_tick_volume",JU(quote_tick.volume),
-      "broker_reported_volume","latest_quote","mql5.mqltick.volume","observed",
+      "broker_reported_volume","latest_quote","mql5.mqltick.volume","valid",
       server_now,"quote_tick.volume");
    measurements+=","+MeasurementJson("copyticks_duration_ms",
       JD((double)copy_ticks_duration_us/1000.0,3),"milliseconds",
-      "one_bounded_snapshot_sample","mql5.copyticks.duration","observed",
+      "one_bounded_snapshot_sample","mql5.copyticks.duration","valid",
       server_now,"CopyTicks.duration");
    measurements+=","+MeasurementJson("copyticks_sample_count",JI(sample_count),
-      "ticks","one_bounded_snapshot_sample","mql5.copyticks.count","observed",
+      "ticks","one_bounded_snapshot_sample","mql5.copyticks.count","valid",
       server_now,"CopyTicks.returned_count");
    measurements+="]";
 
@@ -725,7 +725,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
       preflight_tick.ask<preflight_tick.bid)
       return false;
    datetime preflight_server=TimeTradeServer();
-   long preflight_age_ms=((long)preflight_server*1000L-(long)preflight_tick.time_msc);
+   long preflight_age_ms=((long)preflight_server*1000-(long)preflight_tick.time_msc);
    if(preflight_server<=0 || preflight_age_ms<0 ||
       preflight_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
    {
@@ -793,7 +793,7 @@ bool BuildSnapshot(const datetime completed_m15_open)
       return false;
    }
 
-   long quote_age_ms=((long)server_now*1000L-(long)quote_tick.time_msc);
+   long quote_age_ms=((long)server_now*1000-(long)quote_tick.time_msc);
    if(quote_age_ms<0 || quote_age_ms>(long)InpMaxQuoteAgeSeconds*1000)
    {
       PrintFormat("SNAPSHOT_SKIP reason=STALE_OR_FUTURE_QUOTE age_ms=%I64d",
