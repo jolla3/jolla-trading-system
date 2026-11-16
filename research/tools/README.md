@@ -8,7 +8,7 @@ Source: \`mt5/JollaGoldReadOnlyCollector.mq5\` (EA version 1.05).
 
 Copy it into the active terminal's \`MQL5/Experts/\` directory, not \`MQL5/Scripts/\`, because it uses EA event handlers \`OnInit\`, \`OnTimer\` and \`OnDeinit\`. Compile the copied source in that terminal's MetaEditor.
 
-Collector source input default: `XAUUSD,XAUUSD247`. This is a source default, not proof of the active run's runtime configuration. The inspected 2026-11-16 LIVE run manifest recorded `configured_symbols=XAUUSD` only. The current normalized research scope is HFM LIVE / HFMarketsKE-Live2 / exact `XAUUSD`; `XAUUSD247` remains separate historical evidence and is not part of this input. Do not change or restart the running collector to reconcile this documentation.
+Collector source input default in the repository is now `XAUUSD` only (source patch commit `51af6d130e05bbc2e48752adba3ba0d4fdf8338a`). A static source-contract test guards this default; run the full host test suite and compile a future copy in MetaEditor before deployment. The inspected 2026-11-16 LIVE run manifest also recorded `configured_symbols=XAUUSD`. This repository edit does not alter the already-running terminal instance. `XAUUSD247` remains separate historical evidence.
 
 Inputs default to:
 - 500 ms timer poll interval (not a lossless callback guarantee);
