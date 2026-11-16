@@ -802,9 +802,9 @@ The exporter is a separate read-only MQL5 EA attached to its own chart/context. 
 
 **Identity and startup fence**
 
-- Compile-time source defaults and runtime inputs pin broker company to HFM, account mode to LIVE/real, server to `HFMarketsKE-Live2` and symbol to exact `XAUUSD`.
-- Startup checks the terminal connection, company/server/account mode, and exact symbol properties. It checks `SYMBOL_SELECT` and refuses to run if XAUUSD is not already in Market Watch. It does not call `SymbolSelect`, infer a symbol from the attached chart, enumerate other instruments or change terminal settings.
-- Any identity mismatch, missing tick, invalid Bid/Ask, invalid contract fingerprint or unsupported account mode fails closed. No account login, balance, equity, positions, orders or credentials are read into the packet.
+- Source defaults pin production shadow to HFM LIVE/real, server `HFMarketsKE-Live2` and exact symbol `XAUUSD`. The only additional accepted tuple is explicit engineering DEMO, server `HFMarketsKE-Demo2`, account mode `demo`, same exact symbol. No other broker/server/account/symbol tuple is accepted.
+- Startup checks terminal connection, normalized HFM company identity, server/account mode, and exact symbol properties. It checks `SYMBOL_SELECT` and refuses to run if XAUUSD is not already in Market Watch. It does not call `SymbolSelect`, infer a symbol from the attached chart, enumerate other instruments or change terminal settings. The company, server, mode and symbol-selection tuple is revalidated every five-second timer; identity drift stops the exporter and removes only its incomplete staging files.
+- The default publisher accepts LIVE only. DEMO requires explicit `--environment DEMO` and a separate output directory. No account login, balance, equity, positions, orders or credentials are read into the packet.
 
 **Trigger and bounded market reads**
 
@@ -825,7 +825,7 @@ The payload hash cannot be embedded in the payload bytes it hashes. Keep `snapsh
 **Closed-file handoff and atomic publication**
 
 The exporter writes a uniquely named payload such as `<snapshot_id>.pending.json` in its own MT5 Common Files namespace:
-`JollaResearch/QwenShadow/LIVE/HFMarketsKE-Live2/XAUUSD/<exporter_run_id>/pending/`.
+`JollaResearch/QwenShadow/<LIVE-or-DEMO>/<matching-HFM-server>/XAUUSD/<exporter_run_id>/pending/`.
 
 It flushes and closes the payload before writing a separate `<snapshot_id>.ready.json` manifest. The manifest contains a protocol version, exact payload basename, byte length, snapshot ID, exporter/schema version and the pinned LIVE/server/symbol identity. The publisher ignores missing/invalid manifests, missing payloads, unsafe paths, size mismatches, malformed JSON, schema failures, hash mismatch or identity mismatch. It never reads a `.pending` file without its valid readiness manifest.
 
