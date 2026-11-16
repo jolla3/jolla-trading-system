@@ -1,8 +1,8 @@
 # Jolla AI Trading System — Architecture Short
 
 **Status:** Proposed; no implementation authorized before the V29 audit and authorization gates.  
-**Version:** 0.3  
-**Last updated:** 2026-11-14  
+**Version:** 0.4  
+**Last updated:** 2026-11-16  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
 
@@ -143,3 +143,23 @@ The collector v1.05 raw contract appends per-row tick boundary/copy-error/batch-
 The versioned packet is `schemas/xauusd-market-state-v1.schema.json`. It separates exact contract identity, quote/time provenance, bars, ticks, measurements, sessions, external macro/events/news and data-quality status. The Qwen case matrix is `research/benchmarks/xauusd-challenge-set-v1.yaml`. Entry and position-management decisions are benchmarked separately with strict structured output, factual/decision/economic scorecards, multiple blinded reviewers, always-abstain and a transparent baseline, and a sealed chronological holdout.
 
 Detailed design, evidence, failure modes, acceptance checks and the implementation boundary are in `research/xauusd-market-data-collector-and-qwen-benchmark.md`. This remains Research authorization only. It does not alter V29, authorize orders or advance the existing Shadow/Demo/Live gates.
+
+
+## 13. First deliverable — Gold Research Workbench + one-symbol Qwen shadow
+
+Preserve the existing section 12 Gold-first data path and detailed research specification. The first implementation milestone is read-only data research, not broker execution.
+
+**Canonical implementation line:** `work/xauusd-market-pipeline-20261114` contains 56 commits from main, including collector v1.05, Python ingestor, 22 local passing tests, market-state schema, challenge set and detailed collector/Qwen design. Integrate documentation changes onto a branch from this line; do not merge the older documentation branch wholesale or overwrite Gold-specific sections.
+
+**Initial Qwen experiment:** LIVE / HFMarketsKE-Live2 / exact symbol XAUUSD only. The model is a local 4B Qwen candidate; verify exact installed tag/digest/quantization/runtime before pinning. Entry-shadow actions only: NO_NEW_EXPOSURE, PROPOSE_LONG, PROPOSE_SHORT. No positions, sizing, orders, modification, close or execution channel. One inference at a time.
+
+**Snapshot path:** a separate read-only MQL5 exporter in its own chart/context reads MT5 directly and writes self-contained snapshots to a separate namespace. It must not read active collector CSVs, share collector state, touch the collector run directory, select symbols or change terminal permissions. Publication must be a tested same-volume atomic rename or verified closed-file/IPC handoff. Bound CopyTicks/CopyRates requests and measure their effect on collector lag.
+
+**Input/output contracts:** existing `xauusd.market-state.v1` is the input. Add a separate strict versioned entry-shadow output schema with snapshot/hash identity, one exact symbol, action, thesis, evidence refs, counterevidence, invalidation, horizon, uncertainty and abstention. Exclude lots, leverage, order/SL/TP commands, tickets and broker request fields.
+
+**Runner:** validate snapshot hash/schema/environment/server/symbol/contract/freshness before inference; call only loopback Ollama; strict-validate JSON output; one active request with latest-snapshot coalescing; append-only journal of exact input/output hashes, model/prompt/schema/runtime, timestamps, latency, token/resource metrics and validation. No MT5 command path or execution-ledger access.
+
+**Work order:** (1) reconcile branches while retaining all implementation commits and Gold docs, (2) trace the exact V29 multi-commodity failure without editing V29, (3) implement/test isolated snapshot exporter, (4) add output schema and runner, (5) pin and benchmark the installed 4B, (6) begin XAUUSD-only shadow observations. The current LIVE collector keeps running independently.
+
+**Known open safety issue:** operator reports Algo Trading OFF; the current LIVE run manifest says terminal_trade_allowed=true. Audit the exact MQL5 property mapping and compare UI/runtime/manifest. Do not treat this field as resolved or change terminal permissions to match it.
+
