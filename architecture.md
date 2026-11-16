@@ -939,7 +939,7 @@ This dated overlay records implementation reality without superseding the target
 The observed LIVE topology is:
 
 - Existing collector: read-only MQL5 EA, collector v1.05, run `20261116_125554_93567973`, HFM LIVE / HFMarketsKE-Live2, runtime manifest `configured_symbols=XAUUSD`, `run_status=RUNNING`. Its symbol inventory and tick files contained XAUUSD only.
-- Collector source default: `InpSymbols="XAUUSD,XAUUSD247"`. This is a source default, not proof of the active run's configuration. The runtime manifest is authoritative for that run. Documentation and startup configuration must be reconciled so future runs do not depend on an unnoticed default.
+- At the time of the initial 2026-11-16 audit, the collector source default was `InpSymbols="XAUUSD,XAUUSD247"`; this did not prove the active run's configuration. The runtime manifest recorded XAUUSD only. A subsequent repository-only patch narrowed the source default to XAUUSD; see the current milestone update. The running terminal instance was not changed.
 - Snapshot exporter: separate EA/chart, exact XAUUSD, separate `JollaResearch/QwenShadow` handoff namespace. It samples at completed M15 boundaries and captures M1/M5/M15/H1/H4 completed plus forming bars and a quote.
 - Publisher: consumes readiness manifests and closed payloads, validates identity/schema/size/digest, and publishes immutable snapshots through a same-filesystem temporary file and `os.replace`.
 - The exporter does not read or write the collector namespace. Both EAs still share terminal, broker connection, CPU, memory and history resources; non-interference is therefore measured, never assumed.
