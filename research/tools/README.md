@@ -123,7 +123,7 @@ The publisher validates the existing `xauusd.market-state.v1` schema, duplicate 
 Run the publisher tests and existing research-tool tests with:
 
 ```bash
-python3 -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
+"$HOME/.venvs/jolla-snapshot-publisher/bin/python" -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
 ```
 
 These tests validate the Python handoff and source-level read-only contract. They do not prove MQL5 compilation, Wine Common Files visibility, runtime history behavior, atomicity of MQL5 writes, or absence of terminal-load impact. Those require the controlled DEMO run.
