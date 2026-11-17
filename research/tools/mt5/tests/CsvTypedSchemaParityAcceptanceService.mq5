@@ -13,7 +13,7 @@ const long BIG_NEGATIVE=-9007199254740123;
 
 string BoolText(const bool value)
 {
-   return (value ? "true" : "false");
+   return JollaCsvBoolText(value);
 }
 
 string RelativePath(const string name)
@@ -120,45 +120,45 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[1]="2026.11.17 16:10:00";
       fields[2]="2026.11.17 13:10:00";
       fields[3]="2026.11.17 19:10:00";
-      fields[4]=IntegerToString(10800);
-      fields[5]=IntegerToString(BIG_NEGATIVE);
+      fields[4]=JollaCsvLongText(10800);
+      fields[5]=JollaCsvLongText(BIG_NEGATIVE);
       fields[6]="calculated_only";
-      fields[7]=IntegerToString(101);
+      fields[7]=JollaCsvLongText(101);
       fields[8]="CSV_TYPED_EVENT";
       fields[9]="XAUUSD";
       fields[10]="History synchronization pending; retry scheduled";
       fields[11]="CSV_TYPED_RUN_001";
-      fields[12]=IntegerToString(7000000001);
-      fields[13]=IntegerToString(1794920000000);
-      fields[14]=IntegerToString(1794920000123);
+      fields[12]=JollaCsvLongText(7000000001);
+      fields[13]=JollaCsvLongText(1794920000000);
+      fields[14]=JollaCsvLongText(1794920000123);
    }
    else if(family=="metrics")
    {
       ArrayResize(fields,25);
       fields[0]="CSV_TYPED_RUN_001";
-      fields[1]=IntegerToString(101);
+      fields[1]=JollaCsvLongText(101);
       fields[2]="XAUUSD";
-      fields[3]=IntegerToString(707);
-      fields[4]=IntegerToString(1794920000000);
-      fields[5]=IntegerToString(20000);
+      fields[3]=JollaCsvLongText(707);
+      fields[4]=JollaCsvLongText(1794920000000);
+      fields[5]=JollaCsvLongText(20000);
       fields[6]=BoolText(true);
-      fields[7]=IntegerToString(1794920000000);
-      fields[8]=IntegerToString(2);
+      fields[7]=JollaCsvLongText(1794920000000);
+      fields[8]=JollaCsvLongText(2);
       fields[9]="2026.11.17 16:10:00";
       fields[10]="2026.11.17 16:10:01";
       fields[11]="2026.11.17 13:10:00";
       fields[12]="2026.11.17 13:10:01";
-      fields[13]=IntegerToString(BIG_POSITIVE);
-      fields[14]=IntegerToString(BIG_POSITIVE+1234);
-      fields[15]=IntegerToString(1234);
-      fields[16]=IntegerToString(3);
-      fields[17]=IntegerToString(0);
+      fields[13]=JollaCsvLongText(BIG_POSITIVE);
+      fields[14]=JollaCsvLongText(BIG_POSITIVE+1234);
+      fields[15]=JollaCsvLongText(1234);
+      fields[16]=JollaCsvLongText(3);
+      fields[17]=JollaCsvLongText(0);
       fields[18]="OK";
       fields[19]="VERIFIED";
       fields[20]=BoolText(false);
-      fields[21]=IntegerToString(1794920001000);
-      fields[22]=IntegerToString(2);
-      fields[23]=IntegerToString(3);
+      fields[21]=JollaCsvLongText(1794920001000);
+      fields[22]=JollaCsvLongText(2);
+      fields[23]=JollaCsvLongText(3);
       fields[24]="OK";
    }
    else if(family=="manifest")
@@ -170,13 +170,13 @@ bool BuildTypedFields(const string family,string &fields[])
    else if(family=="clock")
    {
       ArrayResize(fields,10);
-      fields[0]=IntegerToString(101);
+      fields[0]=JollaCsvLongText(101);
       fields[1]="2026.11.17 16:10:00";
       fields[2]="2026.11.17 16:10:01";
       fields[3]="2026.11.17 13:10:00";
       fields[4]="2026.11.17 19:10:00";
-      fields[5]=IntegerToString(10800);
-      fields[6]=IntegerToString(-1250);
+      fields[5]=JollaCsvLongText(10800);
+      fields[6]=JollaCsvLongText(-1250);
       fields[7]="fresh_quote_crosscheck";
       fields[8]=BoolText(true);
       fields[9]=BoolText(false);
@@ -193,7 +193,7 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[6]="XAU";
       fields[7]="USD";
       fields[8]="USD";
-      fields[9]=IntegerToString(2);
+      fields[9]=JollaCsvLongText(2);
       fields[10]="0.0100000000";
       fields[11]="100.0000000000";
       fields[12]="0.0100000000";
@@ -207,10 +207,10 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[20]="SYMBOL_CALC_MODE_CFD";
       fields[21]="SYMBOL_TRADE_MODE_FULL";
       fields[22]="SYMBOL_TRADE_EXECUTION_MARKET";
-      fields[23]=IntegerToString(3);
-      fields[24]=IntegerToString(127);
-      fields[25]=IntegerToString(25);
-      fields[26]=IntegerToString(10);
+      fields[23]=JollaCsvLongText(3);
+      fields[24]=JollaCsvLongText(127);
+      fields[25]=JollaCsvLongText(25);
+      fields[26]=JollaCsvLongText(10);
       fields[27]="SYMBOL_SWAP_MODE_POINTS";
       fields[28]="0.00000000";
       fields[29]="0.00000000";
@@ -226,34 +226,34 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[0]="XAUUSD";
       fields[1]="QUOTE";
       fields[2]="TUESDAY";
-      fields[3]=IntegerToString(7);
-      fields[4]=IntegerToString(3600);
-      fields[5]=IntegerToString(86399);
+      fields[3]=JollaCsvLongText(7);
+      fields[4]=JollaCsvLongText(3600);
+      fields[5]=JollaCsvLongText(86399);
       fields[6]="01:00";
       fields[7]="23:59";
    }
    else if(family=="quotes")
    {
       ArrayResize(fields,20);
-      fields[0]=IntegerToString(101);
+      fields[0]=JollaCsvLongText(101);
       fields[1]="XAUUSD";
       fields[2]="2026.11.17 16:10:00";
       fields[3]="2026.11.17 16:10:01";
       fields[4]="2026.11.17 13:10:00";
       fields[5]="2026.11.17 19:10:00";
-      fields[6]=IntegerToString(10800);
-      fields[7]=IntegerToString(-1250);
+      fields[6]=JollaCsvLongText(10800);
+      fields[7]=JollaCsvLongText(-1250);
       fields[8]="calculated_only";
       fields[9]="";
-      fields[10]=IntegerToString(0);
-      fields[11]=IntegerToString(-1);
+      fields[10]=JollaCsvLongText(0);
+      fields[11]=JollaCsvLongText(-1);
       fields[12]="";
       fields[13]="";
       fields[14]="";
       fields[15]="";
-      fields[16]=IntegerToString(0);
+      fields[16]=JollaCsvLongText(0);
       fields[17]="";
-      fields[18]=IntegerToString(0);
+      fields[18]=JollaCsvLongText(0);
       fields[19]="missing";
    }
    else if(family=="ticks")
@@ -261,28 +261,28 @@ bool BuildTypedFields(const string family,string &fields[])
       ArrayResize(fields,25);
       fields[0]="XAUUSD";
       fields[1]="CSV_TYPED_RUN_001";
-      fields[2]=IntegerToString(707);
-      fields[3]=IntegerToString(BIG_POSITIVE);
+      fields[2]=JollaCsvLongText(707);
+      fields[3]=JollaCsvLongText(BIG_POSITIVE);
       fields[4]="2026.11.17 16:09:59";
-      fields[5]=IntegerToString(1794920000123);
+      fields[5]=JollaCsvLongText(1794920000123);
       fields[6]="2026.11.17 16:10:00";
       fields[7]="2026.11.17 16:10:01";
       fields[8]="2026.11.17 13:10:00";
       fields[9]="2026.11.17 19:10:00";
-      fields[10]=IntegerToString(10800);
-      fields[11]=IntegerToString(-1250);
+      fields[10]=JollaCsvLongText(10800);
+      fields[11]=JollaCsvLongText(-1250);
       fields[12]="fresh_quote_crosscheck";
-      fields[13]=IntegerToString(-1000);
-      fields[14]=IntegerToString(1030);
+      fields[13]=JollaCsvLongText(-1000);
+      fields[14]=JollaCsvLongText(1030);
       fields[15]="3856.17";
       fields[16]="3856.58";
       fields[17]="0.00";
-      fields[18]=IntegerToString(0);
+      fields[18]=JollaCsvLongText(0);
       fields[19]="0.00000000";
       fields[20]="VERIFIED";
-      fields[21]=IntegerToString(0);
-      fields[22]=IntegerToString(3);
-      fields[23]=IntegerToString(2);
+      fields[21]=JollaCsvLongText(0);
+      fields[22]=JollaCsvLongText(3);
+      fields[23]=JollaCsvLongText(2);
       fields[24]=BoolText(false);
    }
    else if(family=="bars")
@@ -295,9 +295,9 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[4]="3856.500";
       fields[5]="3854.500";
       fields[6]="3856.250";
-      fields[7]=IntegerToString(BIG_POSITIVE);
-      fields[8]=IntegerToString(0);
-      fields[9]=IntegerToString(35);
+      fields[7]=JollaCsvLongText(BIG_POSITIVE);
+      fields[8]=JollaCsvLongText(0);
+      fields[9]=JollaCsvLongText(35);
       fields[10]=BoolText(true);
       fields[11]=BoolText(false);
    }
@@ -313,9 +313,9 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[6]="3856.500";
       fields[7]="3855.250";
       fields[8]="3856.250";
-      fields[9]=IntegerToString(1234567890123);
-      fields[10]=IntegerToString(0);
-      fields[11]=IntegerToString(35);
+      fields[9]=JollaCsvLongText(1234567890123);
+      fields[10]=JollaCsvLongText(0);
+      fields[11]=JollaCsvLongText(35);
       fields[12]="forming_sample";
    }
    else
