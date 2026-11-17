@@ -132,18 +132,19 @@ def inspect_csv(path: Path) -> CsvInspection:
 
     for line_number, row in enumerate(rows, start=2):
         row_count += 1
-        if None in row or any(value is None for value in row.values()):
-            issues.append(f"malformed_csv_row:{line_number}")
-            continue
+        malformed_row = (
+            None in row or any(value is None for value in row.values())
+        )
 
         if path.name == "events.csv":
             for field in ("batch_sequence", "interval_start_msc", "interval_end_msc"):
                 value = row.get(field)
-                if value not in (None, ""):
-                    try:
-                        int(value)
-                    except (TypeError, ValueError):
-                        issues.append(f"invalid_event_integer:{field}:{line_number}")
+                if value not in (None, "") and optional_csv_int(value) is None:
+                    issues.append(f"invalid_event_integer:{field}:{line_number}")
+
+        if malformed_row:
+            issues.append(f"malformed_csv_row:{line_number}")
+            continue
 
         symbol = row.get("symbol")
         if symbol:
