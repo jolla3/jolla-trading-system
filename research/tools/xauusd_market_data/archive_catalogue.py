@@ -757,6 +757,35 @@ def persist_source_object_header_fingerprint(
     return False
 
 
+def assert_source_object_identity(
+    db: sqlite3.Connection,
+    *,
+    source_object_id_value: str,
+    run_id: str,
+    relative_path: str,
+    sha256: str,
+    original_size: int,
+    archive_path: str,
+    content_type: str,
+) -> None:
+    """Refuse to attach verified metadata to a conflicting catalogue identity."""
+    row = db.execute(
+        """
+        SELECT run_id, relative_path, sha256, original_size, archive_path, content_type
+        FROM source_objects WHERE source_object_id=?
+        """,
+        (source_object_id_value,),
+    ).fetchone()
+    expected = (
+        run_id, relative_path, sha256, original_size, archive_path, content_type
+    )
+    if row is None or tuple(row) != expected:
+        raise ArchiveObjectConflict(
+            f"source object identity conflict for {source_object_id_value}: "
+            f"stored={None if row is None else tuple(row)!r} expected={expected!r}"
+        )
+
+
 def commit_source_observation(
     db: sqlite3.Connection,
     plan: ObservationPlan,
@@ -778,6 +807,12 @@ def commit_source_observation(
         # Metadata-only reconciliation is permitted for unchanged bytes. The
         # caller must derive header_fp from the exact hash/size-verified archive.
         if header_fp is not None:
+            assert_source_object_identity(
+                db, source_object_id_value=soid, run_id=run_id,
+                relative_path=relative_path, sha256=observed_sha256,
+                original_size=observed_size, archive_path=archive_path,
+                content_type=content_type,
+            )
             persist_source_object_header_fingerprint(db, soid, header_fp)
         return soid
 
@@ -794,8 +829,14 @@ def commit_source_observation(
         ),
     )
     # INSERT OR IGNORE does not fill a NULL metadata field on an existing row.
-    # Enforce NULL-only backfill and refuse a conflicting non-NULL fingerprint.
+    # Verify the full object identity before attaching a derived fingerprint.
     if header_fp is not None:
+        assert_source_object_identity(
+            db, source_object_id_value=soid, run_id=run_id,
+            relative_path=relative_path, sha256=observed_sha256,
+            original_size=observed_size, archive_path=archive_path,
+            content_type=content_type,
+        )
         persist_source_object_header_fingerprint(db, soid, header_fp)
     db.execute(
         """
