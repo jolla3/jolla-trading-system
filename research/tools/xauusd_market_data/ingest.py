@@ -30,6 +30,7 @@ from archive_catalogue import (
     commit_source_observation,
     connect_catalogue,
     canonical_csv_row_json,
+    header_fingerprint,
     optional_csv_int,
     optional_csv_row_int,
     insert_event_occurrences_from_bytes,
@@ -905,7 +906,7 @@ def process_run(
                     )
                 source_object = db.execute(
                     """
-                    SELECT archive_path, sha256, original_size
+                    SELECT archive_path, sha256, original_size, header_fingerprint
                     FROM source_objects WHERE source_object_id=?
                     """,
                     (soid,),
@@ -914,14 +915,21 @@ def process_run(
                     raise ArchiveObjectConflict(
                         f"unchanged source object is missing from catalogue: {soid}"
                     )
-                stored_archive_path, stored_sha256, stored_size = source_object
+                stored_archive_path, stored_sha256, stored_size, stored_header_fp = source_object
                 if stored_sha256 != digest or stored_size != original_size:
                     raise ArchiveObjectConflict(
                         f"unchanged source object metadata conflicts with observed bytes: {soid}"
                     )
-                archived_data, header_fp = read_verified_archived_csv(
-                    archive_root, stored_archive_path, digest, original_size
-                )
+                if stored_header_fp is None:
+                    # Historical NULL: verify the immutable gzip before backfilling.
+                    _archived_data, header_fp = read_verified_archived_csv(
+                        archive_root, stored_archive_path, digest, original_size
+                    )
+                else:
+                    # The source hash equals the registered immutable object hash;
+                    # compare its parsed header without decompressing the archive
+                    # on every ordinary unchanged rescan.
+                    header_fp = header_fingerprint(inspection.headers)
                 soid = commit_source_observation(
                     db, plan, run_id=run_id, relative_path=str(relative),
                     observed_sha256=digest, observed_size=original_size,
@@ -951,9 +959,18 @@ def process_run(
                     raise ArchiveObjectConflict(
                         f"existing chunk size conflicts with source: {run_id}/{relative}"
                     )
-                _archived_data, header_fp = read_verified_archived_csv(
-                    archive_root, stored_archive_path, digest, original_size
-                )
+                existing_source_object = None
+                if plan.source_object_id:
+                    existing_source_object = db.execute(
+                        "SELECT header_fingerprint FROM source_objects WHERE source_object_id=?",
+                        (plan.source_object_id,),
+                    ).fetchone()
+                if existing_source_object is not None and existing_source_object[0] is not None:
+                    header_fp = header_fingerprint(inspection.headers)
+                else:
+                    _archived_data, header_fp = read_verified_archived_csv(
+                        archive_root, stored_archive_path, digest, original_size
+                    )
                 soid = commit_source_observation(
                     db, plan, run_id=run_id, relative_path=str(relative),
                     observed_sha256=digest, observed_size=original_size,
