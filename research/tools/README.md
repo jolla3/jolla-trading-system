@@ -233,7 +233,7 @@ The audit requires an existing catalogue database/schema and published directory
 
 A published JSON file is an identity anchor only after stable-file, strict JSON, schema, exact filename/embedded ID and LIVE / HFM / HFMarketsKE-Live2 / XAUUSD checks. A canonical `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` orphan is recoverable only after the decompressed digest matches its filename and the embedded packet identity/schema pass. The gzip path alone is insufficient. Unidentifiable/corrupt gzip orphans remain findings. Existing catalogue-only rows also have their archived JSON/schema/embedded identity validated. The tool never fabricates `run_id`.
 
-**Current authored test inventory:** 33 methods in `tests/test_snapshot_reconciliation.py`. Host execution is pending; these are not pass claims.
+**Current authored test inventory:** 34 methods in `tests/test_snapshot_reconciliation.py`. Host execution is pending; these are not pass claims.
 
 Run these commands on the pinned host environment:
 

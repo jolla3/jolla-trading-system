@@ -1397,7 +1397,7 @@ The current publisher does not supply a collector `run_id` to `archive_published
 
 ### Audit and explicit apply protocol
 
-The separate `research/tools/xauusd_market_data/snapshot_reconciliation.py` implementation draft keeps recovery out of normal publishing. It has 33 authored regression test methods; host acceptance is pending:
+The separate `research/tools/xauusd_market_data/snapshot_reconciliation.py` implementation draft keeps recovery out of normal publishing. It has 34 authored regression test methods; host acceptance is pending:
 
 - Default operation is read-only audit. It requires an existing `published_dir` and existing `archive_root/index.sqlite3`; it must not create directories, databases, migrations, or reports. It shares the publisher's `.snapshot-publisher.lock` file, which may be created in the published directory if absent. No SQLite database bytes, archive objects or published JSON payload bytes are modified by audit.
 - Use a bounded published-file scan and a single short SQLite `mode=ro` / `query_only` metadata snapshot. Materialize the relevant `snapshot_objects` rows and close the read transaction before gzip verification. Do not call `connect_catalogue` for audit: it creates schema, applies migrations and changes journal settings.
@@ -1423,4 +1423,4 @@ Use disposable published directories, archive roots and temporary SQLite catalog
 - **What is overkill:** a second registry, background service, new schema migration, cross-database transaction, or a general workflow engine. The existing `snapshot_objects` table and `archive_published_snapshot` API remain the identity and repair authority.
 - **What was missing:** a deterministic coverage report, an explicit distinction between canonical content-identifiable snapshot orphans and anonymous gzip files, and a separate opt-in apply boundary.
 
-Implementation draft is committed with 33 authored tests in `tests/test_snapshot_reconciliation.py`. Host execution remains pending; no pass count is claimed. Use the focused module, publisher regression module and full suite before using this tool on real data. This design authorizes only the audit/reconciliation tool and disposable tests. It does not authorize normalized fact loading or production database creation.
+Implementation draft is committed with 34 authored tests in `tests/test_snapshot_reconciliation.py`. Host execution remains pending; no pass count is claimed. Use the focused module, publisher regression module and full suite before using this tool on real data. This design authorizes only the audit/reconciliation tool and disposable tests. It does not authorize normalized fact loading or production database creation.
