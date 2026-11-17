@@ -1432,4 +1432,6 @@ The separate `JollaXauusdSnapshotExporter.mq5` source has one `FileWriteString()
 
 The measured binary-writer overhead is 37.9 ms per 20,000 rows on average. The collector currently requests a 500 ms timer and caps each CopyTicks poll at 20,000 rows; if a poll reaches that cap, the measured additional time is about 7.6% of one timer interval. This is a bounded benchmark comparison, not evidence that every poll reaches the cap. Validate representative batch sizes/cadence before deciding whether batch buffering or another optimization is justified.
 
+The per-schema/append test artifacts are now drafted at `research/tools/mt5/tests/CsvSchemaAppendAcceptanceService.mq5` and `research/tools/mt5/tests/verify_csv_schema_append_output.py`. The Service uses a unique `FILE_COMMON` subdirectory, the production-equivalent binary append flags and close/reopen/seek-to-end writes; the verifier checks all ten exact schema headers and two rows per schema, plus a legacy `FILE_CSV` prefix followed by a binary-appended quoted row. These new artifacts have not yet been compiled or executed in MetaTrader. They are test-only; production collector code remains unchanged.
+
 This audit is source inspection only. No collector source was changed, compiled, attached or restarted.
