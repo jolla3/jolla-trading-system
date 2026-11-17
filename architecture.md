@@ -1805,10 +1805,9 @@ The change is not accepted until the MQL5 harness compiles and executes, the Pyt
 
 ### Required order
 
-1. Finish the docs contract and challenge the shared serializer design before implementation.
-2. Add the isolated MQL5 serializer harness and shared helper; do not integrate it into the active collector yet.
-3. Compile/run the harness in an isolated terminal and verify the output with Python `csv.reader`.
-4. Audit and test every collector CSV writer call site; then review any production integration separately.
+1. The docs contract and plan challenge are recorded. Draft artifacts are present at `research/tools/mt5/JollaCsvWriter.mqh`, `research/tools/mt5/tests/CsvSerializerAcceptance.mq5` and `research/tools/mt5/tests/verify_csv_serializer_output.py`; they are not wired into the collector.
+2. Compile/run the harness in an isolated terminal/profile and verify all three output files with the Python verifier. Record the 20,000-row binary-versus-legacy timing and size comparison.
+3. Audit and test every collector CSV writer call site; then review any production integration separately.
 5. Keep the two tick-quality windows degraded and finish the separate header-fingerprint metadata repair/test gate.
 6. Continue with typed source-family admission and transactional DuckDB facts only after those gates.
 
