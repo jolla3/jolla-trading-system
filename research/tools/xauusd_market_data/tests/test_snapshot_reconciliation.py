@@ -424,7 +424,7 @@ class SnapshotReconciliationTests(unittest.TestCase):
             "ARCHIVE_CORRUPT_BLOCKED",
         )
         self.assertIn(
-            "ARCHIVE_PATH_UNSAFE",
+            "unsafe/unavailable catalogue archive path",
             report["snapshot_id_evaluations"][0]["reason"],
         )
         self.assertEqual(self.row_count(), 1)
