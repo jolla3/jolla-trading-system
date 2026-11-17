@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained; the latest delivery position is recorded in Sections 17.7–17.10. The active milestone remains the read-only HFM LIVE XAUUSD research data foundation. SQLite archive-catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source-revision admission/quarantine and the read-only SQLite catalogue snapshot adapter are implemented and host-verified. Full LIVE snapshot coverage/reconciliation and the remaining collector/normalizer acceptance gates still block normalized ingestion. The broader AI trading system and its later authorization stages remain the intended destination.  
+**Status:** Long-term product destination retained; the latest delivery position is recorded in Sections 17.7–17.11. The active milestone remains the read-only HFM LIVE XAUUSD research data foundation. SQLite archive-catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source-revision admission/quarantine, the read-only SQLite catalogue snapshot adapter and the snapshot catalogue reconciliation tool are implemented and host-verified. The real LIVE snapshot coverage audit, exporter/collector coexistence, MetaEditor verification and source-record/normalizer gates remain open. The broader AI trading system and its later authorization stages remain the intended destination.  
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -940,9 +940,9 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
 The committed test modules contain 27 catalogue-adapter tests and 28 admission-state tests. The full research suite contains 172 tests at the accepted commit. Preserve terminal-only test output, disable bytecode/cache artifacts, and verify the worktree remains clean.
 
 
-## 17.11 Snapshot catalogue coverage and identity-aware reconciliation — implementation draft (host acceptance pending, 2026-11-17)
+## 17.11 Snapshot catalogue coverage and identity-aware reconciliation — implemented and host-accepted (2026-11-17)
 
-The read-only SQLite/archive adapter and admission state contract are host-accepted (§17.10). The separate reconciliation implementation draft is committed at `snapshot_reconciliation.py` with 34 authored regression tests; host execution is pending. The blocker remains proving that every published LIVE snapshot intended for research has a catalogue identity and verified immutable gzip object. The publisher's `--archive-root` remains optional, and JSON publication, gzip publication, catalogue insertion and SQLite commit are separate durability steps.
+The read-only SQLite/archive adapter and admission state contract are host-accepted (§17.10). The separate `snapshot_reconciliation.py` audit/apply tool is implemented and host-accepted against disposable fixtures. The remaining blocker is proving that every actual published LIVE snapshot intended for research has a catalogue identity and verified immutable gzip object. The publisher's `--archive-root` remains optional, and JSON publication, gzip publication, catalogue insertion and SQLite commit remain separate durability steps.
 
 ### Product requirement
 
@@ -968,4 +968,19 @@ Tests must cover missing rows, matching rows, missing/corrupt archives, crash wi
 - **What is overkill:** a second registry, background service, schema migration, distributed lock or cross-database transaction. Existing `snapshot_objects` and `archive_published_snapshot` remain authoritative.
 - **What was missing:** coverage reporting and a proof-based distinction between recoverable canonical snapshot archives and anonymous/corrupt gzip orphans.
 
-Implementation draft: `research/tools/xauusd_market_data/snapshot_reconciliation.py`; 34 test methods are authored in `tests/test_snapshot_reconciliation.py`, but host execution is pending. This section authorizes only further hardening and disposable fixture tests until host acceptance. The normalized fact loader, production database and active MT5 runtime remain outside scope.
+`research/tools/xauusd_market_data/snapshot_reconciliation.py` is implemented and host-accepted against disposable fixtures. The full acceptance evidence is recorded below. This closes the tool-implementation gate only; the real-data coverage audit is still pending. The normalized fact loader, production database and active MT5 runtime remain outside scope.
+
+### Host acceptance evidence
+
+Host acceptance on 2026-11-17 at commit `444cbf1241fb33eae35d05227eb36d21c205885f` on `work/xauusd-snapshot-exporter-20261116`:
+
+- Host environment: Python 3.14.4 and DuckDB 2.0.0.
+- Snapshot reconciliation: **34/34 passed**.
+- Snapshot publisher regression: **18/18 passed**.
+- Full research suite: **206/206 passed**.
+- Command exit code: **0**; local HEAD matched the remote branch head and the final worktree was clean.
+- The run emitted two non-failing `ResourceWarning` diagnostics from existing gzip fixture writers in `test_archive_catalogue.py`. Both affected tests passed; fixture file-handle cleanup remains separate follow-up work.
+- The 34 reconciliation test methods have unique names and all 34 were discovered and executed. A duplicate method name had previously shadowed one test; it was renamed before this accepted run.
+
+This accepts the reconciliation implementation against disposable fixtures, including read-only audit behavior, strict packet identity, archive verification/recovery, explicit apply safeguards and per-item failure isolation. It does **not** establish coverage of the actual published LIVE directory, authorize applying repairs to the real catalogue, implement normalized tick facts, or authorize production `research.duckdb`. The active MT5 collector/runtime was not changed.
+

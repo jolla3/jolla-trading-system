@@ -225,7 +225,7 @@ Host acceptance at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc7`: **27/27** 
 
 The `--archive-root` flag remains optional for backward compatibility. Every LIVE snapshot intended for normalized research must use it and pass a catalogue-coverage audit. The snapshot retry implementation verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. The JSON publish, gzip archive and SQLite registration remain separate durability steps; unindexed published JSON still requires identity-aware reconciliation.
 
-### Snapshot coverage/reconciliation — implementation draft (host acceptance pending)
+### Snapshot coverage/reconciliation — implemented and host-accepted; real-data audit pending
 
 Implemented draft: `xauusd_market_data/snapshot_reconciliation.py`. A separate read-only audit is the default; explicit `--apply` registers only identities proven from exact validated bytes. It shares the publisher's `.snapshot-publisher.lock` file. That coordination file may be created in the published directory when absent; audit does not change SQLite database bytes, archive objects or published JSON payloads.
 
@@ -233,7 +233,7 @@ The audit requires an existing catalogue database/schema and published directory
 
 A published JSON file is an identity anchor only after stable-file, strict JSON, schema, exact filename/embedded ID and LIVE / HFM / HFMarketsKE-Live2 / XAUUSD checks. A canonical `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` orphan is recoverable only after the decompressed digest matches its filename and the embedded packet identity/schema pass. The gzip path alone is insufficient. Unidentifiable/corrupt gzip orphans remain findings. Existing catalogue-only rows also have their archived JSON/schema/embedded identity validated. The tool never fabricates `run_id`.
 
-**Current authored test inventory:** 34 methods in `tests/test_snapshot_reconciliation.py`. Host execution is pending; these are not pass claims.
+**Host acceptance (2026-11-17, commit `444cbf1241fb33eae35d05227eb36d21c205885f`):** snapshot reconciliation **34/34 passed**; publisher regression **18/18 passed**; full research suite **206/206 passed**. Host environment: Python 3.14.4 / DuckDB 2.0.0. Exit code 0 and clean worktree at the exact remote branch head. All 34 uniquely named reconciliation test methods were discovered and executed. Two non-failing `ResourceWarning` diagnostics came from existing gzip fixture writers in `test_archive_catalogue.py`; both tests passed. This accepts the implementation against disposable fixtures only, not the actual LIVE directory's coverage.
 
 Run these commands on the pinned host environment:
 
@@ -258,7 +258,7 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
   -p 'test_*.py' -v
 ```
 
-Publisher regression tests and the full suite must pass before using the tool against the real published directory. CLI audit example:
+The focused reconciliation, publisher regression and full research suites have passed on the host. The next step is the default read-only CLI audit against the real published directory and existing archive catalogue. Review the complete report before considering repair. CLI audit example:
 
 ```bash
 "$PY" -B research/tools/xauusd_market_data/snapshot_reconciliation.py \
@@ -274,7 +274,7 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Required gates before implementation
 
-Host-accept the snapshot reconciliation audit/apply tool; complete exporter/collector coexistence and source-default host verification with a clean MetaEditor compile; measure gzip/ordinality processing cost and prove source record numbering. Source admission and the read-only catalogue snapshot adapter are already host-accepted. Only after the remaining gates implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and separately preserved.
+Run and review the real-data snapshot coverage audit; complete exporter/collector coexistence and source-default host verification with a clean MetaEditor compile; measure gzip/ordinality processing cost and prove source record numbering. Source admission, the read-only catalogue snapshot adapter and snapshot reconciliation tool are already host-accepted against disposable fixtures. Only after the remaining gates implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and separately preserved.
 
 ## One-symbol XAUUSD snapshot exporter
 

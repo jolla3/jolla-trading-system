@@ -1376,7 +1376,7 @@ Host acceptance on 2026-11-17 at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc
 This accepts the adapter and admission state contract against disposable SQLite/archive/DuckDB fixtures. It does not prove coverage/reconciliation of every real LIVE snapshot, implement or validate normalized fact loading, create production `research.duckdb`, or authorize changes to the active MT5 collector/runtime.
 
 
-## 16.8.10 Snapshot catalogue coverage and identity-aware reconciliation — implementation draft (host acceptance pending, 2026-11-17)
+## 16.8.10 Snapshot catalogue coverage and identity-aware reconciliation — implemented and host-accepted (2026-11-17)
 
 ### Problem and authority
 
@@ -1397,7 +1397,7 @@ The current publisher does not supply a collector `run_id` to `archive_published
 
 ### Audit and explicit apply protocol
 
-The separate `research/tools/xauusd_market_data/snapshot_reconciliation.py` implementation draft keeps recovery out of normal publishing. It has 34 authored regression test methods; host acceptance is pending:
+The separate `research/tools/xauusd_market_data/snapshot_reconciliation.py` audit/apply tool keeps recovery out of normal publishing. It has 34 uniquely named regression tests, all host-accepted against disposable fixtures:
 
 - Default operation is read-only audit. It requires an existing `published_dir` and existing `archive_root/index.sqlite3`; it must not create directories, databases, migrations, or reports. It shares the publisher's `.snapshot-publisher.lock` file, which may be created in the published directory if absent. No SQLite database bytes, archive objects or published JSON payload bytes are modified by audit.
 - Use a bounded published-file scan and a single short SQLite `mode=ro` / `query_only` metadata snapshot. Materialize the relevant `snapshot_objects` rows and close the read transaction before gzip verification. Do not call `connect_catalogue` for audit: it creates schema, applies migrations and changes journal settings.
@@ -1423,4 +1423,19 @@ Use disposable published directories, archive roots and temporary SQLite catalog
 - **What is overkill:** a second registry, background service, new schema migration, cross-database transaction, or a general workflow engine. The existing `snapshot_objects` table and `archive_published_snapshot` API remain the identity and repair authority.
 - **What was missing:** a deterministic coverage report, an explicit distinction between canonical content-identifiable snapshot orphans and anonymous gzip files, and a separate opt-in apply boundary.
 
-Implementation draft is committed with 34 authored tests in `tests/test_snapshot_reconciliation.py`. Host execution remains pending; no pass count is claimed. Use the focused module, publisher regression module and full suite before using this tool on real data. This design authorizes only the audit/reconciliation tool and disposable tests. It does not authorize normalized fact loading or production database creation.
+`snapshot_reconciliation.py` and its 34-test fixture suite are implemented and host-accepted. The exact host results and acceptance boundary are recorded below. The next action is a separately reviewed read-only audit of the actual published directory and existing archive catalogue. Do not use `--apply` until the complete audit report has been reviewed and the specific repairs justified. This acceptance does not authorize normalized fact loading or production database creation.
+
+### Host acceptance evidence
+
+Host acceptance on 2026-11-17 at commit `444cbf1241fb33eae35d05227eb36d21c205885f` on `work/xauusd-snapshot-exporter-20261116`:
+
+- Host environment: Python 3.14.4 and DuckDB 2.0.0.
+- Snapshot reconciliation: **34/34 passed**.
+- Snapshot publisher regression: **18/18 passed**.
+- Full research suite: **206/206 passed**.
+- Command exit code: **0**; local HEAD matched the remote branch head and the final worktree was clean.
+- The run emitted two non-failing `ResourceWarning` diagnostics from existing gzip fixture writers in `test_archive_catalogue.py`. Both affected tests passed; fixture file-handle cleanup remains separate follow-up work.
+- The 34 reconciliation test methods have unique names and all 34 were discovered and executed. A duplicate method name had previously shadowed one test; it was renamed before this accepted run.
+
+This accepts the reconciliation implementation against disposable fixtures, including read-only audit behavior, strict packet identity, archive verification/recovery, explicit apply safeguards and per-item failure isolation. It does **not** establish coverage of the actual published LIVE directory, authorize applying repairs to the real catalogue, implement normalized tick facts, or authorize production `research.duckdb`. The active MT5 collector/runtime was not changed.
+

@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source admission/quarantine and the read-only SQLite catalogue adapter are implemented and host-verified. At commit `8006f6f`, the host passed 27/27 adapter tests, 28/28 source-admission tests and 172/172 full research tests. The normalized fact loader is not implemented or implementation-ready; snapshot coverage/reconciliation and other upstream gates remain open. Future execution remains separately gated.  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source admission/quarantine, the read-only SQLite catalogue adapter and snapshot catalogue reconciliation are implemented and host-verified. At `444cbf1`, the host passed 34/34 reconciliation tests, 18/18 publisher regression tests and 206/206 full research tests. The actual LIVE snapshot coverage audit, exporter/collector coexistence, MetaEditor verification and source-record semantics remain open; the normalized fact loader is not implemented or implementation-ready. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -249,7 +249,7 @@ Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **1
 
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. `chunks.validation_status='valid'` can describe a structurally valid file whose revision is unsafe to append.
 2. **Admission and catalogue verification are implemented, but the real fact loader is not.** `source_admission.py` persists quarantine, checkpoints and source epochs; `catalogue_snapshot.py` produces a verified one-path snapshot from SQLite metadata and immutable archives. They remain separate from `ingest.py` and no production fact writer is connected. The tested fact-writer callback proves transaction atomicity only with synthetic rows. See `architecture.md` §16.8.8–§16.8.9 and detailed research design §11.9–§11.10.
-3. **Snapshot catalogue coverage is not yet host-accepted.** A separate `snapshot_reconciliation.py` implementation draft and 34 authored regression tests now exist. It audits published JSON, catalogue rows and content-identifiable canonical gzip orphans. Host execution is pending; until accepted, no whole-directory LIVE coverage claim is valid.
+3. **The snapshot reconciliation tool is host-accepted; real-data coverage is not.** `snapshot_reconciliation.py` passed 34/34 focused tests, 18/18 publisher regression tests and the 206/206 full suite at `444cbf1`. It audits published JSON, catalogue rows and content-identifiable canonical gzip orphans. A read-only audit against the actual published LIVE directory and existing catalogue is still required before any whole-directory coverage claim or repair.
 4. **Gzip suffix cost and source-record numbering remain unproven.** DuckDB 2.0.0 may parse/decompress a full gzip object despite logical ordinality filtering; BOM, LF/CRLF, quoted fields, blank lines and terminal-newline semantics still require measured validation.
 
 ### Normative source admission rules
@@ -275,7 +275,7 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Remaining gates
 
-1. Host-accept the read-only snapshot catalogue coverage audit and explicit identity-aware reconciliation tool in `architecture.md` §16.8.10. The draft has 34 authored tests. Distinguish validated published JSON, recoverable canonical gzip orphans and unidentifiable/corrupt gzip orphans.
+1. Run and review the read-only snapshot catalogue coverage audit against the real published LIVE directory and existing archive catalogue. Distinguish validated published JSON, recoverable canonical gzip orphans and unidentifiable/corrupt gzip orphans. Do not use `--apply` until findings have been reviewed.
 2. Complete exporter/collector coexistence using a recorded baseline and exporter-enabled window across multiple M15 boundaries; do not disturb the active collector.
 3. Complete a clean MetaEditor compile for the intended exporter build without installing it over or changing the active collector/runtime.
 4. Measure DuckDB 2.0.0 gzip/ordinality decompression and parsing cost, and prove CSV source-record numbering for BOM, LF/CRLF, blank-line, quoted-field and malformed-record cases.
@@ -283,4 +283,4 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Next XAUUSD research gate: close snapshot-coverage and source-record contracts
 
-The adapter/state boundary is host-accepted at commit `8006f6f`: **27/27** catalogue-adapter tests, **28/28** source-admission tests and **172/172** full research tests passed with exit code 0 and a clean worktree. The next gate is not another adapter rewrite. It is publisher-to-catalogue coverage/reconciliation, exporter/collector coexistence and MetaEditor verification, plus a measured decision on gzip/ordinality and source-record semantics. Only then should normalized facts and a production loader be implemented. No production `research.duckdb` is authorized.
+The adapter/state boundary remains host-accepted at `8006f6f`. Snapshot reconciliation is now host-accepted at `444cbf1`: **34/34** reconciliation tests, **18/18** publisher tests and **206/206** full research tests passed with exit code 0 and a clean worktree on Python 3.14.4 / DuckDB 2.0.0. The next gate is a read-only audit of the actual published LIVE directory and catalogue, followed by exporter/collector coexistence and MetaEditor verification, plus measured gzip/ordinality and source-record semantics. Only after those gates should normalized facts and a production loader be implemented. No production `research.duckdb` is authorized.
