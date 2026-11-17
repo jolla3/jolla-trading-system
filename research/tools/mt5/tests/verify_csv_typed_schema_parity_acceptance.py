@@ -237,6 +237,8 @@ def main() -> int:
         fail(f"test_directory_missing_or_symlink path={test_dir}")
 
     expected = expected_names()
+    if len(expected) != 26:
+        fail(f"internal_expected_file_count expected=26 actual={len(expected)}")
     actual = {entry.name for entry in test_dir.iterdir()}
     if actual != expected:
         fail(
