@@ -198,6 +198,38 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def canonical_csv_row_json(row: dict[Any, Any]) -> str:
+    """Serialize a DictReader row deterministically, retaining surplus fields.
+
+    Well-formed rows keep the exact historical JSON representation. csv.DictReader
+    stores values beyond the header under a None key; move those values under a
+    collision-safe string key so mixed None/string keys never reach json sorting.
+    """
+    normalized: dict[str, Any] = {}
+    for key, value in row.items():
+        if key is None:
+            continue
+        normalized[key if isinstance(key, str) else str(key)] = value
+
+    if None in row:
+        extra_key = "__csv_extra_fields__"
+        while extra_key in normalized:
+            extra_key = "_" + extra_key
+        normalized[extra_key] = row[None]
+
+    return json.dumps(normalized, sort_keys=True, ensure_ascii=False)
+
+
+def optional_csv_int(value: Any) -> int | None:
+    """Parse an optional integer CSV field without aborting raw evidence ingestion."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def source_object_id(run_id: str, relative_path: str, sha256: str) -> str:
     return hashlib.sha256(f"{run_id}\0{relative_path}\0{sha256}".encode("utf-8")).hexdigest()
 
@@ -820,7 +852,7 @@ def insert_event_occurrences_from_bytes(
         if idx < minimum_new_record_number:
             continue
         fingerprint = hashlib.sha256(
-            json.dumps(row, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            canonical_csv_row_json(row).encode("utf-8")
         ).hexdigest()
         existing = db.execute(
             """
@@ -871,9 +903,9 @@ def insert_event_occurrences_from_bytes(
                 row.get("capture_server_time_calculated"),
                 row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
-                int(row["batch_sequence"]) if row.get("batch_sequence") else None,
-                int(row["interval_start_msc"]) if row.get("interval_start_msc") else None,
-                int(row["interval_end_msc"]) if row.get("interval_end_msc") else None,
+                optional_csv_int(row.get("batch_sequence")),
+                optional_csv_int(row.get("interval_start_msc")),
+                optional_csv_int(row.get("interval_end_msc")),
                 utc_now(),
             ),
         )
