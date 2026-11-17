@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture
 
-**Status:** Proposed target architecture; not implementation-ready until Gate 0 and the applicable architecture/data gates are accepted. Current XAUUSD research evidence and the next data gate are recorded in §16.8.15. The 271-object raw archive and ten published LIVE snapshots passed read-only integrity/catalogue verification; the header-fingerprint metadata omission, exact-HEAD host acceptance, semantic source admission and typed normalization remain open. No production normalized fact loader or analytical toolkit is implemented.  
+**Status:** The long-term account-scoped AI trader architecture remains the target; implementation and authorization are staged behind research/data gates. Current XAUUSD evidence and the next engineering gate are recorded in §16.8.17. The 271-object LIVE archive and ten published LIVE snapshots passed integrity/catalogue verification. The 271 missing source-object header fingerprints have been repaired and independently recomputed from immutable archive bytes. Pinned-host acceptance at code commit `83104134d4494dddd2afd34b0a06c6fa2190c260` passed all 237 research tests. Semantic source admission remains a separate gate from structural parsing; logical CSV source-record semantics, complete typed source-family adapters and the transactional normalized fact loader remain unfinished. No production normalized fact store or analytical toolkit has been created.
 **Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
@@ -2108,3 +2108,43 @@ Failure cases explicitly covered: missing or corrupt gzip/CRC, hash/size mismatc
 #### Implementation staged for host acceptance
 
 The verified archive reader and identity-safe NULL-only metadata setter are implemented. process_run() now supplies the header fingerprint for new objects and revisions, fills legacy NULL metadata on unchanged observations only after archive verification, and supports existing-chunk recovery. Populated unchanged objects avoid repeat gzip decompression; their stored fingerprint is compared with the parsed header from the same observed SHA-256 content. The standalone backfill CLI is read-only by default, exact-scope, atomic under BEGIN IMMEDIATE, conflict-sensitive, and independently verifies after apply. Tests cover the ingestion transitions, dry-run, apply/idempotence, corrupt/missing/mismatched archives, path escapes, scope mismatch and transaction rollback. **Pinned-host focused and full suite acceptance remains pending. No production catalogue has been modified.**
+
+
+## 16.8.17 Header-fingerprint metadata repair accepted (2026-11-17)
+
+This section supersedes the pending host-acceptance and pending real-catalogue repair statements in §16.8.16. It closes one SQLite metadata defect only; it does not change the normalized-store architecture or authorization boundaries.
+
+### Implementation and pinned-host acceptance
+
+The code under test was feature-branch commit `83104134d4494dddd2afd34b0a06c6fa2190c260`. On the pinned host (Python 3.14.4 / DuckDB 2.0.0), the operator reported 6/6 collector source-contract tests, 13/13 header-backfill tests and **237/237 tests in the complete research suite**. The final code worktree was clean. Non-failing ResourceWarnings from existing test fixture/database cleanup were emitted and remain separate cleanup work.
+
+### Catalogue repair evidence
+
+The LIVE / HFMarketsKE-Live2 read-only preflight independently verified every selected gzip object and derived its ordered CSV header fingerprint:
+
+- 271 source objects; 271 archive objects verified to EOF/CRC and matched on decompressed size and SHA-256.
+- 271 fingerprints missing; zero existing matching values; zero conflicts or verification errors.
+- Dry-run confirmed `catalogue_unchanged=true`.
+
+Before mutation, SQLite's online backup was written to:
+
+`$HOME/jolla-market-research/backups/index.sqlite3.before-header-fingerprint-backfill-20261117T165047Z.sqlite3`
+
+The backup integrity check passed, and its source-object/null-fingerprint counts were 271/271.
+
+The explicit `BEGIN IMMEDIATE` apply updated only NULL metadata fields. The command reported `updated=271 already_correct=0`. A fresh post-apply scan and a separate `--verify-only` invocation each independently recomputed all 271 fingerprints and passed. Final result: zero missing, zero mismatches and zero verification errors.
+
+### Invariants preserved
+
+- Immutable archive bytes remain the source of truth; original CSV and gzip objects were not rewritten.
+- No source-path observation, path-head, chunk, run assessment or snapshot identity was changed by the repair.
+- The scope was exactly LIVE / HFMarketsKE-Live2.
+- The active MT5 collector, Common Files and terminal configuration were not touched.
+- No production `research.duckdb`, normalized facts, Qwen runner or broker command path was created.
+- Existing malformed-event and degraded tick-window findings remain visible and are not converted into verified continuity.
+
+### Next gate: CSV logical-record semantics and DuckDB gzip/ordinality
+
+Before a production fact writer is implemented, prove the parser's one-based logical data-record ordinal after the header for UTF-8 BOM, LF, CRLF, blank records, quoted commas, quoted multiline fields, malformed field widths and final-newline/no-final-newline cases. Retain physical line positions only as diagnostics. On the pinned DuckDB 2.0.0 runtime, measure gzip full-object parsing with ordinal filtering and compare only safe alternatives whose source-record mapping is proven. Logical suffix selection must not be described as physical suffix-only I/O without measurement.
+
+Then finish typed source-family adapters, retaining family-specific schema and quality rules, and integrate the existing admission state machine with a fact-writer callback so facts, occurrence quality, admission events and accepted checkpoints share one DuckDB transaction. Production database creation remains a separate approval gate after tests, recovery cases and multi-run behaviour pass. HFM LIVE / HFMarketsKE-Live2 / XAUUSD remains the only active research input; XAUUSD247/Gold247 stays excluded. Collector runtime and broker execution authority remain unchanged.
