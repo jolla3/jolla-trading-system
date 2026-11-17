@@ -1837,4 +1837,39 @@ The isolated terminal's Experts log also reported `automated trading is enabled`
 
 Acceptance proves the helper and its test harness round-trip for the specified vectors and benchmark schema only. It does **not** prove the production collector has been migrated, that every production schema has a test, or that the current active collector is safe to recompile. The live collector source and runtime remain unchanged.
 
+### Production collector CSV writer audit (2026-11-17)
+
+The complete `JollaGoldReadOnlyCollector.mq5` source was inspected. It contains **21 `FileWrite()` invocations**: 10 fixed header writes and 11 data-row writes. The data rows span 10 output families, with `sessions.csv` having separate quote-session and trade-session row writes.
+
+All CSV call sites use the shared `OpenAppendCsv()`, which currently opens `FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON|FILE_SHARE_READ`, with comma delimiter and `CP_UTF8`, then seeks to end. A production migration must preserve the Common Files location, shared-read behavior, append semantics and existing bytes while changing serialization to explicit binary UTF-8. It must not truncate, rewrite or re-ingest old files.
+
+| Output family | Dynamic string fields in data rows | Main exposure |
+|---|---|---|
+| `events.csv` | `code`, `symbol`, `detail`, `g_run_id`, `clock_quality` | Arbitrary event detail; the observed comma defect |
+| `tick_poll_metrics.csv` | `g_run_id`, `symbol`, `api_status`, `boundary_status`, `outcome` | Status fields and run/symbol identifiers |
+| `manifest.csv` | `key`, `value` | Generic metadata values |
+| `clock_samples.csv` | `clock_quality` | Controlled quality label |
+| `symbols.csv` | `reason`, `symbol`, broker description/path/currencies, enum strings | Broker-provided metadata may contain CSV-special characters |
+| `sessions.csv` | `symbol`, day enum string | Symbol and enum text |
+| `quote_snapshots.csv` | `symbol`, `clock_quality`, status/time strings | Symbol and status text |
+| `ticks_*.csv` | `symbol`, `g_run_id`, `clock_quality`, `boundary_status`, `copy_error` | Per-tick row; highest-volume path |
+| `bars_*.csv` | `symbol`, timeframe string | Dynamic instrument/timeframe identifiers |
+| `forming_bars.csv` | `symbol`, timeframe string, status | Dynamic identifiers and status |
+
+Even controlled labels should be passed through the same encoder. All fixed headers should also use the shared row writer so every file has one explicit UTF-8/CRLF contract.
+
+The separate `JollaXauusdSnapshotExporter.mq5` source has one `FileWriteString()` call for its JSON payload. It is not a CSV writer and is outside this migration; its JSON escaping is a separate contract. The read-only collector itself has no `FileWriteString()` or `FileWriteArray()` call today.
+
+#### Required production migration and missing tests
+
+1. Change the common CSV open helper to binary mode while preserving `FILE_COMMON`, `FILE_SHARE_READ`, read/write access and seek-to-end append behavior. Keep a separate, explicit helper name or contract so a future caller cannot accidentally combine manual CSV serialization with `FILE_CSV`.
+2. Convert all 10 headers and all 11 data-row writes. Convert each value to its existing canonical text form before passing the string array; explicitly preserve integers, booleans, empty strings, timestamps, price precision, enum spelling and leading zeros.
+3. Add per-schema tests for exact header width, data-row width and string round-trip, especially arbitrary fields in events, manifest and symbol metadata, plus the high-volume tick schema.
+4. Add close/reopen/append tests and an existing-file compatibility fixture. The current harness exercises multiple rows on one open binary handle but does not yet prove the production `FILE_COMMON` append path or migration behavior with already existing files.
+5. Keep all historical files immutable. Do not run the integration against the active collector's Common Files folder. Compile and exercise a separate isolated build/test copy before any production integration review.
+
+The measured binary-writer overhead is 37.9 ms per 20,000 rows on average. The collector currently requests a 500 ms timer and caps each CopyTicks poll at 20,000 rows; if a poll reaches that cap, the measured additional time is about 7.6% of one timer interval. This is a bounded benchmark comparison, not evidence that every poll reaches the cap. Validate representative batch sizes/cadence before deciding whether batch buffering or another optimization is justified.
+
+This audit is source inspection only. No collector source was changed, compiled, attached or restarted.
+
 No active collector/runtime change, terminal restart, source rewrite, trading path or production `research.duckdb` is authorized here.
