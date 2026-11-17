@@ -160,8 +160,9 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
         data_a = self._csv_bytes(["field", "value"], [["run_id", "r1"]])
         data_b = self._csv_bytes(["symbol", "bid", "ask"], [["XAUUSD", "4000", "4000.1"]])
         fp_a = ac.header_fingerprint(["field", "value"])
+        fp_b = ac.header_fingerprint(["symbol", "bid", "ask"])
         self._add_object("a", "manifest.csv", data_a)
-        self._add_object("b", "quote_snapshots.csv", data_b, stored_fingerprint=fp_a)
+        self._add_object("b", "quote_snapshots.csv", data_b, stored_fingerprint=fp_b)
 
         scan = self._scan()
         self.assertEqual(scan.errors, ())
