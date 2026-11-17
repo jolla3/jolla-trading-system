@@ -1039,7 +1039,7 @@ A shared MQL5 include/helper is preferred over per-call-site sanitization. Repla
 
 Add a test-only MQL5 script/harness that calls the exact shared serializer intended for collector use. The harness writes a disposable file in an isolated MT5 terminal/profile, not into the live collector's Common Files run directory. It needs no connected account and must not attach, stop or reconfigure the active collector.
 
-Input vectors must include empty/plain fields, commas, embedded quotes, CR, LF, CRLF, UTF-8 non-ASCII, leading-zero numeric-looking strings and mixed combinations. Exercise headers, data rows, multiple rows and exact field counts.
+Input vectors must include empty/plain fields, commas, embedded quotes, CR, LF, CRLF, UTF-8 non-ASCII, leading-zero numeric-looking strings and mixed combinations. Exercise headers, data rows, multiple rows and exact field counts. In addition, write 20,000 tick-shaped rows using both the binary serializer and the current `FileWrite()` baseline; record elapsed microseconds and output bytes, and compare parsed row values without imposing an arbitrary speed threshold before measurement.
 
 The acceptance flow is:
 1. Compile and execute the MQL5 harness using the actual MetaTrader runtime.
