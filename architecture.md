@@ -1996,8 +1996,6 @@ No active collector/runtime change, terminal restart, source rewrite, trading pa
 
 ### Archived LIVE tick-batch profile and strict poll/tick reconciliation (2026-11-17)
 
-### Archived LIVE tick-batch profile and strict poll/tick reconciliation (2026-11-17)
-
 The profile was computed read-only from the verified archived source-path heads for exactly two HFM LIVE / HFMarketsKE-Live2 / XAUUSD runs. The gzip objects were verified before parsing. This is an archived observation of these runs, not a claim about every collector run or the collector's current state.
 
 **STOPPED run — `20261116_125446_93500228`:** one tick file, one persisted batch and 4,438 tick rows. The matching poll returned 4,438 rows but carried CopyTicks error 4403 and outcome `PARTIAL_API_ERROR_PAUSED`; its measured CopyTicks duration was 572,762 μs. This is a degraded API-error sample, not a healthy throughput baseline.
@@ -2022,3 +2020,11 @@ The single unverified batch remains an explicit quality exception; it is not rec
 **Decision and next performance gate:** the actual workload is strongly concentrated at small batches (median 3, p95 8, p99 10), with one observed 4,624-row maximum in the RUNNING sample. Do not optimize around synthetic 20,000-row workloads or infer write cost from CopyTicks duration. The remaining writer-performance gate is a test-only, production-lifecycle comparison in a unique disposable Common Files subfolder. Compare per-row binary serialization with legacy `FileWrite()` using the production-equivalent access/share flags, `FILE_COMMON`, seek-to-end append, and final `FileFlush()`/`FileClose()`. Measure tick-batch writes at 1, 3, 8, 10, 100 and 4,624 rows, plus the one-row-per-open/flush/close append pattern used by poll metrics; include a separate new-file/header case. Report write-only and full open-to-close timings, use identical plain tick-shaped fixtures for performance parity, and verify exact bytes/CSV parsing independently. Keep special-character correctness covered by the existing schema acceptance. Use no active collector directory and make no live collector changes.
 
 The batch profile completes the previously open workload-measurement gate. Production-lifecycle `FILE_COMMON` timing, isolated collector migration and review remain open.
+
+#### Production-lifecycle benchmark harness staged; host acceptance pending (2026-11-17)
+
+Two test-only files are now present: `research/tools/mt5/tests/CsvWriterLifecycleBenchmarkService.mq5` and `research/tools/mt5/tests/verify_csv_writer_lifecycle_benchmark.py`. The chart-independent Service compares per-row binary CSV serialization with the current legacy `FileWrite()` path under production-equivalent `FILE_COMMON`, `FILE_SHARE_READ`, read/write, seek-to-end and per-append header-check behavior.
+
+The planned workload is six tick-batch sizes (1, 3, 8, 10, 100 and 4,624 rows), five batch appends per trial and three trials. It separately models 500 one-row poll-metric appends per trial, each with its own open/seek/write/flush/close, and a new-file/header case. It records write-only and full open-to-close timings. The verifier expects 48 exact files, checks schema widths, values, CRLF/UTF-8, record counts and byte equality between the two writers, then removes only those 48 named files and the now-empty test subfolder after a successful verification. Use `--keep` only when retaining the test bytes for manual inspection is necessary.
+
+**Status:** source is staged, but no MetaEditor compile, Service run or host verifier result has been supplied yet. It is not accepted evidence and provides no timing conclusion. Compile and run only in the isolated portable terminal with Algo Trading disabled; the Common Files target is the dedicated test subfolder, never the active collector directory.
