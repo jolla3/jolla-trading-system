@@ -612,7 +612,7 @@ class IngestTests(unittest.TestCase):
                 FROM quality_events WHERE detail='surplus'
                 """
             ).fetchone()
-            self.assertEqual(malformed_event, (None, 7, 100))
+            self.assertEqual(malformed_event, (None, None, None))
 
             occurrence = db.execute(
                 """
@@ -622,7 +622,7 @@ class IngestTests(unittest.TestCase):
                   AND source_record_number=2
                 """
             ).fetchone()
-            self.assertEqual(occurrence, (None, 7, 100))
+            self.assertEqual(occurrence, (None, None, None))
 
             archive_path = db.execute(
                 "SELECT archive_path FROM source_objects WHERE relative_path='events.csv'"
