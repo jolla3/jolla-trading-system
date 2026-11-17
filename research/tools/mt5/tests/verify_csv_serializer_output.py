@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify output emitted by CsvSerializerAcceptance.mq5. Read-only."""
+"""Verify CSV bytes emitted by CsvSerializerAcceptance.mq5. Read-only."""
 
 from __future__ import annotations
 
@@ -33,16 +33,15 @@ BENCHMARK_HEADER = [
     "boundary_status", "copy_error", "batch_returned_count",
     "batch_fresh_count", "batch_capped",
 ]
-
 BENCHMARK_ROWS = 20_000
 
 
 def read_csv(path: Path) -> tuple[list[str], list[list[str]], bytes]:
     raw = path.read_bytes()
-    raw.decode("utf-8", errors="strict")
+    raw.decode("utf-8-sig", errors="strict")
     if b"\x00" in raw:
         raise ValueError(f"{path}: unexpected NUL byte")
-    with path.open("r", encoding="utf-8", newline="") as stream:
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.reader(stream, strict=True))
     if not raw.endswith(b"\r\n"):
         raise ValueError(f"{path}: file does not end with CRLF")
@@ -52,11 +51,12 @@ def read_csv(path: Path) -> tuple[list[str], list[list[str]], bytes]:
 
 
 def verify_fixtures(path: Path) -> int:
-    header, rows, _ = read_csv(path)
-    expected_header = FIXTURE_EXPECTED[0]
-    expected_rows = FIXTURE_EXPECTED[1:]
-    if header != expected_header:
+    header, rows, raw = read_csv(path)
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise ValueError("binary serializer unexpectedly emitted a UTF-8 BOM")
+    if header != FIXTURE_EXPECTED[0]:
         raise ValueError(f"fixture header mismatch: {header!r}")
+    expected_rows = FIXTURE_EXPECTED[1:]
     if rows != expected_rows:
         for index, (actual, expected) in enumerate(zip(rows, expected_rows), start=2):
             if actual != expected:
@@ -71,49 +71,60 @@ def verify_fixtures(path: Path) -> int:
     return len(rows) + 1
 
 
-def verify_benchmark(path: Path) -> int:
-    header, rows, _ = read_csv(path)
+def expected_benchmark_row(index: int) -> list[str]:
+    return [
+        "XAUUSD", "CSV_TEST_RUN", "1", str(index),
+        "2026.11.17 12:00:00", str(1794920000000 + index - 1),
+        "2026.11.17 12:00:01", "2026.11.17 12:00:01",
+        "2026.11.17 10:00:01", "2026.11.17 13:00:01",
+        "7200", "100", "calculated_only", "1000", "1030",
+        "3856.17", "3856.58", "0.00", "0", "0.00000000",
+        "VERIFIED", "0", str(BENCHMARK_ROWS), str(BENCHMARK_ROWS), "false",
+    ]
+
+
+def verify_benchmark(path: Path, require_no_bom: bool) -> tuple[int, list[list[str]]]:
+    header, rows, raw = read_csv(path)
+    if require_no_bom and raw.startswith(b"\xef\xbb\xbf"):
+        raise ValueError(f"{path}: binary output unexpectedly emitted a UTF-8 BOM")
     if header != BENCHMARK_HEADER:
-        raise ValueError("benchmark header mismatch")
+        raise ValueError(f"{path}: benchmark header mismatch")
     if len(rows) != BENCHMARK_ROWS:
         raise ValueError(
-            f"benchmark row count mismatch: actual={len(rows)} expected={BENCHMARK_ROWS}"
+            f"{path}: benchmark row count mismatch: actual={len(rows)} expected={BENCHMARK_ROWS}"
         )
 
     for index, row in enumerate(rows, start=1):
         if len(row) != len(BENCHMARK_HEADER):
-            raise ValueError(f"benchmark record {index + 1} has {len(row)} fields")
-        expected = [
-            "XAUUSD", "CSV_TEST_RUN", "1", str(index),
-            "2026.11.17 12:00:00", str(1794920000000 + index - 1),
-            "2026.11.17 12:00:01", "2026.11.17 12:00:01",
-            "2026.11.17 10:00:01", "2026.11.17 13:00:01",
-            "7200", "100", "calculated_only", "1000", "1030",
-            "3856.17", "3856.58", "0.00", "0", "0.00000000",
-            "VERIFIED", "0", str(BENCHMARK_ROWS), str(BENCHMARK_ROWS), "false",
-        ]
+            raise ValueError(f"{path}: record {index + 1} has {len(row)} fields")
+        expected = expected_benchmark_row(index)
         if row != expected:
             raise ValueError(
-                f"benchmark record {index + 1} mismatch: actual={row!r} expected={expected!r}"
+                f"{path}: record {index + 1} mismatch: actual={row!r} expected={expected!r}"
             )
-    return len(rows) + 1
+    return len(rows) + 1, rows
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("fixtures", type=Path)
-    parser.add_argument("benchmark", type=Path)
+    parser.add_argument("binary_benchmark", type=Path)
+    parser.add_argument("legacy_benchmark", type=Path)
     args = parser.parse_args()
 
     try:
         fixture_count = verify_fixtures(args.fixtures)
-        benchmark_count = verify_benchmark(args.benchmark)
+        binary_count, binary_rows = verify_benchmark(args.binary_benchmark, True)
+        legacy_count, legacy_rows = verify_benchmark(args.legacy_benchmark, False)
+        if binary_rows != legacy_rows:
+            raise ValueError("binary and legacy benchmark rows differ")
     except (OSError, UnicodeError, csv.Error, ValueError) as exc:
         print(f"CSV_SERIALIZER_VERIFY=FAIL reason={exc}", file=sys.stderr)
         return 1
 
     print(f"CSV_SERIALIZER_FIXTURES=PASS records={fixture_count} columns=5")
-    print(f"CSV_SERIALIZER_BENCHMARK=PASS records={benchmark_count} columns=25")
+    print(f"CSV_BINARY_BENCHMARK=PASS records={binary_count} columns=25")
+    print(f"CSV_LEGACY_BASELINE=PASS records={legacy_count} columns=25")
     print("CSV_SERIALIZER_ROUNDTRIP=PASS")
     return 0
 
