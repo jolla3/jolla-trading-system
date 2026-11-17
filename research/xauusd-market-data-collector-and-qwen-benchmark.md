@@ -849,3 +849,34 @@ The follow-up implementation and regression tests were committed at `f00a1e4cb6a
 - Regression tests cover underscore identifiers, positive/negative overflow, both signed-int64 boundaries and a malformed event row with a run ID in the `batch_sequence` slot.
 
 A final fail-closed projection hardening is committed at `a35db1aca6afbee8ea788341a27e6135e4916af6`: if an event row has surplus or missing cells, all three optional numeric projections are `NULL`. Tests assert this for both legacy event indexing and stable occurrence indexing. The raw CSV/fingerprint remains exact. The latest correction is not yet host-accepted. Next: sync `f00a1e4`, run focused archive catalogue and ingestor tests and the full suite on the pinned host, then retry against the existing archive. Do not delete or recreate the database or any of the 119 gzip objects. After successful ingestion, verify all referenced objects and exact LIVE-only scope before the read-only snapshot reconciliation gate. No normalized facts or production `research.duckdb` are authorized here.
+
+
+
+### 11.14 LIVE archive populated; integrity and source coverage still open (2026-11-17)
+
+This section supersedes the earlier statement at the end of §11.13 that the catalogue was empty and 119 gzip objects were unregistered. That was the pre-retry state.
+
+At branch HEAD `b50a9e943642a9ff0272dc4852da3de6989e3aec`, strict decimal/int64 parsing and fail-closed event integer projection are present. Host acceptance of this exact HEAD remains unverified. The latest exact-scope LIVE / HFMarketsKE-Live2 ingestion supplied by the operator reported:
+
+- Runs selected: 2.
+- Newly archived: 5.
+- Skipped or unstable: 264 (includes unchanged already-catalogued files; not an unstable-only count).
+- Validation issues: 12.
+- Exit code: 1.
+
+The five new source objects are append-only revisions of H1, H4, M15, M1 and M5 bar CSVs in the RUNNING run. Because that run remains active, the source tree is concurrent and not a multi-file atomic snapshot. A later read-only classification found 261 unchanged catalogued files and the same five append-only bar paths; M1 byte size changed between observations. Three files were uncatalogued at that classification: quote_snapshots.csv was stable at 3,895,640 bytes during its settle check; clock_samples.csv and forming_bars.csv were unstable. Do not infer they remain in that state later.
+
+Read-only SQLite diagnostics after the ingestion attempt reported:
+
+- `PRAGMA integrity_check`: `ok`.
+- `PRAGMA foreign_key_check`: zero violations.
+- Runs: 2; source_objects: 271; source_file_observations: 271; source_path_heads: 266.
+- ingest_issues: 12; run_quality_issues: 5; archive_integrity_findings: 0.
+
+The issue rows include multiple representations of underlying findings. The distinct source-quality findings are: an over-wide event row in the STOPPED run (record 4 has 16 cells against 15 headers, and its run-ID-like value must not be projected as a numeric batch sequence); CopyTicks API error 4403 with a degraded/paused poll in that run; and an UNVERIFIED batch/poll paused in the RUNNING run. Do not call these 12 independent defects. Preserve the raw rows and classify quality at occurrence/batch/run levels.
+
+A zero count in `archive_integrity_findings` does not prove all 271 gzip objects are intact. The next archive gate is a read-only streaming pass over every referenced object: safe path resolution, no symlink traversal, gzip read to EOF/CRC, decompressed byte count and SHA-256 equality with source_objects metadata. Reconcile any missing, corrupt, mismatched or unreferenced objects; never delete or overwrite them. Run snapshot reconciliation separately in default read-only mode against the actual published LIVE directory and existing catalogue.
+
+**Current state:** SQLite catalogue is populated and structurally healthy, but the ingestion command exited 1 and validation findings remain. No source path has been accepted into DuckDB. No normalized facts or production `research.duckdb` exist. Do not start the normalizer or analytical reports on these catalogue projections.
+
+**Next gates:** exact-HEAD host test acceptance; full gzip integrity audit; fresh stable observation/archive of the uncatalogued quote/clock/forming-bar sources; read-only published-snapshot reconciliation; exporter/collector coexistence acceptance; and proof of physical CSV source-record numbering plus DuckDB gzip/ordinality behavior. Update and challenge the typed normalized-store specification after those facts are closed. The active research tuple remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; DEMO is engineering-only; XAUUSD247/Gold247 is excluded; the active MT5 collector/runtime is not to be disturbed.
