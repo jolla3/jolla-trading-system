@@ -1321,8 +1321,8 @@ Use one small shared MQL5 CSV writer, not one-off comma replacement at individua
 
 Before wiring the shared writer into the active collector:
 
-- Add a test-only MQL5 harness that calls the exact shared serializer used by production code and writes only to a disposable test file.
-- Run it in an isolated MT5 terminal/profile with no account requirement and no collector attached. Do not use the live Common Files run directory.
+- Add a test-only MQL5 Service harness (`#property service`) that calls the exact shared serializer used by production code and writes only to disposable local terminal files.
+- Run it in an isolated portable MT5 terminal with no account, chart, collector or live Common Files requirement. Start the test instance from Navigator → Services; do not restore broker configuration or depend on a saved chart profile.
 - Include empty/plain fields, commas, quotes, CR, LF, CRLF, UTF-8 non-ASCII, numeric-looking strings with leading zeros, and mixed special characters. Test header and data rows, exact field counts and multiple records.
 - Parse the produced bytes with Python's standard-library `csv.reader` using UTF-8 and `newline=""`; assert every field round-trips exactly, every logical row has the expected width, and no extra records or shifted columns appear.
 - Audit every collector CSV writer call site and add representative dynamic-string round trips for each affected schema.
@@ -1334,7 +1334,7 @@ The historical malformed event object remains immutable and quarantined. No in-p
 #### Plan challenge and order
 
 - **What breaks:** fixing only this one detail string; replacing commas with semicolons (lossy); encoding quotes but not line breaks; changing numeric/timestamp rendering accidentally; retaining `FILE_CSV` automatic delimiters while also joining fields manually; or using the live collector as the test harness.
-- **What is overkill:** a third-party CSV library, a new service, a second archive, or redesigning all source storage. One shared field/row encoder plus a focused MQL5 round-trip harness is sufficient.
+- **What is overkill:** a third-party CSV library, a separate ingestion/production service, a second archive, or redesigning all source storage. The test-only MQL5 Service is only a chart-independent harness runner; it adds no production service architecture.
 - **What was missing:** a single tested CSV writer contract shared by every collector output file, plus independent verification by the actual downstream CSV parser.
 
-The shared draft helper is now present at `research/tools/mt5/JollaCsvWriter.mqh`; the isolated harness and Python verifier are at `research/tools/mt5/tests/`. These are test-only artifacts and are not integrated into `JollaGoldReadOnlyCollector.mq5`. MQL5 compile/runtime acceptance and the 20,000-row benchmark have not yet been run. Next: synchronize the branch, run the harness in a separate MT5 terminal/profile, verify its three output files with the Python verifier, then review every dynamic-string writer call site. Only after those gates may collector integration be separately reviewed. The active collector/runtime remains untouched. Production `research.duckdb` remains uncreated.
+The shared draft helper is present at `research/tools/mt5/JollaCsvWriter.mqh`; the script harness and Python verifier are at `research/tools/mt5/tests/`. The script harness compiled in MetaEditor with 0 errors and 0 warnings, but it has not executed: the isolated portable terminal has no chart profile, and a chart-bound script cannot run without a chart. Add a test-only MQL5 Service variant in `research/tools/mt5/tests/` and run it from Navigator → Services so the serializer executes without a chart or broker connection. All test artifacts remain separate from `JollaGoldReadOnlyCollector.mq5`. Service compile/runtime acceptance, Python round-trip verification and the 20,000-row benchmark remain pending. Only after those gates may collector integration be separately reviewed. The active collector/runtime remains untouched. Production `research.duckdb` remains uncreated.
