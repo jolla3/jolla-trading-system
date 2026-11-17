@@ -486,6 +486,16 @@ void OnStart()
    PrintFormat("CSV_LIFECYCLE_COMMON_ROOT=%s",
       TerminalInfoString(TERMINAL_COMMONDATA_PATH));
 
+   // Create only the dedicated benchmark subfolder under Common\\Files.
+   // Never clean or mutate a parent/shared directory.
+   if(!FolderCreate(TEST_ROOT,FILE_COMMON))
+   {
+      PrintFormat("CSV_LIFECYCLE_STATUS=FAIL stage=folder_create path=%s error=%d",
+                  TEST_ROOT,GetLastError());
+      Print("CSV_LIFECYCLE_STATUS=FAIL");
+      return;
+   }
+
    for(int row_index=0;row_index<ROW_CASES && ok;row_index++)
    {
       for(int trial=1;trial<=TRIAL_COUNT && ok;trial++)
