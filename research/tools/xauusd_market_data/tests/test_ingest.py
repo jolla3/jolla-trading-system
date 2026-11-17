@@ -181,6 +181,57 @@ class IngestTests(unittest.TestCase):
 
             chunk_count = db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
             self.assertEqual(chunk_count, archived)
+
+            # Every newly archived source object stores the fingerprint calculated
+            # from the exact gzip bytes that were verified before registration.
+            objects = db.execute(
+                """
+                SELECT source_object_id, archive_path, sha256, original_size, header_fingerprint
+                FROM source_objects WHERE run_id=? ORDER BY relative_path
+                """,
+                ("LIVE|HFMarketsKE-Live2|run-1",),
+            ).fetchall()
+            self.assertEqual(len(objects), 4)
+            for object_id, archive_path, digest, size, fingerprint in objects:
+                self.assertIsNotNone(fingerprint)
+                _data, verified_fingerprint = ingest.read_verified_archived_csv(
+                    archive_root, archive_path, digest, size
+                )
+                self.assertEqual(fingerprint, verified_fingerprint)
+
+            observation_count_before = db.execute(
+                "SELECT COUNT(*) FROM source_file_observations WHERE run_id=?",
+                ("LIVE|HFMarketsKE-Live2|run-1",),
+            ).fetchone()[0]
+            generations_before = db.execute(
+                "SELECT relative_path, observation_count FROM source_path_heads "
+                "WHERE run_id=? ORDER BY relative_path",
+                ("LIVE|HFMarketsKE-Live2|run-1",),
+            ).fetchall()
+
+            # An unchanged rescan must reconcile metadata but not add an
+            # observation or advance any path-head generation.
+            archived_again, skipped_again, issues_again = ingest.process_run(
+                run_dir, archive_root, db, settle_seconds=0
+            )
+            self.assertEqual(archived_again, 0)
+            self.assertGreaterEqual(skipped_again, 4)
+            self.assertEqual(issues_again, 0)
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM source_file_observations WHERE run_id=?",
+                    ("LIVE|HFMarketsKE-Live2|run-1",),
+                ).fetchone()[0],
+                observation_count_before,
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT relative_path, observation_count FROM source_path_heads "
+                    "WHERE run_id=? ORDER BY relative_path",
+                    ("LIVE|HFMarketsKE-Live2|run-1",),
+                ).fetchall(),
+                generations_before,
+            )
         finally:
             db.close()
 
