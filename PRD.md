@@ -1077,7 +1077,7 @@ Python accepts underscores between digits in `int()`. The run ID was therefore i
 3. The immutable source CSV and canonical row fingerprint retain the original identifier and any surplus cells. The database's optional numeric projection is `NULL`, accompanied by explicit `ingest_issues`.
 4. Regression coverage tests underscore identifiers, positive/negative overflow, both signed-int64 boundaries, and an over-wide event row with a run ID mapped into `batch_sequence`. Legacy well-formed-row fingerprints remain unchanged.
 
-The implementation and tests are pushed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`. Host acceptance is pending. Do not retry ingestion until the focused catalogue/ingestor tests and full research suite pass on the pinned host. Preserve the existing 119 gzip objects and the existing SQLite database. After host acceptance, retry the same scoped LIVE ingestion, then verify catalogue coverage and source gzip identity before read-only snapshot reconciliation.
+The strict parser and regression tests were committed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`. A follow-up test-tree review removed a duplicate test method at `97a2381b2644e663b121246f65cbddc95b018212`; the latest branch tree is that commit. Host acceptance is pending. Do not retry ingestion until the focused catalogue/ingestor tests and full research suite pass on the pinned host. Preserve the existing 119 gzip objects and the existing SQLite database. After host acceptance, retry the same scoped LIVE ingestion, then verify catalogue coverage and source gzip identity before read-only snapshot reconciliation.
 
 #### Scope remains unchanged
 
