@@ -31,6 +31,7 @@ from archive_catalogue import (
     connect_catalogue,
     canonical_csv_row_json,
     optional_csv_int,
+    optional_csv_row_int,
     insert_event_occurrences_from_bytes,
     plan_source_observation,
     record_run_assessments,
@@ -466,9 +467,9 @@ def insert_quality_events(
                 hashlib.sha256(canonical_csv_row_json(row).encode("utf-8")).hexdigest(),
                 row_number, row.get("capture_server_time_calculated"), row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
-                optional_csv_int(row.get("batch_sequence")),
-                optional_csv_int(row.get("interval_start_msc")),
-                optional_csv_int(row.get("interval_end_msc")),
+                optional_csv_row_int(row, "batch_sequence"),
+                optional_csv_row_int(row, "interval_start_msc"),
+                optional_csv_row_int(row, "interval_end_msc"),
             ),
         )
 
@@ -728,9 +729,9 @@ def insert_quality_events_from_bytes(
                 hashlib.sha256(canonical_csv_row_json(row).encode("utf-8")).hexdigest(),
                 row_number, row.get("capture_server_time_calculated"), row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
-                optional_csv_int(row.get("batch_sequence")),
-                optional_csv_int(row.get("interval_start_msc")),
-                optional_csv_int(row.get("interval_end_msc")),
+                optional_csv_row_int(row, "batch_sequence"),
+                optional_csv_row_int(row, "interval_start_msc"),
+                optional_csv_row_int(row, "interval_end_msc"),
             ),
         )
 
