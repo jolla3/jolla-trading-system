@@ -1441,7 +1441,7 @@ This accepts the reconciliation implementation against disposable fixtures, incl
 
 
 
-## 16.8.11 LIVE-only raw archive bootstrap and ingestor scope hardening — implementation draft (host acceptance pending)
+## 16.8.11 LIVE-only raw archive bootstrap and ingestor scope hardening — CLI host-accepted; archive write blocked by CSV-row fingerprint defect
 
 ### Host evidence and current blocker
 
@@ -1475,3 +1475,45 @@ The actual ingestor must preserve its source stability checks, immutable SHA-256
 First implement disposable tests for paired selectors, pre-manifest exclusion, path/manifest mismatch, empty-scope failure, selected-run dry-run errors and no archive/database creation. Preserve unfiltered compatibility. Host-accept focused ingestor tests and the full suite. Then re-run the scoped dry-run, inspect the report, recheck destination mount/free space, and perform explicit LIVE-only raw archive ingestion. Only after the SQLite archive exists should the ten published LIVE snapshots be audited with `snapshot_reconciliation.py` in default read-only mode. No `--apply` until the complete report has been reviewed.
 
 This gate creates only immutable raw archives and the SQLite raw catalogue. It does not create normalized market facts or production `research.duckdb`, and it does not authorize changes to the active MT5 collector/runtime.
+
+
+## 16.8.12 LIVE raw archive first-write failure — root cause and retry design (2026-11-17)
+
+### Confirmed host evidence
+
+The CLI scope implementation and its tests were accepted before the archive write:
+
+- Host checkout matched `c152ec1e7faa25fbcee46036cda5b820b8cafc8b` with a clean worktree.
+- The LIVE-only dry run selected exactly two `HFMarketsKE-Live2` runs and reported 266 stable CSVs, 3 unstable CSVs and zero errors. No archive was created by the dry run.
+- The destination was `ext4`, read-write, with approximately 17 GiB available and more than five million free inodes.
+- The host revalidated the exact two LIVE run directories and both manifest identities immediately before ingestion.
+- The actual scoped ingestor created `archive/index.sqlite3` but failed in `insert_quality_events_from_bytes` at `json.dumps(row, sort_keys=True)`. Python's `csv.DictReader` uses the key `None` for surplus fields; sorting a dictionary containing both `None` and string keys raises `TypeError`.
+- The SQLite connection remained structurally sound (`integrity_check=ok`; zero foreign-key violations), but the failed per-run transaction rolled back all inspected catalogue rows: 0 runs, chunks, source objects, source observations and heads. Gzip objects may nevertheless exist because immutable gzip publication occurs before the transaction commits. Their count and hashes have not yet been inventoried.
+
+The previous "archive path absent" pre-write state is historical. The path now exists and must be treated as a partial archive, not removed and recreated.
+
+### Root cause and failure boundary
+
+CSV schema inspection deliberately records a malformed over-wide row as a quality issue, but the post-copy metadata indexers were not robust to the same `DictReader` representation. The legacy `quality_events` fingerprint path failed first. The stable occurrence path uses the same mixed-key JSON serialization and would also fail when reached. Symbol-spec row fingerprints use the same unsafe pattern.
+
+The transaction behavior is important: SQLite metadata for a run is committed as a unit, while immutable gzip objects are published before that SQLite commit. On an exception, the database rolls back but already-published gzip bytes remain. This is an expected crash-recovery boundary, not permission to delete or overwrite those bytes.
+
+### Required implementation
+
+- Centralize deterministic CSV row serialization. Preserve the exact prior serialization for well-formed rows. Encode surplus `DictReader` fields under a collision-safe named key while retaining every extra cell and missing-field `None` value.
+- Use the helper in all old and active symbol/event row fingerprint paths, including `quality_event_occurrences`.
+- Validate optional `batch_sequence`, `interval_start_msc` and `interval_end_msc` values and parse them safely so malformed optional metadata becomes a validation issue rather than aborting ingestion.
+- Move the unreferenced-object scan until after the selected run processing loop. A retry must first be allowed to match, verify and catalogue a pre-existing gzip object at the deterministic source/hash path. Remaining unreferenced gzip files are still retained and reported; no automatic deletion or overwrite is added.
+- Add fixture coverage for unchanged fingerprints on valid rows, extra-column event rows, invalid optional integers, and retry reuse of an existing matching gzip object.
+
+### Recovery and acceptance sequence
+
+1. Inventory the current archive read-only: paths, sizes, gzip readability, decompressed SHA-256 and file count. Inspect SQLite read-only and preserve the existing database.
+2. Inspect the LIVE event CSV schema/row widths without changing or copying the source. Confirm the source condition that triggered the mixed-key representation.
+3. Update this architecture, PRD, short architecture, operator README and detailed collector design before coding.
+4. Implement the serializer, defensive event-field handling, post-ingestion orphan scan and regression tests.
+5. Host-accept focused ingestor/catalogue tests and the complete research suite. Do not report host acceptance until the user supplies the pinned-host output.
+6. Re-run the scoped LIVE-only ingestion against the existing archive. Matching valid gzip objects must be adopted and registered; changed source files are separately observed as new immutable revisions.
+7. Verify SQLite integrity, LIVE-only run scope, source object/gzip hashes and quality findings. Only then run `snapshot_reconciliation.py` in default read-only mode against the ten published LIVE snapshots.
+
+No normalized fact loader or production `research.duckdb` is authorized by this recovery gate. The active MT5 collector/runtime, the Common Files source data and the broader product destination remain unchanged.
