@@ -828,3 +828,24 @@ The CLI scope implementation was host-accepted at `c152ec1e7faa25fbcee46036cda5b
 The first actual archive attempt created the SQLite catalogue file but aborted when indexing `events.csv`. A surplus CSV row field was exposed by `csv.DictReader` under key `None`; the event fingerprint's `json.dumps(row, sort_keys=True)` raised a `TypeError` while sorting mixed `None` and string keys. The database remained structurally valid, but the run transaction rolled back with zero catalogue run/chunk/source-object/observation/head rows. Immutable gzip files may already exist because object publication precedes the database commit. Treat the directory as a partial archive and inventory it read-only; do not delete/recreate or retry until the patch is host-accepted.
 
 The correction is pushed at `569c4a8b202e6a051610cb99d54b0e772cb92a9d`. It centralizes DictReader-row serialization while preserving the historical representation for well-formed rows, retains overflow cells deterministically, applies the helper to quality-event, stable occurrence and symbol-spec fingerprints, validates optional event integers and performs orphan discovery after selected-run processing. Regression tests cover those behaviors and adoption of a matching pre-existing gzip object. The code and tests are pushed but not yet host-accepted; run the focused and full suites before attempting a retry. This correction does not alter the LIVE source contract, collector runtime, XAUUSD247 exclusion or downstream normalized-store gates.
+
+### 11.13 LIVE archive second-retry failure: strict SQLite-safe event integers (2026-11-17)
+
+The canonical DictReader-row serialization/retry correction was host-accepted at `1c99aa1f86d01a2e1c36863565e23b27fcddfc39`: 43/43 archive-catalogue tests and 216/216 full research tests passed on Python 3.14.4 / DuckDB 2.0.0 with exit code zero and a clean worktree.
+
+The next scoped LIVE ingestion progressed past the original mixed-key fingerprint failure but raised `OverflowError: Python int too large to convert to SQLite INTEGER` in `insert_quality_events_from_bytes`. The per-run SQLite transaction rolled back, leaving the catalogue empty. A read-only audit then found 119 gzip objects, all decompressible, zero corrupt objects, no symlinks or temporary files, and a healthy SQLite database with zero catalogue rows. All 119 gzip objects are unregistered and must be preserved for retry recovery.
+
+The source diagnostic found:
+- STOPPED run `20261116_125446_93500228`: `events.csv` has 15 header columns and 20 records; record 4 has 16 columns. Its mapped `batch_sequence` value is the run ID `20261116_125446_93500228`.
+- RUNNING run `20261116_125554_93567973`: 15 header columns and 104 records, all 15 columns wide.
+
+Python `int()` accepts underscores between digit groups, so this run ID was parsed as an enormous integer. SQLite INTEGER is signed 64-bit and rejects the value. The original malformed row was already detected by width validation, but the inspector's event-number check used permissive `int()` and occurred after an early continue for malformed rows.
+
+The follow-up implementation is pushed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`:
+- Shared optional integer parsing accepts strict ASCII decimal strings with optional sign and validates the SQLite signed-64-bit bounds.
+- Run IDs with underscores, non-decimal text and either overflow direction map to SQL `NULL`; never clamp, truncate or substitute zero.
+- `inspect_csv` uses this parser before malformed-row early-continue, so malformed width and invalid mapped numeric field are both explicit `ingest_issues`.
+- The original CSV bytes, excess cells and canonical row fingerprint remain preserved. Only the optional numeric projection is nullable.
+- Regression tests cover underscore identifiers, positive/negative overflow, both signed-int64 boundaries and a malformed event row with a run ID in the `batch_sequence` slot.
+
+The new code/test correction and documentation updates are pushed, but this latest correction is not yet host-accepted. Next: sync `f00a1e4`, run focused archive catalogue and ingestor tests and the full suite on the pinned host, then retry against the existing archive. Do not delete or recreate the database or any of the 119 gzip objects. After successful ingestion, verify all referenced objects and exact LIVE-only scope before the read-only snapshot reconciliation gate. No normalized facts or production `research.duckdb` are authorized here.
