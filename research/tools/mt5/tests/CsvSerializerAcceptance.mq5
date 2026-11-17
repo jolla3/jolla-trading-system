@@ -29,7 +29,7 @@ void FillBenchmarkRow(const int index,string &tick[])
    tick[2]="1";
    tick[3]=IntegerToString(index+1);
    tick[4]="2026.11.17 12:00:00";
-   tick[5]="1794920000000";
+   tick[5]=IntegerToString(1794920000000+index);
    tick[6]="2026.11.17 12:00:01";
    tick[7]="2026.11.17 12:00:01";
    tick[8]="2026.11.17 10:00:01";
@@ -172,7 +172,7 @@ void OnStart()
    PrintFormat("CSV_SERIALIZER_FIXTURES=WRITTEN data_rows=9 columns=5 bytes=%I64u",fixture_bytes);
    PrintFormat("CSV_SERIALIZER_BINARY_BENCHMARK=WRITTEN rows=%d elapsed_us=%I64u bytes=%I64u",
                CSV_BENCHMARK_ROWS,binary_elapsed_us,binary_bytes);
-   PrintFormat("CSV_SERIALIZER_LEGACY_BENCHMARK=WRITTEN rows=%d elapsed_us=%I64u bytes=%I64d",
+   PrintFormat("CSV_SERIALIZER_LEGACY_BENCHMARK=WRITTEN rows=%d elapsed_us=%I64u bytes=%I64u",
                CSV_BENCHMARK_ROWS,legacy_elapsed_us,legacy_bytes);
    Print("CSV_SERIALIZER_STATUS=WRITE_PASS");
    Print("CSV_SERIALIZER_OUTPUT=LOCAL_MQL5_FILES_ONLY");
