@@ -233,17 +233,32 @@ The audit requires an existing catalogue database/schema and published directory
 
 A published JSON file is an identity anchor only after stable-file, strict JSON, schema, exact filename/embedded ID and LIVE / HFM / HFMarketsKE-Live2 / XAUUSD checks. A canonical `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` orphan is recoverable only after the decompressed digest matches its filename and the embedded packet identity/schema pass. The gzip path alone is insufficient. Unidentifiable/corrupt gzip orphans remain findings. Existing catalogue-only rows also have their archived JSON/schema/embedded identity validated. The tool never fabricates `run_id`.
 
-**Current authored test inventory:** 24 methods in `tests/test_snapshot_reconciliation.py`. Host execution is pending; these are not pass claims.
+**Current authored test inventory:** 33 methods in `tests/test_snapshot_reconciliation.py`. Host execution is pending; these are not pass claims.
 
-Focused command:
+Run these commands on the pinned host environment:
 
 ```bash
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+echo "=== RECONCILIATION REGRESSION TESTS ==="
 PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
   -s research/tools/xauusd_market_data/tests \
   -p 'test_snapshot_reconciliation.py' -v
+
+echo
+echo "=== PUBLISHER REGRESSION TESTS ==="
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_publish_snapshots.py' -v
+
+echo
+echo "=== FULL RESEARCH SUITE ==="
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -v
 ```
 
-Publisher regression tests and the full suite must also be run before using the tool against the real published directory. CLI audit example:
+Publisher regression tests and the full suite must pass before using the tool against the real published directory. CLI audit example:
 
 ```bash
 "$PY" -B research/tools/xauusd_market_data/snapshot_reconciliation.py \

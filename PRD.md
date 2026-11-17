@@ -942,7 +942,7 @@ The committed test modules contain 27 catalogue-adapter tests and 28 admission-s
 
 ## 17.11 Snapshot catalogue coverage and identity-aware reconciliation — implementation draft (host acceptance pending, 2026-11-17)
 
-The read-only SQLite/archive adapter and admission state contract are host-accepted (§17.10). The separate reconciliation implementation draft is committed at `snapshot_reconciliation.py` with 24 authored regression tests; host execution is pending. The blocker remains proving that every published LIVE snapshot intended for research has a catalogue identity and verified immutable gzip object. The publisher's `--archive-root` remains optional, and JSON publication, gzip publication, catalogue insertion and SQLite commit are separate durability steps.
+The read-only SQLite/archive adapter and admission state contract are host-accepted (§17.10). The separate reconciliation implementation draft is committed at `snapshot_reconciliation.py` with 33 authored regression tests; host execution is pending. The blocker remains proving that every published LIVE snapshot intended for research has a catalogue identity and verified immutable gzip object. The publisher's `--archive-root` remains optional, and JSON publication, gzip publication, catalogue insertion and SQLite commit are separate durability steps.
 
 ### Product requirement
 
@@ -968,4 +968,4 @@ Tests must cover missing rows, matching rows, missing/corrupt archives, crash wi
 - **What is overkill:** a second registry, background service, schema migration, distributed lock or cross-database transaction. Existing `snapshot_objects` and `archive_published_snapshot` remain authoritative.
 - **What was missing:** coverage reporting and a proof-based distinction between recoverable canonical snapshot archives and anonymous/corrupt gzip orphans.
 
-Implementation draft: `research/tools/xauusd_market_data/snapshot_reconciliation.py`; 24 test methods are authored in `tests/test_snapshot_reconciliation.py`, but host execution is pending. This section authorizes only further hardening and disposable fixture tests until host acceptance. The normalized fact loader, production database and active MT5 runtime remain outside scope.
+Implementation draft: `research/tools/xauusd_market_data/snapshot_reconciliation.py`; 33 test methods are authored in `tests/test_snapshot_reconciliation.py`, but host execution is pending. This section authorizes only further hardening and disposable fixture tests until host acceptance. The normalized fact loader, production database and active MT5 runtime remain outside scope.
