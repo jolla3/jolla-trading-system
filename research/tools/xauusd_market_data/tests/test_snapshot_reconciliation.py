@@ -340,6 +340,29 @@ class SnapshotReconciliationTests(unittest.TestCase):
             report["catalogued_objects_without_directory_identity"][0]["reason"],
         )
 
+    def test_catalogue_only_valid_archive_is_schema_and_identity_verified(self) -> None:
+        payload = self.payload()
+        self.register(payload)
+
+        report = self.run_audit()
+
+        self.assertEqual(report["status"], "CLEAR")
+        self.assertEqual(
+            report["catalogued_objects_without_directory_identity"][0]["status"],
+            "CATALOGUED_ARCHIVE_ONLY_VERIFIED",
+        )
+        self.assertEqual(report["summary"]["catalogued_and_verified"], 1)
+        self.assertEqual(
+            report["summary"]["validated_snapshot_capture_time_range"]["earliest_observed"],
+            "2026-11-16T12:00:00",
+        )
+
+    def test_empty_catalogue_and_published_directory_report_no_snapshot_evidence(self) -> None:
+        report = self.run_audit()
+        self.assertEqual(report["status"], "NO_SNAPSHOT_EVIDENCE")
+        self.assertEqual(report["summary"]["published_json_files"], 0)
+        self.assertEqual(report["summary"]["catalogue_rows"], 0)
+
     def test_missing_catalogue_database_is_not_created(self) -> None:
         path = self.archive_root / "index.sqlite3"
         path.unlink()

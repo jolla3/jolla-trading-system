@@ -8,6 +8,7 @@ only validated snapshot bytes through archive_catalogue.archive_published_snapsh
 from __future__ import annotations
 
 import argparse
+import errno
 import gzip
 import hashlib
 import json
@@ -303,9 +304,7 @@ def _stream_gzip_payload(
     except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
         return None, f"GZIP_CORRUPT:{exc}"
     except OSError as exc:
-        if getattr(exc, "errno", None) in {40,  # ELOOP: O_NOFOLLOW rejected a symlink.
-                                          13,  # EACCES
-                                          1}:  # EPERM
+        if exc.errno in {errno.ELOOP, errno.EACCES, errno.EPERM}:
             return None, f"ARCHIVE_UNAVAILABLE:{exc}"
         return None, f"ARCHIVE_IO_ERROR:{exc}"
     finally:
@@ -545,11 +544,11 @@ def _verify_catalogue_row_archive(
     archive_root: Path,
     row: SnapshotRow,
     validate_schema: Any,
-) -> tuple[str, str | None]:
+) -> tuple[str, str | None, SnapshotIdentity | None]:
     try:
         path = _archive_path(archive_root, row.archive_path)
     except ReconciliationError as exc:
-        return "ARCHIVE_PATH_UNSAFE", str(exc)
+        return "ARCHIVE_PATH_UNSAFE", str(exc), None
     payload, error = _stream_gzip_payload(
         path,
         expected_sha256=row.sha256,
@@ -557,10 +556,10 @@ def _verify_catalogue_row_archive(
     )
     if error is not None:
         if error == "ARCHIVE_MISSING":
-            return "ARCHIVE_MISSING", error
-        return "ARCHIVE_CORRUPT_OR_UNAVAILABLE", error
+            return "ARCHIVE_MISSING", error, None
+        return "ARCHIVE_CORRUPT_OR_UNAVAILABLE", error, None
     if payload is None:
-        return "ARCHIVE_CORRUPT_OR_UNAVAILABLE", "ARCHIVE_PAYLOAD_MISSING"
+        return "ARCHIVE_CORRUPT_OR_UNAVAILABLE", "ARCHIVE_PAYLOAD_MISSING", None
     try:
         identity = _validate_identity(
             payload,
@@ -569,11 +568,11 @@ def _verify_catalogue_row_archive(
             validate_schema=validate_schema,
         )
     except (publisher.HandoffError, ReconciliationError) as exc:
-        return "ARCHIVE_CONTENT_INVALID", str(exc)
+        return "ARCHIVE_CONTENT_INVALID", str(exc), None
     mismatch = _validate_catalogue_row(identity, row)
     if mismatch is not None:
-        return "ARCHIVE_CATALOGUE_IDENTITY_MISMATCH", mismatch
-    return "ARCHIVE_VERIFIED", None
+        return "ARCHIVE_CATALOGUE_IDENTITY_MISMATCH", mismatch, identity
+    return "ARCHIVE_VERIFIED", None, identity
 
 
 def _evaluate_identity(
@@ -645,7 +644,9 @@ def _evaluate_identity(
             "archive_path": row.archive_path,
         }, False)
 
-    archive_status, detail = _verify_catalogue_row_archive(archive_root, row, validate_schema)
+    archive_status, detail, _verified_identity = _verify_catalogue_row_archive(
+        archive_root, row, validate_schema
+    )
     if archive_status == "ARCHIVE_VERIFIED":
         return ({
             "snapshot_id": identity.snapshot_id,
@@ -774,6 +775,7 @@ def _audit(
     # These rows do not have a separate published JSON anchor, so validate the
     # archived packet's strict JSON/schema/embedded identity before calling them healthy.
     catalogued_rows: list[dict[str, Any]] = []
+    catalogue_only_capture_times: list[str] = []
     candidate_ids = set(identities_by_id)
     for row in rows:
         if row.snapshot_id in candidate_ids:
@@ -814,9 +816,13 @@ def _audit(
         if metadata_invalid:
             archive_status, detail = "ARCHIVE_CATALOGUE_IDENTITY_MISMATCH", "CATALOGUE_ROW_METADATA_INVALID"
         else:
-            archive_status, detail = _verify_catalogue_row_archive(
+            archive_status, detail, verified_identity = _verify_catalogue_row_archive(
                 archive_root, row, validate_schema
             )
+            if verified_identity is not None:
+                catalogue_only_capture_times.append(
+                    verified_identity.broker_server_capture_time
+                )
 
         status = {
             "ARCHIVE_VERIFIED": "CATALOGUED_ARCHIVE_ONLY_VERIFIED",
@@ -859,8 +865,15 @@ def _audit(
                       "ARCHIVE_MISSING_REPAIRABLE", "RECOVERABLE_GZIP_ORPHAN"}
         for status in statuses
     )
+    has_snapshot_evidence = bool(
+        published_rows or orphan_rows or catalogued_rows or evaluated
+    )
     report = {
-        "status": "ATTENTION_REQUIRED" if needs_attention else "CLEAR",
+        "status": (
+            "ATTENTION_REQUIRED" if needs_attention
+            else "CLEAR" if has_snapshot_evidence
+            else "NO_SNAPSHOT_EVIDENCE"
+        ),
         "mode": "AUDIT",
         "catalogue_database": str(db_path),
         "expected_scope": {
@@ -875,11 +888,23 @@ def _audit(
         "summary": {
             "published_json_files": len(published_rows),
             "validated_published_json": len(published_identities),
-            "catalogued_and_verified": sum(
-                item["status"] == "CATALOGUED_AND_VERIFIED" for item in evaluated.values()
+            "catalogued_and_verified": (
+                sum(
+                    item["status"] == "CATALOGUED_AND_VERIFIED"
+                    for item in evaluated.values()
+                )
+                + sum(
+                    item["status"] == "CATALOGUED_ARCHIVE_ONLY_VERIFIED"
+                    for item in catalogued_rows
+                )
             ),
             "catalogue_rows_missing": sum(
-                item["status"] in {"CATALOGUE_ROW_MISSING", "CATALOGUE_ROW_MISSING_ARCHIVE_PRESENT"}
+                item["status"] in {
+                    "CATALOGUE_ROW_MISSING",
+                    "CATALOGUE_ROW_MISSING_ARCHIVE_PRESENT",
+                    "CATALOGUE_ROW_MISSING_ARCHIVE_BLOCKED",
+                    "CATALOGUE_ROW_MISSING_CORRUPT_ARCHIVE_BLOCKED",
+                }
                 for item in evaluated.values()
             ),
             "archives_missing_repairable": sum(
@@ -896,14 +921,16 @@ def _audit(
             "validated_snapshot_capture_time_range": {
                 "clock": "broker_server",
                 "earliest_observed": min(
-                    (item.broker_server_capture_time for item in all_identities),
+                    [item.broker_server_capture_time for item in all_identities]
+                    + catalogue_only_capture_times,
                     default=None,
                 ),
                 "latest_observed": max(
-                    (item.broker_server_capture_time for item in all_identities),
+                    [item.broker_server_capture_time for item in all_identities]
+                    + catalogue_only_capture_times,
                     default=None,
                 ),
-                "validated_snapshot_count": len(identities_by_id),
+                "validated_snapshot_count": len(identities_by_id) + len(catalogue_only_capture_times),
                 "note": "Observed broker-server timestamp strings; no UTC conversion or coverage-gap claim is implied.",
             },
         },
