@@ -6,8 +6,8 @@ from __future__ import annotations
 import argparse
 import csv
 import io
-import sys
 from pathlib import Path
+from typing import NoReturn
 
 TEST_ROOT = "jolla_csv_writer_lifecycle_benchmark_20261117"
 ROW_COUNTS = (1, 3, 8, 10, 100, 4624)
@@ -41,7 +41,7 @@ POLL_HEADER = [
 ]
 
 
-def fail(message: str) -> "NoReturn":
+def fail(message: str) -> NoReturn:
     raise SystemExit(f"CSV_LIFECYCLE_VERIFY=FAIL {message}")
 
 
@@ -130,11 +130,16 @@ def validate_poll_file(path: Path) -> tuple[bytes, int]:
             or row[1] != str(index)
             or row[2] != "XAUUSD"
             or row[3] != str(index)
+            or row[6] != "true"
+            or row[7] != row[4]
+            or row[8] != "1"
             or row[16] != "1"
             or row[17] != "0"
             or row[18] != "OK"
             or row[19] != "VERIFIED"
             or row[20] != "false"
+            or row[21] != str(int(row[7]) + 1)
+            or row[22] != "1"
             or row[23] != "1"
             or row[24] != "OK"
         ):
@@ -214,7 +219,17 @@ def main() -> int:
         if binary_raw != legacy_raw:
             fail(f"first_file_byte_parity_mismatch trial={trial}")
         row = binary_records[1]
-        if row[0] != "XAUUSD" or row[1] != "CSV_LIFECYCLE_TEST" or row[2] != "1" or row[3] != "1":
+        if (
+            row[0] != "XAUUSD"
+            or row[1] != "CSV_LIFECYCLE_TEST"
+            or row[2] != "1"
+            or row[3] != "1"
+            or row[20] != "VERIFIED"
+            or row[21] != "0"
+            or row[22] != "1"
+            or row[23] != "1"
+            or row[24] != "false"
+        ):
             fail(f"first_file_value_mismatch trial={trial}")
         parity_pairs += 1
         logical_records += len(binary_records) + len(legacy_records)
