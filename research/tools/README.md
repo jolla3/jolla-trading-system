@@ -65,7 +65,7 @@ The current target separates four responsibilities:
 3. One persistent local DuckDB `research.duckdb` is selected for typed, queryable market observations. The future account decision/risk/execution ledger remains separate SQLite.
 4. Parquet is an on-demand format for frozen reproducible research/model datasets, not a permanent second mirror.
 
-The normalized path must read immutable archived bytes, never actively appended MT5 files. Preserve source run, relative path, full-file SHA-256 and physical source row number. Retain broker-server time semantics; do not silently convert naive server-time strings to UTC. The active scope is LIVE / HFMarketsKE-Live2 / XAUUSD only. The normalized database and normalizer have not yet been implemented or performance-accepted.
+The normalized path must read immutable archived bytes, never actively appended MT5 files. Preserve source run, relative path, full-file SHA-256 and logical CSV data-record ordinal; retain physical line positions separately for diagnostics. Retain broker-server time semantics; do not silently convert naive server-time strings to UTC. The active scope is LIVE / HFMarketsKE-Live2 / XAUUSD only. The normalized database and normalizer have not yet been implemented or performance-accepted.
 
 ### Host benchmark fixture and acceptance
 
