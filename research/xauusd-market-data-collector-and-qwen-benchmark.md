@@ -841,7 +841,7 @@ The source diagnostic found:
 
 Python `int()` accepts underscores between digit groups, so this run ID was parsed as an enormous integer. SQLite INTEGER is signed 64-bit and rejects the value. The original malformed row was already detected by width validation, but the inspector's event-number check used permissive `int()` and occurred after an early continue for malformed rows.
 
-The follow-up implementation is pushed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`:
+The follow-up implementation and regression tests were committed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`; a duplicate test method was removed in the latest branch tree at `97a2381b2644e663b121246f65cbddc95b018212`:
 - Shared optional integer parsing accepts strict ASCII decimal strings with optional sign and validates the SQLite signed-64-bit bounds.
 - Run IDs with underscores, non-decimal text and either overflow direction map to SQL `NULL`; never clamp, truncate or substitute zero.
 - `inspect_csv` uses this parser before malformed-row early-continue, so malformed width and invalid mapped numeric field are both explicit `ingest_issues`.
