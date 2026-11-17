@@ -211,9 +211,14 @@ class IngestTests(unittest.TestCase):
 
             # An unchanged rescan must reconcile metadata but not add an
             # observation or advance any path-head generation.
-            archived_again, skipped_again, issues_again = ingest.process_run(
-                run_dir, archive_root, db, settle_seconds=0
-            )
+            with mock.patch.object(
+                ingest, "read_verified_archived_csv",
+                wraps=ingest.read_verified_archived_csv,
+            ) as archive_reader:
+                archived_again, skipped_again, issues_again = ingest.process_run(
+                    run_dir, archive_root, db, settle_seconds=0
+                )
+                self.assertEqual(archive_reader.call_count, 0)
             self.assertEqual(archived_again, 0)
             self.assertGreaterEqual(skipped_again, 4)
             self.assertEqual(issues_again, 0)
