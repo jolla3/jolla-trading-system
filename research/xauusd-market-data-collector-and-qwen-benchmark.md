@@ -819,3 +819,12 @@ The RUNNING run remains concurrent source input. Preserve existing per-file sett
 6. Run the snapshot reconciler in default read-only mode against the existing catalogue and the ten LIVE published JSON files. Review all findings before any explicit `--apply`.
 
 No raw archive write has occurred as of this design. No source files were modified. DEMO is excluded from the active research input. No normalized facts or production `research.duckdb` are created by this gate.
+
+
+#### 2026-11-17 host ingestion result and correction design
+
+The CLI scope implementation was host-accepted at `c152ec1e7faa25fbcee46036cda5b820b8cafc8b` with 23/23 focused ingestor tests and 212/212 full research tests. The exact LIVE-only dry run selected two `HFMarketsKE-Live2` runs and reported 266 stable CSV files, 3 unstable files and zero errors. The destination was ext4, read-write, with approximately 17 GiB free.
+
+The first actual archive attempt created the SQLite catalogue file but aborted when indexing `events.csv`. A surplus CSV row field was exposed by `csv.DictReader` under key `None`; the event fingerprint's `json.dumps(row, sort_keys=True)` raised a `TypeError` while sorting mixed `None` and string keys. The database remained structurally valid, but the run transaction rolled back with zero catalogue run/chunk/source-object/observation/head rows. Immutable gzip files may already exist because object publication precedes the database commit. Treat the directory as a partial archive and inventory it read-only; do not delete/recreate or retry until the patch is host-accepted.
+
+The correction must centralize CSV-row JSON serialization while keeping well-formed row fingerprints byte-for-byte compatible; encode and retain overflow cells; use the helper in quality-event, stable occurrence and symbol-spec fingerprint paths; validate/parse optional event integers defensively; and run orphan discovery after selected-run processing so a retry may register matching existing gzip objects before they are classified as unreferenced. Tests must prove each behavior. This correction does not alter the LIVE source contract, collector runtime, XAUUSD247 exclusion or downstream normalized-store gates.
