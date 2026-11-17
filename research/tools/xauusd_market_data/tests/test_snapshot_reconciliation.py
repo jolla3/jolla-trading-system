@@ -372,6 +372,78 @@ class SnapshotReconciliationTests(unittest.TestCase):
 
         self.assertFalse(path.exists())
 
+    def test_nonfinite_json_values_are_rejected(self) -> None:
+        (self.published_dir / f"{SNAPSHOT_ID}.json").write_bytes(
+            b'{"snapshot_id":"XAUUSD_20261116_1200_12345","value":NaN}'
+        )
+
+        report = self.run_audit()
+
+        self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
+        self.assertIn("non-standard JSON numeric constant", report["published_files"][0]["reason"])
+        self.assertEqual(self.row_count(), 0)
+
+    def test_schema_invalid_published_packet_is_rejected(self) -> None:
+        (self.published_dir / f"{SNAPSHOT_ID}.json").write_bytes(b"{}")
+
+        report = self.run_audit()
+
+        self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
+        self.assertEqual(self.row_count(), 0)
+
+    def test_wrong_symbol_packet_is_rejected(self) -> None:
+        packet = make_packet()
+        packet["instrument"]["symbol"] = "XAUUSD247"
+        payload = json.dumps(packet, separators=(",", ":")).encode()
+        self.write_published(payload)
+
+        report = self.run_audit()
+
+        self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
+        self.assertEqual(self.row_count(), 0)
+
+    def test_catalogued_archive_symlink_is_blocked_without_following(self) -> None:
+        payload = self.payload()
+        self.write_published(payload)
+        self.register(payload)
+        db = self.connect()
+        try:
+            archive_path = db.execute("SELECT archive_path FROM snapshot_objects").fetchone()[0]
+        finally:
+            db.close()
+        archive = self.archive_root / archive_path
+        outside = self.root / "outside.gz"
+        outside.write_bytes(archive.read_bytes())
+        archive.unlink()
+        archive.symlink_to(outside)
+
+        report = self.run_audit()
+
+        self.assertEqual(
+            report["snapshot_id_evaluations"][0]["status"],
+            "ARCHIVE_CORRUPT_BLOCKED",
+        )
+        self.assertIn(
+            "ARCHIVE_PATH_UNSAFE",
+            report["snapshot_id_evaluations"][0]["reason"],
+        )
+        self.assertEqual(self.row_count(), 1)
+        self.assertTrue(outside.is_file())
+
+    def test_noncanonical_gzip_file_in_snapshot_archive_directory_is_reported(self) -> None:
+        directory = self.archive_root / "snapshots" / "real" / "HFMarketsKE-Live2"
+        directory.mkdir(parents=True)
+        path = directory / "mystery.gz"
+        path.write_bytes(b"not a recognized snapshot object")
+
+        report = self.run_audit()
+
+        self.assertEqual(report["snapshot_gzip_orphans"][0]["status"], "UNIDENTIFIABLE_GZIP_ORPHAN")
+        self.assertEqual(
+            report["snapshot_gzip_orphans"][0]["reason"],
+            "NON_CANONICAL_SNAPSHOT_ARCHIVE_NAME",
+        )
+
     def test_publisher_lock_serializes_audit(self) -> None:
         lock = publisher._publisher_lock(self.published_dir)
         lock.__enter__()
