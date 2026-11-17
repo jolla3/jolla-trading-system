@@ -252,6 +252,18 @@ def optional_csv_int(value: Any) -> int | None:
     return parsed
 
 
+def optional_csv_row_int(row: dict[Any, Any], field: str) -> int | None:
+    """Project an optional integer only when the entire CSV record is aligned.
+
+    DictReader uses a None key for surplus columns and None values for missing
+    cells. Either condition makes every positional projection from that event
+    record unsafe, even when individual cells happen to look numeric.
+    """
+    if None in row or any(value is None for value in row.values()):
+        return None
+    return optional_csv_int(row.get(field))
+
+
 def source_object_id(run_id: str, relative_path: str, sha256: str) -> str:
     return hashlib.sha256(f"{run_id}\0{relative_path}\0{sha256}".encode("utf-8")).hexdigest()
 
@@ -925,9 +937,9 @@ def insert_event_occurrences_from_bytes(
                 row.get("capture_server_time_calculated"),
                 row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
-                optional_csv_int(row.get("batch_sequence")),
-                optional_csv_int(row.get("interval_start_msc")),
-                optional_csv_int(row.get("interval_end_msc")),
+                optional_csv_row_int(row, "batch_sequence"),
+                optional_csv_row_int(row, "interval_start_msc"),
+                optional_csv_row_int(row, "interval_end_msc"),
                 utc_now(),
             ),
         )
