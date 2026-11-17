@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture
 
-**Status:** Proposed target architecture; not implementation-ready until Gate 0 and the applicable architecture/data gates are accepted. The current XAUUSD research toolkit design is recorded in §16.8.14; no normalized fact loader or analytical toolkit is implemented.  
+**Status:** Proposed target architecture; not implementation-ready until Gate 0 and the applicable architecture/data gates are accepted. Current XAUUSD research evidence and the next data gate are recorded in §16.8.15. The 271-object raw archive and ten published LIVE snapshots passed read-only integrity/catalogue verification; the header-fingerprint metadata omission, exact-HEAD host acceptance, semantic source admission and typed normalization remain open. No production normalized fact loader or analytical toolkit is implemented.  
 **Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
@@ -1702,3 +1702,42 @@ Tests must prove:
 6. Connect the functions to admitted LIVE normalized views and publish the first descriptive report only for windows that pass their metric-specific gates.
 
 No production database, active collector/runtime change, order path, strategy or model-training work is part of this slice.
+
+
+## 16.8.15 LIVE raw archive verification and catalogue header metadata (2026-11-17)
+
+### Verified raw evidence
+
+The operator's read-only inventory at repository HEAD `2d3885267b69a2b485c69abc539db3180c9f67e8` verified all 271 catalogued gzip objects against their decompressed SHA-256 and original byte count. All 271 parsed as UTF-8-SIG CSV, all catalogue record counts matched logical parsed data-record counts, and no object or CSV parse failures occurred. Total parsed volume was 379,521 data records: 285,797 ticks, 85,777 poll metrics, 7,656 bars and 291 supporting records. There were no empty records and one width anomaly, the known 16-cell STOPPED-run `events.csv` record 4. SQLite integrity was `ok`, with zero foreign-key violations.
+
+The separate read-only snapshot reconciliation reported 10/10 published LIVE JSON snapshots as CATALOGUED_AND_VERIFIED, zero missing catalogue rows/archives and zero identifiable or unidentifiable gzip orphans. These checks close the observed archive-object integrity and published-snapshot catalogue coverage gates. They do not close semantic admission or source-record identity.
+
+### Header fingerprint metadata defect
+
+The 271 false header-fingerprint comparisons are not evidence of 271 source schema mismatches. `archive_catalogue.header_fingerprint()` computes the hash and `commit_source_observation()` accepts `header_fp`, but both calls from `ingest.process_run()` omit `header_fp`. The catalogue therefore receives no header fingerprint from this ingestion path. A compact read-only NULL/non-NULL count must confirm persisted values before repair.
+
+The fix must:
+- compute the fingerprint from the exact raw header sequence using the shared helper;
+- store it for newly registered source objects;
+- safely fill only NULL metadata for existing UNCHANGED objects from their exact hash/size-verified immutable archive bytes;
+- reject or record a finding for any existing non-NULL fingerprint that disagrees with the verified object's header;
+- preserve source gzip objects, SHA-256, row occurrences and source-history identity.
+
+Because `commit_source_observation()` returns early for UNCHANGED, changing only its callers is insufficient. Add an explicit metadata reconciliation path with tests proving idempotence, NULL-only backfill and conflict fail-closed behaviour.
+
+### What is and is not admitted
+
+The raw archive is verified and retained. The single malformed event row remains quarantined at occurrence level. CopyTicks error 4403 / PARTIAL_API_ERROR_PAUSED and the RUNNING-run UNVERIFIED batch/poll remain degraded evidence; they must not be represented as verified continuous tick coverage. The 12 ingestion issue rows and five run-quality rows contain repeated representations of the underlying events.
+
+The inventory performed structural CSV parsing and record-count comparison; it did not validate every semantic field, prove the complete CSV ordinal contract, or admit the source set into DuckDB. No typed adapter exists for every family, and no production fact writer or `research.duckdb` exists.
+
+### Required order
+
+1. Confirm persisted fingerprint NULL/non-NULL counts with a compact read-only SQL query.
+2. Fix and test fingerprint persistence and safe backfill.
+3. Obtain exact-HEAD pinned-host focused and full-suite acceptance, including the malformed-row fail-closed tests.
+4. Produce a concise per-family/source-revision admission matrix, retaining batch and interval quality boundaries.
+5. Prove logical source-record numbering and DuckDB gzip/ordinality behaviour.
+6. Only then implement typed family adapters and the transactional DuckDB fact writer.
+
+No source archive replay, destructive repair, collector/runtime modification, excluded-instrument ingestion or trading authority is authorized by this verification.
