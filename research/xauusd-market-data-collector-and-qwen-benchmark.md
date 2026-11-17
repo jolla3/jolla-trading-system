@@ -793,7 +793,7 @@ A whole-tree dry run also examined DEMO and surfaced an invalid UTF-8 manifest a
 
 #### Implementation draft and acceptance state
 
-The draft implementation is pushed in `research/tools/xauusd_market_data/ingest.py` with six new focused tests at commit `9e75b986af0c96bcf1764af54bafdfe3f05c021b`. The branch has not yet been host-tested. Do not perform an actual archive write until the scoped ingestor tests and full research suite pass on the pinned host.
+The draft implementation is pushed in `research/tools/xauusd_market_data/ingest.py` with six new focused tests at commit `f3d78d532f21908f6a57cc639b813818caf184d6`. The branch has not yet been host-tested. Do not perform an actual archive write until the scoped ingestor tests and full research suite pass on the pinned host.
 
 #### Required design
 
