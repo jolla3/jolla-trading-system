@@ -230,10 +230,17 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
             archive_path="objects/missing.csv.gz",
             write_archive=False,
         )
+        self._add_object("bad-hash", "symbols.csv", good)
+        with sqlite3.connect(self.catalogue) as db:
+            db.execute(
+                "UPDATE source_objects SET sha256=? WHERE source_object_id='bad-hash'",
+                ("0" * 64,),
+            )
         scan = self._scan()
         self.assertEqual(scan.missing_count, 1)
-        self.assertEqual(len(scan.errors), 1)
-        self.assertIn("missing", scan.errors[0].lower())
+        self.assertEqual(len(scan.errors), 2)
+        self.assertTrue(any("missing" in error.lower() for error in scan.errors))
+        self.assertTrue(any("identity mismatch" in error.lower() for error in scan.errors))
         with self.assertRaises(ValueError):
             backfill.apply_scan_result(
                 self.catalogue, self.archive, scan,
@@ -354,6 +361,22 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
             )
         finally:
             db.close()
+
+    def test_cli_apply_updates_and_independently_verifies(self) -> None:
+        data = self._csv_bytes(["field", "value"], [["run_id", "r1"]], bom=True)
+        self._add_object("a", "manifest.csv", data)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = backfill.main([
+                "--catalogue", str(self.catalogue),
+                "--archive", str(self.archive),
+                "--account-mode", "LIVE",
+                "--server", "HFMarketsKE-Live2",
+                "--apply",
+            ])
+        self.assertEqual(result, 0)
+        self.assertIn("HEADER_FP_APPLY=PASS updated=1", output.getvalue())
+        self.assertIn("HEADER_FP_POST_VERIFY=PASS objects=1", output.getvalue())
 
     def test_cli_dry_run_and_verify_only_do_not_create_or_migrate_catalogue(self) -> None:
         data = self._csv_bytes(["field", "value"])
