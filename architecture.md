@@ -1443,9 +1443,9 @@ This accepts the reconciliation implementation against disposable fixtures, incl
 
 ## 16.8.11 LIVE-only raw archive bootstrap and ingestor scope hardening — CLI host-accepted; archive write blocked by CSV-row fingerprint defect
 
-### Host evidence and current blocker
+### Initial host inventory (historical pre-write state)
 
-The intended archive path `$HOME/jolla-market-research/archive` is absent and no `index.sqlite3` was found under the searched home or mounted-storage roots. The source remains in the MT5 Common Files tree at `JollaResearch/HFM/LIVE/HFMarketsKE-Live2`; it must not be moved or modified.
+At the initial inventory, the intended archive path `$HOME/jolla-market-research/archive` was absent and no `index.sqlite3` was found under the searched home or mounted-storage roots. This is historical: the first scoped archive-write attempt later created the archive directory and catalogue file, then failed before any run metadata committed. The current partial archive and recovery gate are recorded in §16.8.12. The source remains in the MT5 Common Files tree at `JollaResearch/HFM/LIVE/HFMarketsKE-Live2`; it must not be moved or modified.
 
 Two LIVE / HFMarketsKE-Live2 / XAUUSD collector runs were observed:
 
@@ -1456,7 +1456,7 @@ Both manifests identify HFM Investments Ltd, KES, collector v1.05 and configured
 
 The preceding unfiltered dry run discovered malformed DEMO manifests (invalid UTF-8 in one run and malformed CSV structure in another) but returned exit code 0. The reason is explicit in `ingest.py`: its dry-run branch returns success unconditionally after per-run errors. Dry-run only parses run manifests and counts CSV files passing `stable_stat`; it does not execute `inspect_csv`, hash files, verify tick batches or prove full data validity.
 
-### Required CLI boundary
+### CLI boundary (implemented and host-accepted)
 
 Add paired `--account-mode` and `--server` selectors. When supplied, filter candidates using the source tree's exact mode/server/run path before parsing manifests. Then require each selected manifest's account mode and server to match the selected tuple. Reject half-specified selectors and selected scopes with no matching runs. Preserve the existing unfiltered default for compatibility, but every LIVE research archive command must select LIVE / HFMarketsKE-Live2 explicitly.
 
