@@ -937,6 +937,7 @@ def read_verified_archived_csv(
     """
     import csv
     import io
+    import zlib
 
     try:
         path = safe_join(archive_root, *Path(archive_path).parts)
@@ -948,7 +949,7 @@ def read_verified_archived_csv(
     try:
         with gzip.open(path, "rb") as stream:
             data = stream.read()
-    except (OSError, EOFError) as exc:
+    except (OSError, EOFError, zlib.error) as exc:
         raise ArchiveObjectConflict(f"archive gzip is corrupt: {archive_path}: {exc}") from exc
 
     actual_size = len(data)
