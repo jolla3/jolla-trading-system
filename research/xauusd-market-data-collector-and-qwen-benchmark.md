@@ -1012,21 +1012,24 @@ The emitted row did not quote that delimiter. It split the detail into two value
 
 The raw source record is immutable and must remain so. The ingestion fix correctly treats the width-anomalous row as malformed and sets all optional event numeric projections to SQL NULL, preventing shifted text or numbers from becoming plausible metadata.
 
-The MQL5 FileWrite reference specifies that delimiters are inserted automatically between written parameters and a line terminator is added. It does not document a CSV quote/escape option. The MQL5 reference separates `FILE_CSV` from `FILE_TXT`; `FileWriteString()` writes a supplied string, while TXT mode does not insert field delimiters. Relevant references:
+The MQL5 FileWrite reference specifies automatic delimiter insertion and a line terminator, but does not document a CSV field-quoting option. `FileWriteString()` is not a byte-exact substitute: in CSV/TXT mode it inserts CR before a bare LF, which would change an embedded LF in a field. Use a binary byte path instead. Relevant references:
 - [MQL5 FileWrite](https://www.mql5.com/en/docs/files/filewrite)
 - [MQL5 FileOpen](https://www.mql5.com/en/docs/files/fileopen)
 - [MQL5 FileWriteString](https://www.mql5.com/en/docs/files/filewritestring)
+- [MQL5 FileWriteArray](https://www.mql5.com/en/docs/files/filewritearray)
+- [MQL5 StringToCharArray](https://www.mql5.com/en/docs/convert/stringtochararray)
 - [MQL5 CopyTicks](https://www.mql5.com/en/docs/series/copyticks)
 - [MQL5 runtime error codes](https://www.mql5.com/en/docs/constants/errorswarnings/errorcodes)
 
 #### Shared CSV serializer contract
 
-The correction must be centralized and lossless:
+The correction must be centralized and lossless. Binary output is required because text-mode `FileWriteString()` inserts CR before a bare LF; using it would violate exact field-value round trips:
 
 - Convert typed values to their current canonical text before field encoding. Preserve existing numeric rendering, boolean text, timestamp formatting, explicit price precision, empty values and UTF-8.
 - Use comma as the delimiter and double quote as the quote character. Quote a field when it contains comma, quote, CR or LF. Double each embedded quote. Preserve embedded line breaks inside the quoted logical field.
 - Join encoded values with commas and terminate each record with explicit CRLF.
-- Write the assembled record using `FileWriteString()` through a `FILE_TXT|FILE_ANSI` UTF-8 handle. Do not let `FILE_CSV` insert its own delimiters, and do not mix `FileWrite()` with the serialized row writer.
+- Convert the assembled record with `StringToCharArray(record, bytes, 0, WHOLE_ARRAY, CP_UTF8)`. The whole-string conversion includes a terminal NUL; exclude that final byte from the CSV payload.
+- Open the file in `FILE_BIN` mode and write the remaining UTF-8 bytes with `FileWriteArray()`. Require the returned element count to equal the payload length. This avoids automatic delimiters and text-mode newline conversion. Do not mix `FileWrite()`, `FileWriteString()` or binary row emission in one file.
 - Route all CSV headers and data records through the same helper. Audit every dynamic string field, especially event details, manifest values, symbol description/path/reason strings and any future free-text metadata.
 - Keep CSV records append-only. Do not rewrite or re-archive malformed historical files.
 
