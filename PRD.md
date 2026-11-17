@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained; the current delivery position is recorded in Sections 17.7–17.16. The active milestone is the HFM LIVE / HFMarketsKE-Live2 / XAUUSD research foundation and descriptive analysis toolkit. The 271-object raw archive and ten published LIVE snapshots have now passed read-only integrity/catalogue verification. A source-object header-fingerprint metadata omission and exact-HEAD host acceptance remain open; semantic source admission, source-record semantics, typed source-family adapters and the normalized fact loader are not yet complete. The broader AI trading system and its later authorization stages remain the intended destination.  
+**Status:** Long-term product destination retained. The current HFM LIVE / HFMarketsKE-Live2 / XAUUSD research milestone and its next gate are recorded in §17.19. The 271-object raw archive and ten published LIVE snapshots have passed integrity/catalogue verification. The 271 missing `source_objects.header_fingerprint` values have now been backfilled from verified immutable archives and independently recomputed: 271/271 correct, zero missing or mismatched. Pinned-host acceptance at code commit `83104134d4494dddd2afd34b0a06c6fa2190c260` passed the 237-test research suite, and the real catalogue repair completed with a verified SQLite backup. Source-record semantics, complete typed source-family adapters, normalized DuckDB facts and the descriptive research toolkit remain future work. The broader portfolio-aware AI trading product and its separate authorization stages remain the destination.
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -1645,3 +1645,56 @@ A dedicated CLI, research/tools/xauusd_market_data/backfill_header_fingerprints.
 #### Implementation staged for host acceptance (2026-11-17)
 
 Implemented in the feature branch: verified immutable-archive header extraction; source-object identity checks; NULL-only fingerprint persistence including unchanged observations; ingestion wiring for new objects, append-only revisions and existing-chunk recovery; and the scoped backfill CLI. The CLI defaults to read-only dry-run, supports explicit --apply and --verify-only, validates the full selected scope before a transactional apply, revalidates inside the transaction, and performs a fresh post-apply read-only recomputation. New tests cover these paths and failure cases. **Code review complete; pinned-host focused and full research test execution pending.** No real catalogue write has been run.
+
+
+## 17.19 Header-fingerprint repair applied and independently verified (2026-11-17)
+
+This update supersedes the pending-acceptance and pending-repair wording in §17.18. It does not replace the long-term product requirements or authorize normalized fact loading, Qwen inference, collector runtime changes or broker execution.
+
+### Exact code and host acceptance
+
+The implementation code was tested at feature-branch commit `83104134d4494dddd2afd34b0a06c6fa2190c260` on the pinned host (Python 3.14.4 / DuckDB 2.0.0). The operator reported:
+
+- Collector source-contract tests: **6/6 passed**.
+- Header-fingerprint backfill tests: **13/13 passed**.
+- Complete research test suite: **237/237 passed**.
+- Final Git worktree: clean.
+
+The run emitted non-failing `ResourceWarning` diagnostics from existing test fixtures/database cleanup. They did not change the test exit result. The full suite's expected malformed-UTF-8 fixture logged its deliberate error case; the test itself passed.
+
+### Real LIVE catalogue repair
+
+The exact scope was LIVE / HFMarketsKE-Live2. The final read-only preflight reported:
+
+```text
+HEADER_FP_INVENTORY=objects=271 verified=271 errors=0 missing=271 matching=0
+HEADER_FP_DRY_RUN=PASS would_update=271 catalogue_unchanged=true
+```
+
+A SQLite online backup was created before applying the change:
+
+`$HOME/jolla-market-research/backups/index.sqlite3.before-header-fingerprint-backfill-20261117T165047Z.sqlite3`
+
+The backup passed `PRAGMA integrity_check` and its source-object count/null-fingerprint count matched the live catalogue: 271 / 271.
+
+The explicit transaction updated only NULL `source_objects.header_fingerprint` values:
+
+```text
+HEADER_FP_APPLY=PASS updated=271 already_correct=0
+HEADER_FP_POST_VERIFY=PASS objects=271 all_fingerprints_recomputed=true
+HEADER_FP_VERIFY=PASS objects=271 all_fingerprints_recomputed=true
+```
+
+The separate read-only verification independently decompressed and recomputed all 271 headers. Final state: 271/271 populated and correct; zero missing; zero conflicts; zero archive-verification errors. The host worktree remained clean.
+
+### Scope and safety boundary
+
+Only the missing header-fingerprint metadata in the existing SQLite raw-archive catalogue was repaired. The utility did not rewrite original CSV files or gzip objects, modify source observations/path heads/chunks, touch published snapshots or MT5 Common Files, or launch/reconfigure the active collector. No production `research.duckdb`, normalized facts, Qwen runner or broker-command path was created.
+
+The existing quality exceptions remain part of the evidence: the STOPPED-run CopyTicks error 4403 interval and the RUNNING-run UNVERIFIED cursor-boundary interval are not continuous verified coverage. The malformed historical event row remains preserved and structurally classified; this metadata repair did not rewrite it.
+
+### Next engineering gate
+
+The next gate is the **logical CSV record-identity and pinned DuckDB gzip/ordinality experiment**, using disposable fixtures and DuckDB 2.0.0. Prove source-record ordinals for UTF-8 BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths, and final-newline/no-final-newline cases. Measure full gzip parse/filter cost versus safe alternatives; do not assume a logical suffix filter avoids full decompression.
+
+After that gate, complete explicit typed validators/adapters for each source family, then finalize the transactional DuckDB fact writer and failure/replay tests. Production `research.duckdb` remains uncreated until those gates pass. The active scope remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; XAUUSD247/Gold247 remains excluded. No active collector/runtime mutation, strategy change, AI decision runner or trading authority is authorized by this update.
