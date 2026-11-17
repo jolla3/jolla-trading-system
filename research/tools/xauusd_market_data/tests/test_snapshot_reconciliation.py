@@ -363,6 +363,36 @@ class SnapshotReconciliationTests(unittest.TestCase):
         self.assertEqual(report["summary"]["published_json_files"], 0)
         self.assertEqual(report["summary"]["catalogue_rows"], 0)
 
+    def test_missing_catalogue_schema_is_not_migrated_in_audit_or_apply(self) -> None:
+        self.db_path.unlink()
+        db = sqlite3.connect(self.db_path)
+        try:
+            db.execute("CREATE TABLE sentinel (value TEXT NOT NULL)")
+            db.execute("INSERT INTO sentinel VALUES ('preserve')")
+            db.commit()
+        finally:
+            db.close()
+        before = hashlib.sha256(self.db_path.read_bytes()).hexdigest()
+
+        with self.assertRaises(reconciliation.ReconciliationError):
+            self.run_audit()
+        with self.assertRaises(reconciliation.ReconciliationError):
+            reconciliation._open_catalogue_for_apply(self.db_path)
+
+        after = hashlib.sha256(self.db_path.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
+        db = sqlite3.connect(self.db_path)
+        try:
+            tables = {
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            self.assertEqual(tables, {"sentinel"})
+            self.assertEqual(db.execute("SELECT value FROM sentinel").fetchone()[0], "preserve")
+        finally:
+            db.close()
+
     def test_missing_catalogue_database_is_not_created(self) -> None:
         path = self.archive_root / "index.sqlite3"
         path.unlink()
