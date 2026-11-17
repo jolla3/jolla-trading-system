@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained; the latest delivery position is recorded in Sections 17.7–17.11. The active milestone remains the read-only HFM LIVE XAUUSD research data foundation. SQLite archive-catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source-revision admission/quarantine, the read-only SQLite catalogue snapshot adapter and the snapshot catalogue reconciliation tool are implemented and host-verified. The real LIVE snapshot coverage audit, exporter/collector coexistence, MetaEditor verification and source-record/normalizer gates remain open. The broader AI trading system and its later authorization stages remain the intended destination.  
+**Status:** Long-term product destination retained; the current delivery position is recorded in Sections 17.7–17.15. The active milestone is the read-only HFM LIVE / HFMarketsKE-Live2 / XAUUSD research foundation and descriptive analysis toolkit design. Archive/catalogue hardening, source admission/quarantine, the read-only tick catalogue adapter and snapshot reconciliation are implemented. The latest malformed-row fail-closed correction awaits pinned-host acceptance; full archive/snapshot verification, source-record semantics, typed source-family adapters and the normalized fact loader remain open. The broader AI trading system and its later authorization stages remain the intended destination.  
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -1110,3 +1110,102 @@ A separate read-only revision classification found 261 catalogued source files u
 6. Only then update the typed normalized-store design and implement a disposable-fixture normalizer. Production database creation remains a separate approval gate.
 
 The active source remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is not research input. XAUUSD247/Gold247 is excluded entirely from this active research path. The active MT5 collector/runtime must not be stopped, restarted, reconfigured or patched as part of these gates.
+
+## 17.15 XAUUSD research toolkit and data-quality engine design (2026-11-17)
+
+**Status:** Architecture/design only. No analytical module or normalized fact loader is implemented by this section. The product destination in Sections 1–11 remains unchanged. The active research dataset is exactly **HFM LIVE / HFMarketsKE-Live2 / XAUUSD**. No other instrument's observations, files, fixtures or metrics may enter this workstream. Disposable synthetic fixtures are permitted for engineering tests only.
+
+### Product objective
+
+Build a reproducible, read-only market-data research toolkit that turns admitted raw XAUUSD evidence into validated observations, descriptive measurements and frozen research datasets. It must expose what the feed actually shows, what is missing, and which calculations are safe to use. It must not generate trade direction, silently repair raw evidence, or turn a data-quality score into a trading signal.
+
+The first toolkit deliverables are:
+- tick and quote update frequency, with MqlTick flag semantics preserved;
+- spread distributions in USD/oz price units and broker points;
+- quote-update intervals, stale-quote age and collector/poll gaps as separate measurements;
+- volatility and range/return distributions over explicitly defined windows;
+- session/time-bucket summaries only where clock and session evidence support them;
+- completed-bar integrity, duplicate/conflict and expected-interval checks;
+- server-clock observations, offset stability and UTC-mapping confidence;
+- a versioned data-quality report that states which metrics/windows are eligible, degraded, invalid or unknown.
+
+These are descriptive measurements, not mandatory AI votes or directional filters.
+
+### Source and storage authority
+
+1. Original collector CSV bytes and published snapshot JSON bytes remain immutable evidence. The content-addressed gzip archive is the raw preservation layer.
+2. SQLite index.sqlite3 remains the raw archive catalogue and source-observation history. It is not the normalized fact store.
+3. One local DuckDB research.duckdb remains the selected normalized analytical store, but it is **not created or authorized yet**. DuckDB owns normalized facts, source epochs, quality assessments and accepted checkpoints in one transaction.
+4. Parquet is an on-demand export for frozen datasets, not a second permanent mirror.
+5. The future decision/risk/execution ledger remains separate SQLite and is outside this milestone.
+
+The normalizer must read only fully verified immutable archive objects and verified published-snapshot archive objects. It must never read actively appended MT5 Common Files as its fact source. SQLite is a read-only upstream catalogue during normalization; no cross-database transaction is claimed.
+
+### Canonical observation and provenance contract
+
+- Keep source run, account mode, exact server, exact symbol, source-relative path, schema/header fingerprint, immutable source-object ID/hash, source epoch and source record identity on every normalized observation.
+- Normalized occurrence identity is (source_epoch_id, source_record_number). Market identities such as (run_id, symbol, tick_sequence) are non-unique diagnostic/grouping keys, never a reason to discard an occurrence.
+- Define source_record_number as the one-based logical CSV data-record ordinal after the header. Retain physical line start/end separately for diagnostics. Before production loading, prove the parser contract for UTF-8 BOM, LF, CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline/no-terminal-newline cases. If the parser cannot map a record unambiguously, quarantine/defer the source; do not guess.
+- Preserve exact raw server-time strings and millisecond values. UTC is nullable and is populated only from a defensible time mapping with its source observations, interval, method/version and quality. A single current offset must never be applied to an entire historical run.
+- Preserve completed bars, forming-bar sightings, quote observations, tick rows, CopyTicks poll calls, clock samples, sessions, symbol specifications, collector events and published snapshots as distinct fact families. A snapshot is not a substitute for its raw source records.
+- Repeated source occurrences remain present. Identical bar sightings may be grouped in a derived canonical view; conflicting sightings remain visible and flagged. Forming bars never overwrite completed bars.
+
+### Quality model: separate gates, not one green check
+
+Quality is evaluated at five levels:
+1. **Archive integrity:** safe path, immutable object identity, decompressed size/hash, gzip CRC, schema and encoding.
+2. **Revision admission:** complete observation history, append-prefix proof, accepted source epoch/checkpoint and persistent quarantine rules.
+3. **Record semantics:** field width/types, finite numeric values, valid quote ordering, tick sequence/time behaviour, bar OHLC constraints and explicit collector boundary/error metadata.
+4. **Window continuity:** verified tick/poll boundaries, missing sequence ranges, clock coverage, quote-age intervals, expected market-open intervals and source-set identity.
+5. **Metric-specific eligibility:** each calculation declares which source families, record states, continuity guarantees and minimum coverage it requires.
+
+A file may be structurally readable while its observations are not eligible for a continuity-sensitive metric. An UNVERIFIED batch, non-zero CopyTicks error, capped/stalled cursor, sequence gap or backwards timestamp must remain in raw evidence and be reflected in quality findings. Such rows are not silently promoted to a verified continuous tick stream. The observed CopyTicks API error 4403 and UNVERIFIED_PAUSED batch in the current LIVE archive are explicit degraded intervals, not values to interpolate across.
+
+Missing observations must not be synthesized. A quiet market, a closed session, a stale quote, a collector outage and an unverified poll are different states. Session API rows are retained verbatim; zero/zero intervals are not assigned guessed open/closed semantics. Missing bar intervals count as gaps only after the expected trading interval is established from validated schedule and observed market behaviour.
+
+### Metric semantics and acceptance
+
+- **Tick frequency:** count eligible quote/tick occurrences per measured elapsed interval. Report the included flags, interval boundaries, excluded/degraded duration and coverage denominator. Never call every MqlTick a trade.
+- **Spread:** calculate only from finite, positive, non-crossed Bid/Ask observations. Report price units and points separately, plus distribution/percentiles and sample count. Do not use one snapshot to set universal thresholds.
+- **Quote gaps:** report inter-observation intervals, stale age and poll-call gaps separately. Do not label a long interval as missing market data without session/collector evidence.
+- **Volatility:** version the return/range formula, sampling frequency, window, units and eligible input set. Tick-derived and bar-derived estimates remain distinct; do not splice them into one series without a documented method.
+- **Sessions:** retain raw broker schedule and observed quote activity. Convert to local/UTC buckets only with verified clock mapping; otherwise report broker-server-time buckets and mark timezone uncertainty.
+- **Bar integrity:** validate finite OHLC values, low <= min(open, close), high >= max(open, close), low <= high, completion state, timeframe alignment, duplicate sightings and conflicting values. Missing intervals are assessed against verified expected trading windows, not a continuous 24-hour assumption.
+- **Clock consistency:** compare raw calculated-server, last-quote, GMT and local observations; report offset distribution, drift, discontinuity and confidence. The earlier observed UTC+2 offset is a point-in-time observation, not a permanent conversion rule.
+
+Every metric/report row must carry its formula ID/version, units, window, source-set fingerprint, source occurrence references, capture/calculation time, coverage denominator and quality status. Unknown/ineligible results are explicit null/status records, never plausible zeros.
+
+### Existing implementation audit and blockers
+
+The repository currently contains raw archive/catalogue, ingestion, snapshot publication/reconciliation, source-admission and catalogue-snapshot modules, a benchmark harness, MQL5 collector/exporter sources, one market-state JSON schema and tests for those boundaries. It does **not** yet contain a normalized DuckDB fact loader or the analytical toolkit listed above.
+
+The current catalogue_snapshot.py adapter is specifically tick-source-oriented (ticks_XAUUSD_*.csv, tick headers and the hfm-mt5-ticks-v1 namespace). It is not yet a complete admission/verification adapter for bars, quote snapshots, poll metrics, clock samples, sessions, symbol specifications, events or published JSON snapshots. Extend with explicit typed source-family contracts; do not disguise this as one permissive generic CSV loader.
+
+Latest host evidence recorded for the actual scoped LIVE archive:
+- two runs under LIVE / HFMarketsKE-Live2;
+- 271 immutable gzip objects, 266 source-path heads and 271 source-file observations;
+- 12 ingestion issues and five run-quality issues;
+- SQLite integrity_check=ok, zero foreign-key violations and zero recorded archive-integrity findings;
+- five changed bar-file revisions classified APPEND_ONLY in the read-only source comparison;
+- CopyTicks API error 4403 / PARTIAL_API_ERROR_PAUSED, plus an UNVERIFIED_PAUSED batch;
+- the latest ingestion command exited non-zero after partial per-run commits.
+
+This does not establish that every gzip object has now passed a full hash/size verification against the catalogue, that the ten published snapshots are fully reconciled, or that the normalized store is ready. The latest malformed-row fail-closed code is committed but still awaits pinned-host tests: 45 archive-catalogue tests, 25 ingestor tests and 218 total research tests are expected. Preserve the current archive and database; do not delete/recreate them or perform another ingestion retry before that acceptance.
+
+### Architecture challenge
+
+- **What breaks:** using the current observed head as admission; treating structural CSV validity as analytical continuity; assuming timestamps uniquely identify ticks; collapsing repeated observations; mapping server time with a fixed offset; counting closed-session quiet as missing data; trusting the latest forming bar; and letting malformed records shift columns into plausible numeric facts.
+- **What is overkill:** a streaming cluster, Kafka, Redis, a second catalogue, a permanent Parquet mirror, a vector database, dashboards, paid market/news services or LLM inference over every tick.
+- **What was missing:** typed admission for every source family, a proved logical-record identity contract, metric-specific coverage/eligibility, separate poll-versus-market gap semantics, and a reproducible quality report tied to exact source revisions.
+
+### Delivery order
+
+1. Complete the pending host test acceptance for the malformed-row projection hardening. Do not retry ingestion before it passes.
+2. Run one bounded read-only archive verification/reconciliation against the existing 271 objects and SQLite catalogue; report exact verified, missing, corrupt and unregistered counts. Separately audit the ten published LIVE snapshots against the existing catalogue. No --apply unless a complete report is reviewed.
+3. Close the CSV logical-record/source-occurrence contract with focused fixtures for BOM, line endings, blank records, quoting, malformed widths and final newline semantics. Measure DuckDB 2.0.0 gzip/ordinality cost.
+4. Specify and test typed source-family adapters for ticks, poll metrics, quotes, clocks, bars, forming bars, sessions, symbols, events and published snapshots.
+5. Finalize the DuckDB typed schema, fact-writer transaction, source epoch/checkpoint and crash-recovery contract. Only then create research.duckdb.
+6. Build pure, deterministic quality and measurement functions with synthetic fixtures, then connect them to admitted normalized views. No LIVE result is published until its exact input window passes the relevant quality gate.
+7. Produce reproducible descriptive reports and frozen datasets. Only after sufficient validated observations exist should market-regime/predictive research begin.
+
+No code, collector/runtime change, trading capability, strategy, ML training or AI decision runner is authorized by this design section.
