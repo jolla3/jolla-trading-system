@@ -91,13 +91,15 @@ def scan_source_objects(
             so.original_size,
             so.archive_path,
             so.content_type,
-            so.header_fingerprint
+            so.header_fingerprint,
+            r.account_mode AS run_account_mode,
+            r.server AS run_server
         FROM source_objects AS so
-        INNER JOIN runs AS r ON r.run_id = so.run_id
-        WHERE r.account_mode=? AND r.server=?
+        LEFT JOIN runs AS r ON r.run_id = so.run_id
+        WHERE so.run_id LIKE ?
         ORDER BY so.run_id, so.relative_path, so.sha256
         """,
-        (account_mode, server),
+        (f"{account_mode}|{server}|%",),
     ).fetchall()
 
     if not rows:
@@ -108,6 +110,15 @@ def scan_source_objects(
 
     for row in rows:
         soid = row["source_object_id"]
+        if (
+            row["run_account_mode"] != account_mode
+            or row["run_server"] != server
+        ):
+            errors.append(
+                f"{soid}:run_scope_metadata_mismatch:"
+                f"stored={row['run_account_mode']!r}/{row['run_server']!r}"
+            )
+            continue
         try:
             if row["content_type"] != "csv":
                 raise ArchiveObjectConflict(
