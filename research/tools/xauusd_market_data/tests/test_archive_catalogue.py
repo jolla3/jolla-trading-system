@@ -238,6 +238,41 @@ class ArchiveCatalogueTests(unittest.TestCase):
         self.assertEqual(stored, first)
         db.close()
 
+    def test_commit_source_observation_rejects_conflicting_archive_identity(self) -> None:
+        db = self._connect()
+        digest = "d" * 64
+        plan1 = ac.plan_source_observation(
+            db, run_id="r1", relative_path="manifest.csv",
+            observed_sha256=digest, observed_size=100,
+        )
+        soid = ac.commit_source_observation(
+            db, plan1, run_id="r1", relative_path="manifest.csv",
+            observed_sha256=digest, observed_size=100,
+            archive_path="original.gz",
+        )
+        db.execute(
+            "DELETE FROM source_path_heads WHERE run_id=? AND relative_path=?",
+            ("r1", "manifest.csv"),
+        )
+        plan2 = ac.plan_source_observation(
+            db, run_id="r1", relative_path="manifest.csv",
+            observed_sha256=digest, observed_size=100,
+        )
+        with self.assertRaises(ac.ArchiveObjectConflict):
+            ac.commit_source_observation(
+                db, plan2, run_id="r1", relative_path="manifest.csv",
+                observed_sha256=digest, observed_size=100,
+                archive_path="different.gz",
+                header_fp=ac.header_fingerprint(["field", "value"]),
+            )
+        stored = db.execute(
+            "SELECT archive_path, header_fingerprint FROM source_objects WHERE source_object_id=?",
+            (soid,),
+        ).fetchone()
+        self.assertEqual(stored[0], "original.gz")
+        self.assertIsNone(stored[1])
+        db.close()
+
     def test_a_b_a_reversion(self) -> None:
         db = self._connect()
         for sha, size in [("A", 10), ("B", 20), ("A", 10)]:
