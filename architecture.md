@@ -1376,7 +1376,7 @@ Host acceptance on 2026-11-17 at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc
 This accepts the adapter and admission state contract against disposable SQLite/archive/DuckDB fixtures. It does not prove coverage/reconciliation of every real LIVE snapshot, implement or validate normalized fact loading, create production `research.duckdb`, or authorize changes to the active MT5 collector/runtime.
 
 
-## 16.8.10 Snapshot catalogue coverage and identity-aware reconciliation — design (2026-11-17)
+## 16.8.10 Snapshot catalogue coverage and identity-aware reconciliation — implementation draft (host acceptance pending, 2026-11-17)
 
 ### Problem and authority
 
@@ -1397,14 +1397,14 @@ The current publisher does not supply a collector `run_id` to `archive_published
 
 ### Audit and explicit apply protocol
 
-Implement a separate `snapshot_reconciliation.py` tool rather than adding hidden recovery to normal publishing:
+The separate `research/tools/xauusd_market_data/snapshot_reconciliation.py` implementation draft keeps recovery out of normal publishing. It has 24 authored regression test methods; host acceptance is pending:
 
-- Default operation is read-only audit. It requires an existing `published_dir` and existing `archive_root/index.sqlite3`; it must not create directories, databases, migrations, or reports.
+- Default operation is read-only audit. It requires an existing `published_dir` and existing `archive_root/index.sqlite3`; it must not create directories, databases, migrations, or reports. It shares the publisher's `.snapshot-publisher.lock` file, which may be created in the published directory if absent. No SQLite database bytes, archive objects or published JSON payload bytes are modified by audit.
 - Use a bounded published-file scan and a single short SQLite `mode=ro` / `query_only` metadata snapshot. Materialize the relevant `snapshot_objects` rows and close the read transaction before gzip verification. Do not call `connect_catalogue` for audit: it creates schema, applies migrations and changes journal settings.
 - Use the same per-published-directory publisher lock so the scan cannot race a publisher. Reject symlinked roots/files and path escapes. Bound snapshot JSON payloads to the publisher's 2 MB contract and verify stable file identity while reading.
 - Compare each validated payload against all catalogue rows for its `snapshot_id`. Zero rows means registration is missing; one row must match digest, size, environment, server and schema; multiple or conflicting rows are integrity failures. Verify the referenced gzip object rather than trusting a row.
 - Match canonical gzip orphans by their decompressed content hash and embedded identity. A valid orphan with a validated identity is recoverable; an unidentifiable or corrupt orphan remains a finding and is never auto-registered.
-- Default audit prints a deterministic machine-readable report to stdout and changes no SQLite or archive bytes. It must not call the generic `recover_unreferenced_archive_objects`, which scans all archive kinds and records generic findings.
+- Default audit prints a deterministic machine-readable report to stdout and changes no SQLite or archive payload bytes. It must not call the generic `recover_unreferenced_archive_objects`, which scans all archive kinds and records generic findings. Published JSON files are re-read immediately before apply; gzip paths are opened without following symlinks and checked for stable file identity.
 - Mutations require an explicit `--apply`. Apply only validated identities using `archive_published_snapshot` and its exact-byte idempotency/repair rules. Existing matching rows are no-ops; missing gzip may be restored from exact payload bytes; corrupt or conflicting existing objects are preserved and block the item. Never overwrite a corrupt object or create a second identity for the same snapshot ID with different bytes.
 - The apply path must require the existing catalogue schema and migration version. It must not call `connect_catalogue`, auto-migrate, create a missing database, or change journal mode. Apply one snapshot identity per transaction so one failed object cannot partially commit another. A crash after gzip publication but before row commit must be safely retryable from the same validated bytes.
 - The tool stays separate from `ingest.py`, does not read active MT5 Common Files, does not alter the running exporter/collector, and does not create `research.duckdb`. Keep output terminal-only; create no persistent logs/cache files.
@@ -1423,4 +1423,4 @@ Use disposable published directories, archive roots and temporary SQLite catalog
 - **What is overkill:** a second registry, background service, new schema migration, cross-database transaction, or a general workflow engine. The existing `snapshot_objects` table and `archive_published_snapshot` API remain the identity and repair authority.
 - **What was missing:** a deterministic coverage report, an explicit distinction between canonical content-identifiable snapshot orphans and anonymous gzip files, and a separate opt-in apply boundary.
 
-This design authorizes only the audit/reconciliation tool and disposable tests. It does not authorize normalized fact loading or production database creation.
+Implementation draft is committed with 24 authored tests in `tests/test_snapshot_reconciliation.py`. Host execution remains pending; no pass count is claimed. Use the focused module, publisher regression module and full suite before using this tool on real data. This design authorizes only the audit/reconciliation tool and disposable tests. It does not authorize normalized fact loading or production database creation.

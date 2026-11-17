@@ -760,11 +760,11 @@ This accepts the adapter and admission state contract against disposable SQLite/
 The adapter does not authorize normalized facts or production database creation.
 
 
-### 11.11 Snapshot catalogue coverage and identity-aware reconciliation — design (2026-11-17)
+### 11.11 Snapshot catalogue coverage and identity-aware reconciliation — implementation draft (host acceptance pending, 2026-11-17)
 
 The publisher archives snapshots only when `--archive-root` is supplied. Because final JSON publication, gzip publication, catalogue-row insertion and SQLite commit are separate durability steps, a published file or canonical gzip can survive without a `snapshot_objects` row. The adapter in §11.10 does not close this separate snapshot-catalogue gap.
 
-The next tool is a separate `snapshot_reconciliation.py` audit/apply command. Audit is read-only by default and reports to stdout. It requires an existing `published_dir` and existing `archive_root/index.sqlite3`; it may not create directories, databases, migrations or report files. It shares the publisher lock and reads catalogue metadata in one short SQLite read-only transaction, closing that transaction before archive verification. It must not call migration-capable `connect_catalogue`.
+The implementation draft is a separate `snapshot_reconciliation.py` audit/apply command, with 24 authored regression tests; host execution is pending. Audit is read-only by default and reports to stdout. It requires an existing `published_dir` and existing `archive_root/index.sqlite3`; it may not create directories, databases, migrations or report files. It shares the publisher's `.snapshot-publisher.lock` file, which may be created in the published directory if absent, and reads catalogue metadata in one short SQLite read-only transaction, closing that transaction before archive verification. It must not call migration-capable `connect_catalogue`.
 
 A published `<snapshot_id>.json` is a recovery anchor only after stable-file checks, strict JSON decoding (duplicate keys and NaN/Infinity rejected), exact filename/embedded ID agreement, pinned schema validation, and LIVE / real / HFMarketsKE-Live2 / HFM / XAUUSD packet validation. A canonical gzip path `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` is not trusted by name alone: stream to EOF, verify CRC, decompressed length and SHA-256 against its filename, then validate the embedded packet and snapshot ID. This permits recovery from a genuine crash-after-gzip-before-catalogue window while preserving the rule that anonymous/corrupt gzip files are not auto-registered.
 
@@ -775,4 +775,4 @@ Plan challenge:
 - **Overkill:** another catalogue, schema migration, service/daemon, general-purpose workflow engine, or registration of every generic `.gz` file.
 - **Missing distinction:** a gzip's path alone is insufficient, but a canonical snapshot gzip with verified content and embedded packet identity can be recovered; unrecognizable files stay anonymous findings.
 
-Tests must prove the read-only audit does not change catalogue bytes/schema or archives; apply is opt-in, idempotent and per-object transactional; missing archives can be rebuilt only from exact bytes; corrupt archives are never overwritten; valid gzip orphans can be reconciled from embedded identity; and invalid/unidentifiable orphans remain unregistered.
+The current 24-method fixture suite is authored but not host-accepted. Tests must prove the read-only audit does not change catalogue bytes/schema or archive objects; apply is opt-in, idempotent and per-object transactional; missing archives can be rebuilt only from exact bytes; corrupt archives are never overwritten; valid gzip orphans can be reconciled from embedded identity; and invalid/unidentifiable orphans remain unregistered.

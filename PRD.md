@@ -940,13 +940,13 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
 The committed test modules contain 27 catalogue-adapter tests and 28 admission-state tests. The full research suite contains 172 tests at the accepted commit. Preserve terminal-only test output, disable bytecode/cache artifacts, and verify the worktree remains clean.
 
 
-## 17.11 Snapshot catalogue coverage and identity-aware reconciliation — design (2026-11-17)
+## 17.11 Snapshot catalogue coverage and identity-aware reconciliation — implementation draft (host acceptance pending, 2026-11-17)
 
-The read-only SQLite/archive adapter and admission state contract are now host-accepted (§17.10). The next blocker is proving that every published LIVE snapshot intended for research has a catalogue identity and verified immutable gzip object. The publisher's `--archive-root` remains optional, and JSON publication, gzip publication, catalogue insertion and SQLite commit are separate durability steps.
+The read-only SQLite/archive adapter and admission state contract are host-accepted (§17.10). The separate reconciliation implementation draft is committed at `snapshot_reconciliation.py` with 24 authored regression tests; host execution is pending. The blocker remains proving that every published LIVE snapshot intended for research has a catalogue identity and verified immutable gzip object. The publisher's `--archive-root` remains optional, and JSON publication, gzip publication, catalogue insertion and SQLite commit are separate durability steps.
 
 ### Product requirement
 
-Provide an explicit, deterministic audit of a supplied published-snapshot directory against an existing archive catalogue. The audit must reveal missing catalogue rows, missing/corrupt gzip objects, identity conflicts and valid recoverable orphans. It must not mutate anything by default. Repair requires an explicit apply mode and may register only snapshot identities proven from exact validated bytes.
+Provide an explicit, deterministic audit of a supplied published-snapshot directory against an existing archive catalogue. The audit must reveal missing catalogue rows, missing/corrupt gzip objects, identity conflicts and valid recoverable orphans. Default audit does not mutate SQLite or archive payload bytes; it uses the publisher's `.snapshot-publisher.lock` coordination file, which may be created in the published directory if absent. Repair requires explicit `--apply` and may register only snapshot identities proven from exact validated bytes.
 
 ### Identity and recovery rules
 
@@ -958,7 +958,7 @@ Provide an explicit, deterministic audit of a supplied published-snapshot direct
 
 ### Operational boundary
 
-The audit uses a short read-only SQLite snapshot, closes it before archive verification, shares the publisher lock, and writes a terminal-only report. It requires an existing archive database and schema. It must not call the migration-capable `connect_catalogue` path, create a database, migrate schema, change journal mode, read active MT5 Common Files, modify the collector/exporter, or create production `research.duckdb`. Mutations require explicit `--apply`, use the existing snapshot archive API, and commit one identity per transaction. It remains separate from `ingest.py`.
+The implementation draft uses a short read-only SQLite snapshot, closes it before archive verification, shares the publisher lock file, and writes a terminal-only report. The lock file may be created if absent; audit leaves SQLite database bytes, archive objects and published JSON payloads unchanged. It requires an existing archive database and schema. It must not call the migration-capable `connect_catalogue` path, create a database, migrate schema, change journal mode, read active MT5 Common Files, modify the collector/exporter, or create production `research.duckdb`. Apply opens the existing database with SQLite `mode=rw`, rechecks published JSON bytes before mutation, uses the existing snapshot archive API, and commits one identity per transaction. It remains separate from `ingest.py`.
 
 ### Required tests and plan challenge
 
@@ -968,4 +968,4 @@ Tests must cover missing rows, matching rows, missing/corrupt archives, crash wi
 - **What is overkill:** a second registry, background service, schema migration, distributed lock or cross-database transaction. Existing `snapshot_objects` and `archive_published_snapshot` remain authoritative.
 - **What was missing:** coverage reporting and a proof-based distinction between recoverable canonical snapshot archives and anonymous/corrupt gzip orphans.
 
-This section authorizes the reconciliation tool and disposable fixtures only. The normalized fact loader, production database and active MT5 runtime remain outside scope.
+Implementation draft: `research/tools/xauusd_market_data/snapshot_reconciliation.py`; 24 test methods are authored in `tests/test_snapshot_reconciliation.py`, but host execution is pending. This section authorizes only further hardening and disposable fixture tests until host acceptance. The normalized fact loader, production database and active MT5 runtime remain outside scope.

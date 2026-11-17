@@ -225,13 +225,33 @@ Host acceptance at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc7`: **27/27** 
 
 The `--archive-root` flag remains optional for backward compatibility. Every LIVE snapshot intended for normalized research must use it and pass a catalogue-coverage audit. The snapshot retry implementation verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. The JSON publish, gzip archive and SQLite registration remain separate durability steps; unindexed published JSON still requires identity-aware reconciliation.
 
-### Snapshot coverage/reconciliation — design queued
+### Snapshot coverage/reconciliation — implementation draft (host acceptance pending)
 
-The next tool is a separate `snapshot_reconciliation.py` audit/apply command. Its default audit is read-only, requires an existing catalogue database and published directory, uses the publisher lock and a short SQLite `mode=ro` snapshot, then verifies archives after releasing the read transaction. It must not call `connect_catalogue`, create/migrate the database or write report files.
+Implemented draft: `xauusd_market_data/snapshot_reconciliation.py`. A separate read-only audit is the default; explicit `--apply` registers only identities proven from exact validated bytes. It shares the publisher's `.snapshot-publisher.lock` file. That coordination file may be created in the published directory when absent; audit does not change SQLite database bytes, archive objects or published JSON payloads.
 
-A published JSON file is a candidate identity anchor only after stable-file, strict JSON, schema, exact filename/embedded ID and LIVE / HFM / HFMarketsKE-Live2 / XAUUSD checks. A canonical `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` orphan may also be recoverable, but only after CRC, decompressed size/hash, JSON/schema and embedded snapshot identity all verify. The gzip path alone is insufficient. Other anonymous/corrupt gzip orphans remain findings, not catalogue rows. Exact validated bytes may be applied explicitly using `archive_published_snapshot`; missing archives can be repaired from exact bytes, corrupt objects are never overwritten. Do not fabricate `run_id`.
+The audit requires an existing catalogue database/schema and published directory. It uses a short SQLite `mode=ro` / `query_only` snapshot, closes the transaction before gzip verification, and never calls migration-capable `connect_catalogue`. Apply opens the existing DB with SQLite `mode=rw` (not create mode), does not migrate, and commits one snapshot identity per transaction. Published JSON is re-read immediately before apply to reject a changed payload. Gzip objects are opened without following symlinks and checked for stable file identity, CRC, decompressed size and digest.
 
-The full design and acceptance matrix are in architecture.md §16.8.10, PRD.md §17.11 and detailed research design §11.11. This work remains separate from `ingest.py` and does not authorize normalized facts or production `research.duckdb`.
+A published JSON file is an identity anchor only after stable-file, strict JSON, schema, exact filename/embedded ID and LIVE / HFM / HFMarketsKE-Live2 / XAUUSD checks. A canonical `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` orphan is recoverable only after the decompressed digest matches its filename and the embedded packet identity/schema pass. The gzip path alone is insufficient. Unidentifiable/corrupt gzip orphans remain findings. Existing catalogue-only rows also have their archived JSON/schema/embedded identity validated. The tool never fabricates `run_id`.
+
+**Current authored test inventory:** 24 methods in `tests/test_snapshot_reconciliation.py`. Host execution is pending; these are not pass claims.
+
+Focused command:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_snapshot_reconciliation.py' -v
+```
+
+Publisher regression tests and the full suite must also be run before using the tool against the real published directory. CLI audit example:
+
+```bash
+"$PY" -B research/tools/xauusd_market_data/snapshot_reconciliation.py \
+  --archive-root "$ARCHIVE_ROOT" \
+  --published-dir "$PUBLISHED_DIR"
+```
+
+After reviewing a complete audit report and confirming its exact scope, repair requires the additional explicit `--apply` flag. This remains separate from `ingest.py` and does not authorize normalized facts or production `research.duckdb`.
 
 ### Gzip and suffix processing
 
@@ -239,7 +259,7 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Required gates before implementation
 
-Implement and test the persistent DuckDB admission/quarantine/source-epoch protocol; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; finish exporter/collector coexistence and source-default host verification with a clean MetaEditor compile; measure gzip/ordinality processing cost and prove source record numbering. Only then implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and separately preserved.
+Host-accept the snapshot reconciliation audit/apply tool; complete exporter/collector coexistence and source-default host verification with a clean MetaEditor compile; measure gzip/ordinality processing cost and prove source record numbering. Source admission and the read-only catalogue snapshot adapter are already host-accepted. Only after the remaining gates implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and separately preserved.
 
 ## One-symbol XAUUSD snapshot exporter
 

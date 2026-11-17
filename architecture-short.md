@@ -249,7 +249,7 @@ Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **1
 
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. `chunks.validation_status='valid'` can describe a structurally valid file whose revision is unsafe to append.
 2. **Admission and catalogue verification are implemented, but the real fact loader is not.** `source_admission.py` persists quarantine, checkpoints and source epochs; `catalogue_snapshot.py` produces a verified one-path snapshot from SQLite metadata and immutable archives. They remain separate from `ingest.py` and no production fact writer is connected. The tested fact-writer callback proves transaction atomicity only with synthetic rows. See `architecture.md` §16.8.8–§16.8.9 and detailed research design §11.9–§11.10.
-3. **Snapshot catalogue coverage is not proven.** The publisher's `--archive-root` remains optional. Published JSON without catalogue registration and orphan gzip objects require identity-aware reconciliation; orphan scanning does not infer snapshot identity.
+3. **Snapshot catalogue coverage is not yet host-accepted.** A separate `snapshot_reconciliation.py` implementation draft and 24 authored regression tests now exist. It audits published JSON, catalogue rows and content-identifiable canonical gzip orphans. Host execution is pending; until accepted, no whole-directory LIVE coverage claim is valid.
 4. **Gzip suffix cost and source-record numbering remain unproven.** DuckDB 2.0.0 may parse/decompress a full gzip object despite logical ordinality filtering; BOM, LF/CRLF, quoted fields, blank lines and terminal-newline semantics still require measured validation.
 
 ### Normative source admission rules
@@ -275,7 +275,7 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Remaining gates
 
-1. Build and host-accept the read-only snapshot catalogue coverage audit and explicit identity-aware reconciliation tool defined in `architecture.md` §16.8.10. Distinguish validated published JSON, recoverable canonical gzip orphans and unidentifiable/corrupt gzip orphans.
+1. Host-accept the read-only snapshot catalogue coverage audit and explicit identity-aware reconciliation tool in `architecture.md` §16.8.10. The draft has 24 authored tests. Distinguish validated published JSON, recoverable canonical gzip orphans and unidentifiable/corrupt gzip orphans.
 2. Complete exporter/collector coexistence using a recorded baseline and exporter-enabled window across multiple M15 boundaries; do not disturb the active collector.
 3. Complete a clean MetaEditor compile for the intended exporter build without installing it over or changing the active collector/runtime.
 4. Measure DuckDB 2.0.0 gzip/ordinality decompression and parsing cost, and prove CSV source-record numbering for BOM, LF/CRLF, blank-line, quoted-field and malformed-record cases.
