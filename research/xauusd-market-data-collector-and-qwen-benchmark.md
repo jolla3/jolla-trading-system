@@ -1,8 +1,8 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
 **Status:** Research-only design baseline. No broker execution capability.
-**Version:** 0.2
-**Branch:** work/xauusd-market-pipeline-20261114
+**Version:** 0.3
+**Branch:** work/xauusd-snapshot-exporter-20261116
 **Date:** 2026-11-14
 **Scope:** Historical HFM MT5 Live/Demo collector design and Qwen benchmark preparation. Current active research admission is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; see §11.14.
 
@@ -904,6 +904,8 @@ The existing catalogue_snapshot.py implementation verifies the tick family only.
 Each contract specifies path pattern, exact environment/server/symbol identity, schema/header, encoding/parser semantics, record count, source occurrence identity, archive integrity and family-specific quality rules. Unimplemented families remain raw-only.
 
 #### Record identity and time
+
+This supersedes the earlier §11.6 proposal to treat ordinality plus the header offset as a physical line number under a one-record-per-physical-line assumption. The canonical identity is a logical CSV data-record ordinal; physical line positions are separate diagnostics. Where a particular source contract proves one logical record per physical line, the values may coincide, but that coincidence is not a general parser guarantee.
 
 Normalized identity is (source_epoch_id, source_record_number), where the source record number is the one-based logical CSV data-record ordinal after the header. Preserve physical line start/end separately for diagnostics. Before fact loading, prove behaviour for BOM, LF, CRLF, blank rows, quoted delimiters, quoted multiline fields, malformed widths and terminal newline variants. Any ambiguous mapping defers/quarantines the source; do not infer row identity from a physical line count.
 
