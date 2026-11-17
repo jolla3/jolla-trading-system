@@ -238,6 +238,90 @@ class IngestTests(unittest.TestCase):
         for path, original in original_files.items():
             self.assertEqual(path.read_bytes(), original, "source files must remain untouched")
 
+    def test_process_run_append_only_revision_persists_verified_header_fingerprint(self) -> None:
+        from archive_catalogue import header_fingerprint
+
+        source_root = self.root / "mt5-common" / "JollaResearch" / "HFM"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "run-append"
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", "run-append"],
+            ["account_mode", "LIVE"],
+            ["server", "HFMarketsKE-Live2"],
+            ["broker_company", "HFM Investments Ltd"],
+            ["account_currency", "KES"],
+            ["collector_version", "1.05"],
+            ["run_status", "RUNNING"],
+        ])
+        event_headers = [
+            "capture_server_time_calculated", "last_quote_server_time",
+            "capture_gmt_time", "capture_local_time",
+            "calculated_server_minus_gmt_seconds", "last_quote_lag_ms",
+            "clock_quality", "poll_sequence", "code", "symbol", "detail",
+        ]
+        event_path = run_dir / "events.csv"
+        self.write_csv(event_path, event_headers, [[
+            "2026.11.16 08:00:00", "2026.11.16 08:00:00",
+            "2026.11.16 06:00:00", "2026.11.16 09:00:00",
+            "7200", "0", "fresh_quote_crosscheck", "1",
+            "FIRST_EVENT", "XAUUSD", "first",
+        ]])
+
+        archive_root = self.root / "archive"
+        db = ingest.connect_database(archive_root / "index.sqlite3")
+        run_id = "LIVE|HFMarketsKE-Live2|run-append"
+        try:
+            first_archived, _, first_issues = ingest.process_run(
+                run_dir, archive_root, db, settle_seconds=0
+            )
+            self.assertEqual(first_archived, 2)
+            self.assertEqual(first_issues, 0)
+
+            with event_path.open("a", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream, lineterminator="\r\n")
+                writer.writerow([
+                    "2026.11.16 08:00:01", "2026.11.16 08:00:01",
+                    "2026.11.16 06:00:01", "2026.11.16 09:00:01",
+                    "7200", "0", "fresh_quote_crosscheck", "2",
+                    "SECOND_EVENT", "XAUUSD", "second",
+                ])
+
+            second_archived, _, second_issues = ingest.process_run(
+                run_dir, archive_root, db, settle_seconds=0
+            )
+            self.assertEqual(second_archived, 1)
+            self.assertEqual(second_issues, 0)
+
+            objects = db.execute(
+                """
+                SELECT sha256, archive_path, original_size, header_fingerprint
+                FROM source_objects WHERE run_id=? AND relative_path='events.csv'
+                ORDER BY first_observed_utc, sha256
+                """,
+                (run_id,),
+            ).fetchall()
+            self.assertEqual(len(objects), 2)
+            for digest, archive_path, size, stored_fp in objects:
+                self.assertEqual(stored_fp, header_fingerprint(event_headers))
+                _data, computed_fp = ingest.read_verified_archived_csv(
+                    archive_root, archive_path, digest, size
+                )
+                self.assertEqual(stored_fp, computed_fp)
+
+            relationships = db.execute(
+                """
+                SELECT relationship FROM source_file_observations
+                WHERE run_id=? AND relative_path='events.csv'
+                ORDER BY id
+                """,
+                (run_id,),
+            ).fetchall()
+            self.assertEqual(
+                [row[0] for row in relationships],
+                ["FIRST_SEEN", "APPEND_ONLY"],
+            )
+        finally:
+            db.close()
+
     def test_process_run_recovers_existing_chunk_with_verified_header_fingerprint(self) -> None:
         from archive_catalogue import header_fingerprint
 
