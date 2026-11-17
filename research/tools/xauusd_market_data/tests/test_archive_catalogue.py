@@ -1021,6 +1021,67 @@ class FinalCorrectnessTests(unittest.TestCase):
         self.assertEqual(count, 1)
         db.close()
 
+    def test_canonical_csv_row_json_preserves_legacy_rows_and_encodes_surplus_fields(self) -> None:
+        normal = {
+            "capture_server_time_calculated": "t1",
+            "last_quote_server_time": "q1",
+            "code": "INFO",
+            "symbol": "XAUUSD",
+            "detail": "normal",
+        }
+        self.assertEqual(
+            ac.canonical_csv_row_json(normal),
+            json.dumps(normal, sort_keys=True, ensure_ascii=False),
+        )
+
+        overwide = {"symbol": "XAUUSD", "detail": "kept", None: ["unexpected", "still-kept"]}
+        encoded = json.loads(ac.canonical_csv_row_json(overwide))
+        self.assertEqual(encoded["symbol"], "XAUUSD")
+        self.assertEqual(encoded["detail"], "kept")
+        self.assertEqual(encoded["__csv_extra_fields__"], ["unexpected", "still-kept"])
+        self.assertIsNone(ac.optional_csv_int("not-an-integer"))
+        self.assertEqual(ac.optional_csv_int("42"), 42)
+
+    def test_event_occurrences_index_overwide_rows_and_invalid_optional_integers(self) -> None:
+        db = self._connect()
+        data = (
+            b"capture_server_time_calculated,last_quote_server_time,capture_gmt_time,"
+            b"poll_sequence,code,symbol,detail,batch_sequence,interval_start_msc,interval_end_msc\n"
+            b"t1,q1,g1,1,INFO,XAUUSD,overwide,not-int,100,200,extra-cell\n"
+        )
+        inserted, conflicts = ac.insert_event_occurrences_from_bytes(
+            db, run_id="r-overwide", source_relative_path="events.csv",
+            source_object_id="obj-overwide", source_sha256=hashlib.sha256(data).hexdigest(),
+            data=data,
+        )
+        self.assertEqual((inserted, conflicts), (1, 0))
+        row = db.execute(
+            """
+            SELECT batch_sequence, interval_start_msc, interval_end_msc, row_fingerprint
+            FROM quality_event_occurrences
+            WHERE run_id='r-overwide' AND source_record_number=2
+            """
+        ).fetchone()
+        self.assertEqual(row[:3], (None, 100, 200))
+        self.assertEqual(
+            row[3],
+            hashlib.sha256(
+                ac.canonical_csv_row_json({
+                    "capture_server_time_calculated": "t1",
+                    "last_quote_server_time": "q1",
+                    "capture_gmt_time": "g1",
+                    "poll_sequence": "1",
+                    "code": "INFO",
+                    "symbol": "XAUUSD",
+                    "detail": "overwide",
+                    "batch_sequence": "not-int",
+                    "interval_start_msc": "100",
+                    "interval_end_msc": "200",
+                    None: ["extra-cell"],
+                }).encode("utf-8")
+            ).hexdigest(),
+        )
+        db.close()
 
 
 
