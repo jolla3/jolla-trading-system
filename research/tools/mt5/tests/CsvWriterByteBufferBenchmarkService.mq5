@@ -160,7 +160,6 @@ bool RunPerRowBinary(const int row_count,const int row_index,const int trial,con
 
    ulong elapsed=GetMicrosecondCount()-started;
    FileFlush(handle);
-   ulong bytes=FileSize(handle);
    FileClose(handle);
 
    if(!ok)
@@ -225,7 +224,6 @@ bool RunByteBuffer(const int row_count,const int row_index,const int trial,
 
    ulong elapsed=GetMicrosecondCount()-started;
    FileFlush(handle);
-   ulong bytes=FileSize(handle);
    FileClose(handle);
 
    if(!ok)
@@ -267,7 +265,6 @@ bool RunLegacyCsv(const int row_count,const int row_index,const int trial,const 
 
    ulong elapsed=GetMicrosecondCount()-started;
    FileFlush(handle);
-   ulong bytes=FileSize(handle);
    FileClose(handle);
 
    if(!ok)
