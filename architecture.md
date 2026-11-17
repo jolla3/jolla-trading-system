@@ -1945,7 +1945,7 @@ Final verifier output: `CSV_PERF_VERIFY=PASS sizes=6 writers=3 byte_parity_check
 | 5,000 | 19,776 μs | 22,563 μs | 9,036 μs |
 | 20,000 | 77,284 μs | 99,718 μs | 49,534 μs |
 
-These are single observed timings from this run, not stable latency guarantees. At 20,000 rows, the string-chunked candidate was about 29% slower than per-row binary and about 2.01× the legacy baseline. At 5,000 rows it was about 14% slower than per-row binary. It was faster than per-row binary at 1,000 rows, but still substantially slower than the legacy baseline. The 1–100 row timings are too small to support meaningful performance conclusions.
+These are single observed timings from this run, not stable latency guarantees. The timed region ends before the shared final `FileFlush()` and `FileClose()` calls; these numbers compare serializer and write-API overhead, not durable flush latency. At 20,000 rows, the string-chunked candidate was about 29% slower than per-row binary and about 2.01× the legacy baseline. At 5,000 rows it was about 14% slower than per-row binary. It was faster than per-row binary at 1,000 rows, but still substantially slower than the legacy baseline. The 1–100 row timings are too small to support meaningful performance conclusions.
 
 **Decision:** reject the current 100-row string-concatenation candidate as a production optimization. It reduces the number of `FileWriteArray()` calls, but repeatedly appending serialized records to one MQL5 string costs more than the saved writes at the larger tested sizes. Its output correctness is accepted for this fixture; its performance is not.
 
