@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current research toolkit design and evidence are summarized in Section 17. The 271-object LIVE raw archive and ten published LIVE snapshots passed read-only integrity/catalogue verification. A missing header-fingerprint metadata path and exact-HEAD host acceptance remain open, alongside semantic source admission, source-record numbering, typed source-family adapters and the normalized fact loader. Future execution remains separately gated.  
+**Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Section 19. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification. All 271 missing header fingerprints have been repaired from verified immutable archives and independently recomputed; pinned-host acceptance at code commit `83104134d4494dddd2afd34b0a06c6fa2190c260` passed 237/237 research tests. Logical CSV source-record semantics, complete typed source-family adapters and the normalized fact loader remain pending. Future Qwen shadow evaluation and execution authorization remain separately gated.
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -376,3 +376,34 @@ Full details: PRD.md §17.17, architecture.md §16.8.16 and research/xauusd-mark
 **Source-object header fingerprint repair:** the catalogue has an existing header_fingerprint column, but 271 source objects were registered with NULL because ingestion omitted the parameter and unchanged paths skip metadata reconciliation. Fix new/revision/recovery/unchanged ingestion using fingerprints recomputed from hash/size/CRC-verified immutable gzip headers. Add a scoped CLI with read-only dry-run, explicit --apply in one immediate transaction, NULL-only updates, conflict refusal and independent verify-only mode. No schema migration or source/archive rewrite. Full tests and dry-run review precede any real catalogue write.
 
 **Header-fingerprint repair implementation staged:** ingestion now records verified header fingerprints for new/revision/recovery objects and safely reconciles NULLs on unchanged objects. Added a scoped dry-run/--apply/--verify-only CLI with immutable gzip validation, NULL-only updates, conflict refusal, transactional rollback and post-apply recomputation. Regression tests are added; pinned-host focused/full-suite acceptance and the actual read-only dry-run remain pending. No real catalogue write has run.
+
+
+## 19. Current LIVE XAUUSD research status and next gate (2026-11-17)
+
+### Completed evidence
+
+- **Raw archive/catalogue:** 271 immutable LIVE / HFMarketsKE-Live2 objects passed gzip, decompressed-size and SHA-256 verification; ten published LIVE snapshots were separately reconciled as catalogued and verified.
+- **Header metadata:** all 271 NULL `source_objects.header_fingerprint` values were populated from verified archive headers. Post-apply and independent read-only verification both passed 271/271. A SQLite backup passed integrity and count checks before the update.
+- **Host tests:** at tested code commit `83104134d4494dddd2afd34b0a06c6fa2190c260`, collector source-contract tests passed 6/6, header-backfill tests passed 13/13 and the full research suite passed 237/237. The final worktree was clean. Existing non-failing ResourceWarnings remain fixture/cleanup work.
+- **Admission foundation:** the DuckDB source-admission state machine, read-only SQLite catalogue snapshot adapter and snapshot reconciliation tool have prior host-accepted isolated-test evidence. These components are not yet a production fact loader.
+- **Collector CSV migration:** the repository source migration and isolated static/typed/compile gates are accepted. Runtime acceptance remains deliberately deferred because MT5 `FILE_COMMON` is shared across terminals. The active collector was not attached, launched, restarted or modified as part of this metadata repair.
+
+### Current data-quality boundary
+
+The raw archive preserves the STOPPED-run CopyTicks error 4403 interval and the RUNNING-run UNVERIFIED cursor-boundary interval. Both remain degraded evidence and cannot be represented as verified continuous tick coverage. The malformed historical event record also remains unchanged. XAUUSD247/Gold247 is excluded from the active research input.
+
+### Next gate
+
+Prove one-based logical CSV data-record ordinals and parser behaviour for BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and final-newline variants. Then measure DuckDB 2.0.0 gzip/ordinality costs using disposable fixtures. Do not create production `research.duckdb` for this experiment.
+
+After that, complete typed source-family adapters and integrate them with the DuckDB admission/checkpoint state machine through one transactional fact-writer callback. Only after append/reversion/quarantine/crash-recovery and multi-run tests pass should production normalized-store creation be considered.
+
+### Explicitly not complete
+
+- No production `research.duckdb` or normalized fact tables.
+- No LIVE descriptive market report or frozen admitted research dataset.
+- No Qwen shadow decision runner or proven economic edge.
+- No demo or live broker execution authorization.
+- No active MT5 collector runtime change.
+
+The enduring product remains one local-first, account-scoped, portfolio-aware AI trader with separate entry and position-management decisions, one pinned model authority, a deterministic account supervisor and one execution coordinator. The data toolkit is its evidence foundation, not a replacement product.
