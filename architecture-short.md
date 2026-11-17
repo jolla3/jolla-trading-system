@@ -370,3 +370,5 @@ Full details: PRD.md §17.17, architecture.md §16.8.16 and research/xauusd-mark
 
 
 **Typed fixture correction and result:** the first verifier run caught one excess empty argument in the test-only legacy symbols row (36 fields instead of 35). The fixture was corrected, the failed output set was removed by exact inventory, and a fresh compiled Service run passed independent verification. The typed conversion gate is closed; production collector migration remains separate.
+
+**Collector CSV migration (staged, 2026-11-17):** the repository collector source has been converted from 21 `FileWrite()` calls to the shared binary CSV writer across ten schemas. It preserves explicit numeric/boolean/time/price formatting, append flags, fail-closed EOF seek, tick chunk and forming-bar handle lifecycles, and the completed-bar diagnostic. Added a static header/row/lifecycle contract verifier; the typed fixture now exercises the production scalar conversion helpers. **Not yet locally verified or MetaEditor-compiled.** Next run the static verifier and updated typed acceptance, then compile/test only an isolated collector copy. The active collector remains untouched.
