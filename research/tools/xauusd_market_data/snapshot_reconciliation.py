@@ -27,6 +27,9 @@ import archive_catalogue as catalogue
 import publish_snapshots as publisher
 
 MAX_SNAPSHOT_BYTES = 2_000_000
+MAX_PUBLISHED_JSON_FILES = 250_000
+MAX_SNAPSHOT_GZIP_FILES = 250_000
+MAX_CATALOGUE_ROWS = 500_000
 HASH_BLOCK_SIZE = 64 * 1024
 EXPECTED_ACCOUNT_MODE = "real"
 EXPECTED_SERVER = "HFMarketsKE-Live2"
@@ -75,7 +78,6 @@ class SnapshotIdentity:
     broker_server_capture_time: str
     sha256: str
     original_size: int
-    payload: bytes
     source_kind: str
     source_path: str
 
@@ -153,7 +155,12 @@ def _read_catalogue_snapshot(db_path: Path) -> list[SnapshotRow]:
             "SELECT " + ", ".join(CATALOGUE_COLUMNS)
             + " FROM snapshot_objects ORDER BY snapshot_id, snapshot_object_id"
         )
-        rows = [SnapshotRow(*row) for row in connection.execute(query).fetchall()]
+        raw_rows = connection.execute(query).fetchmany(MAX_CATALOGUE_ROWS + 1)
+        if len(raw_rows) > MAX_CATALOGUE_ROWS:
+            raise ReconciliationError(
+                f"catalogue has more than {MAX_CATALOGUE_ROWS} snapshot rows; use a narrower catalogue view"
+            )
+        rows = [SnapshotRow(*row) for row in raw_rows]
         connection.execute("COMMIT")
         return rows
     except ReconciliationError:
@@ -362,7 +369,6 @@ def _validate_identity(
         broker_server_capture_time=packet["captured_at"]["value"],
         sha256=publisher.sha256_bytes(payload),
         original_size=len(payload),
-        payload=payload,
         source_kind=source_kind,
         source_path=source_path,
     )
@@ -374,7 +380,12 @@ def _scan_published_json(
 ) -> tuple[list[SnapshotIdentity], list[dict[str, Any]]]:
     identities: list[SnapshotIdentity] = []
     findings: list[dict[str, Any]] = []
-    for path in sorted(published_dir.iterdir(), key=lambda item: item.name):
+    entries = sorted(published_dir.iterdir(), key=lambda item: item.name)
+    if len(entries) > MAX_PUBLISHED_JSON_FILES:
+        raise ReconciliationError(
+            f"published directory has more than {MAX_PUBLISHED_JSON_FILES} entries"
+        )
+    for path in entries:
         if not path.name.endswith(".json"):
             continue
         if path.is_symlink():
@@ -449,7 +460,12 @@ def _scan_snapshot_gzip_orphans(
         })
         return identities, findings
 
-    for path in sorted(directory.iterdir(), key=lambda item: item.name):
+    entries = sorted(directory.iterdir(), key=lambda item: item.name)
+    if len(entries) > MAX_SNAPSHOT_GZIP_FILES:
+        raise ReconciliationError(
+            f"snapshot archive directory has more than {MAX_SNAPSHOT_GZIP_FILES} entries"
+        )
+    for path in entries:
         if path.suffix != ".gz":
             continue
         try:
@@ -609,12 +625,12 @@ def _evaluate_identity(
                 expected_sha256=identity.sha256,
                 expected_size=identity.original_size,
             )
-            if error is not None or payload != identity.payload:
+            if error is not None or payload is None:
                 return ({
                     "snapshot_id": identity.snapshot_id,
                     "sha256": identity.sha256,
                     "status": "CATALOGUE_ROW_MISSING_CORRUPT_ARCHIVE_BLOCKED",
-                    "reason": error or "EXISTING_ARCHIVE_BYTES_DIFFER_FROM_VALIDATED_PAYLOAD",
+                    "reason": error or "EXISTING_ARCHIVE_BYTES_UNAVAILABLE",
                     "archive_path": expected_archive,
                 }, False)
             return ({
@@ -938,34 +954,78 @@ def _audit(
     return report, apply_candidates
 
 
+def _load_identity_payload(
+    archive_root: Path,
+    published_dir: Path,
+    identity: SnapshotIdentity,
+    validate_schema: Any,
+) -> bytes:
+    if identity.source_kind == "published_json":
+        payload = _read_stable_published_file(published_dir / identity.source_path)
+    elif identity.source_kind == "snapshot_gzip_orphan":
+        archive_path = _archive_path(archive_root, identity.source_path)
+        payload, error = _stream_gzip_payload(
+            archive_path,
+            expected_sha256=identity.sha256,
+            expected_size=identity.original_size,
+        )
+        if error is not None or payload is None:
+            raise ReconciliationError(
+                f"gzip orphan changed or failed verification after audit: {error or 'NO_PAYLOAD'}"
+            )
+    else:
+        raise ReconciliationError(
+            f"unsupported snapshot apply source kind: {identity.source_kind}"
+        )
+
+    if (
+        len(payload) != identity.original_size
+        or publisher.sha256_bytes(payload) != identity.sha256
+    ):
+        raise ReconciliationError("snapshot bytes changed after audit; refusing stale apply")
+
+    confirmed = _validate_identity(
+        payload,
+        source_kind=identity.source_kind,
+        source_path=identity.source_path,
+        validate_schema=validate_schema,
+    )
+    if (
+        confirmed.snapshot_id != identity.snapshot_id
+        or confirmed.account_mode != identity.account_mode
+        or confirmed.server != identity.server
+        or confirmed.schema_version != identity.schema_version
+        or confirmed.sha256 != identity.sha256
+        or confirmed.original_size != identity.original_size
+        or confirmed.broker_server_capture_time != identity.broker_server_capture_time
+    ):
+        raise ReconciliationError("snapshot identity changed after audit; refusing stale apply")
+    return payload
+
+
 def _apply_identities(
     archive_root: Path,
     published_dir: Path,
     db_path: Path,
     identities: list[SnapshotIdentity],
+    validate_schema: Any,
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     connection = _open_catalogue_for_apply(db_path)
     try:
         for identity in identities:
             try:
-                if identity.source_kind == "published_json":
-                    current_payload = _read_stable_published_file(
-                        published_dir / identity.source_path
-                    )
-                    if (
-                        current_payload != identity.payload
-                        or publisher.sha256_bytes(current_payload) != identity.sha256
-                    ):
-                        raise ReconciliationError(
-                            "published snapshot changed after audit; refusing stale apply"
-                        )
+                # Keep no directory-wide payload cache: materialize and verify one
+                # bounded payload at a time immediately before its transaction.
+                payload = _load_identity_payload(
+                    archive_root, published_dir, identity, validate_schema
+                )
                 connection.execute("BEGIN IMMEDIATE")
                 object_id = catalogue.archive_published_snapshot(
                     connection,
                     archive_root,
                     snapshot_id=identity.snapshot_id,
-                    payload=identity.payload,
+                    payload=payload,
                     account_mode=identity.account_mode,
                     server=identity.server,
                     schema_version=identity.schema_version,
@@ -1018,7 +1078,11 @@ def reconcile_snapshot_catalogue(
 
             report["mode"] = "APPLY"
             apply_results = _apply_identities(
-                archive_root, published_dir, db_path, candidates
+                archive_root,
+                published_dir,
+                db_path,
+                candidates,
+                validate_schema,
             )
             final_report, _ = _audit(archive_root, published_dir, validate_schema)
             final_report["mode"] = "APPLY"

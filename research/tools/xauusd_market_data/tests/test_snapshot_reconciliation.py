@@ -585,10 +585,75 @@ class SnapshotReconciliationTests(unittest.TestCase):
             self.published_dir,
             self.db_path,
             [identity],
+            self.validator,
         )
 
         self.assertEqual(applied[0]["status"], "APPLY_BLOCKED")
         self.assertIn("changed after audit", applied[0]["reason"])
+        self.assertEqual(self.row_count(), 0)
+
+    def test_identity_metadata_does_not_retain_full_payload_bytes(self) -> None:
+        identity, _ = reconciliation._validate_identity(
+            self.payload(),
+            source_kind="published_json",
+            source_path=f"{SNAPSHOT_ID}.json",
+            validate_schema=self.validator,
+        )
+        self.assertFalse(hasattr(identity, "payload"))
+        self.assertEqual(identity.original_size, len(self.payload()))
+
+    def test_published_directory_scan_limit_fails_closed(self) -> None:
+        old_limit = reconciliation.MAX_PUBLISHED_JSON_FILES
+        reconciliation.MAX_PUBLISHED_JSON_FILES = 1
+        try:
+            (self.published_dir / "one.json").write_bytes(b"{}")
+            (self.published_dir / "two.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(
+                reconciliation.ReconciliationError,
+                "more than 1 entries",
+            ):
+                self.run_audit()
+        finally:
+            reconciliation.MAX_PUBLISHED_JSON_FILES = old_limit
+
+    def test_snapshot_gzip_directory_scan_limit_fails_closed(self) -> None:
+        old_limit = reconciliation.MAX_SNAPSHOT_GZIP_FILES
+        reconciliation.MAX_SNAPSHOT_GZIP_FILES = 1
+        directory = self.archive_root / "snapshots" / "real" / "HFMarketsKE-Live2"
+        directory.mkdir(parents=True)
+        try:
+            (directory / "one.gz").write_bytes(b"x")
+            (directory / "two.gz").write_bytes(b"x")
+            with self.assertRaisesRegex(
+                reconciliation.ReconciliationError,
+                "more than 1 entries",
+            ):
+                self.run_audit()
+        finally:
+            reconciliation.MAX_SNAPSHOT_GZIP_FILES = old_limit
+
+    def test_apply_reloads_and_revalidates_gzip_orphan_bytes(self) -> None:
+        payload = self.payload()
+        archive = self.archive_only(payload)
+        identity, error = reconciliation._validate_identity(
+            payload,
+            source_kind="snapshot_gzip_orphan",
+            source_path=archive.relative_to(self.archive_root).as_posix(),
+            validate_schema=self.validator,
+        )
+        self.assertIsNone(error)
+        archive.write_bytes(b"corrupt after audit")
+
+        results = reconciliation._apply_identities(
+            self.archive_root,
+            self.published_dir,
+            self.db_path,
+            [identity],
+            self.validator,
+        )
+
+        self.assertEqual(results[0]["status"], "APPLY_BLOCKED")
+        self.assertIn("failed verification after audit", results[0]["reason"])
         self.assertEqual(self.row_count(), 0)
 
 
