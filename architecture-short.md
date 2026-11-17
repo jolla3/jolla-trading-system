@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source admission/quarantine, the read-only SQLite catalogue adapter and snapshot catalogue reconciliation are implemented and host-verified. At `c152ec1`, the host passed 23/23 focused ingestor tests and 212/212 full research tests; the earlier reconciliation acceptance was 34/34 reconciliation, 18/18 publisher and 206/206 full-suite tests. The actual LIVE snapshot coverage audit, exporter/collector coexistence, MetaEditor verification and source-record semantics remain open; the normalized fact loader is not implemented or implementation-ready. Future execution remains separately gated.  
+**Status:** Target architecture retained; current research toolkit design and evidence are summarized in Section 16. SQLite archive/catalogue hardening, source admission/quarantine, the read-only tick catalogue adapter and snapshot reconciliation are implemented. The latest malformed-row fail-closed correction is committed but awaits pinned-host acceptance (45 archive, 25 ingestor and 218 full-suite tests expected). The actual LIVE archive verification, ten-snapshot catalogue reconciliation, typed source-family adapters and normalized fact loader remain open. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -304,3 +304,21 @@ Read-only SQLite checks: integrity `ok`, zero FK violations, 2 runs, 271 source 
 **Still not proven:** full verification of every gzip object, complete source/snapshot coverage, normalized admission, DuckDB fact loading or production research.duckdb. Zero archive_integrity_findings is not a substitute for streaming SHA-256/size/CRC verification.
 
 Next: host-test exact HEAD; stream-verify all 271 referenced gzip objects; reconcile the three uncatalogued paths only from stable observations; run the real LIVE snapshot audit read-only; close coexistence and CSV physical-record numbering/gzip suffix semantics; then challenge/update the normalized-store contract before implementation. Do not create production research.duckdb yet. Active scope remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is engineering-only; Gold247/XAUUSD247 is excluded. Never disturb the active collector/runtime.
+
+## 16. Current XAUUSD research toolkit design (2026-11-17)
+
+**Active scope:** HFM LIVE / HFMarketsKE-Live2 / exact XAUUSD only. No other instrument's data, fixtures or metrics enter this workstream. Synthetic fixtures are for engineering tests only.
+
+**Current implementation:** raw gzip archive + SQLite source/revision catalogue; DuckDB admission/quarantine prototype; read-only tick-source catalogue adapter; snapshot publisher/reconciler; MQL5 collector/exporter; one market-state JSON schema. No production DuckDB fact loader or analytical toolkit exists yet.
+
+**Target data flow:** immutable archived bytes → typed source-family verification → DuckDB admission/checkpoint → normalized observations + occurrence-level quality → feature-specific eligible views → versioned measurements and frozen datasets.
+
+**First descriptive toolkit:** tick/quote frequency, spread distributions, quote/poll gaps, volatility/ranges, session buckets, bar integrity and clock consistency. Every output must include formula version, units, exact window, source-set fingerprint, sample/coverage denominator, provenance and quality status. These measurements describe evidence; they do not choose trade direction.
+
+**Hard rules:** preserve every source occurrence; use (source_epoch_id, source_record_number) identity; prove logical CSV record numbering separately from physical line positions; keep raw server time and only derive UTC where clock evidence supports it; distinguish closed sessions from collector outages; retain malformed/unverified observations but exclude them from metrics whose contracts require continuity; never synthesize missing ticks/bars or coerce invalid values to zero.
+
+**Current blockers:** latest malformed-row fix awaits pinned-host tests (45 archive, 25 ingestor, 218 full suite expected); current LIVE archive has 271 gzip objects, 266 path heads, 12 ingestion issues and five run-quality issues; SQLite integrity is ok with zero foreign-key violations, but full gzip verification and ten-snapshot catalogue reconciliation remain open. The existing catalogue adapter is tick-specific, not a complete adapter for bars/quotes/clocks/sessions/events/snapshots. Production research.duckdb remains uncreated.
+
+**Next order:** accept the pending host tests → perform one bounded read-only archive/snapshot verification → prove CSV record ordinals and gzip suffix cost → implement typed source-family adapters and transactional DuckDB fact loading → implement pure quality/measurement functions → publish descriptive LIVE reports only for eligible windows.
+
+Full design and failure contract: architecture.md §16.8.14 and research/xauusd-market-data-collector-and-qwen-benchmark.md §11.14.
