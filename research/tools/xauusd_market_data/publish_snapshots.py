@@ -222,22 +222,27 @@ def validate_manifest(
     return snapshot_id, payload_file, payload_bytes
 
 
-def validate_snapshot_contract(
+def validate_published_snapshot_contract(
     packet: Any,
-    manifest: dict[str, Any],
     validate_schema: Callable[[Any], None],
     expected_environment: str = EXPECTED_ENVIRONMENT,
 ) -> None:
+    """Validate a published packet without assuming its original READY manifest survives."""
     validate_schema(packet)
     _require(isinstance(packet, dict), "snapshot root must be an object")
     _require(packet.get("schema_version") == SCHEMA_VERSION, "snapshot schema version mismatch")
-    _require(packet.get("snapshot_id") == manifest["snapshot_id"], "snapshot_id mismatch")
+    snapshot_id = packet.get("snapshot_id")
+    _require(
+        isinstance(snapshot_id, str) and SNAPSHOT_ID_RE.fullmatch(snapshot_id) is not None,
+        "snapshot_id contains unsupported characters or length",
+    )
     captured_at = packet.get("captured_at")
     _require(
         isinstance(captured_at, dict)
         and captured_at.get("clock") == "broker_server"
-        and captured_at.get("value") == manifest["created_at"],
-        "snapshot capture time does not match readiness manifest",
+        and isinstance(captured_at.get("value"), str)
+        and bool(captured_at.get("value")),
+        "snapshot captured_at must contain a broker_server timestamp",
     )
     _require(
         packet.get("snapshot_hash_sha256") in (None, ""),
@@ -274,9 +279,11 @@ def validate_snapshot_contract(
     _require(instrument.get("symbol") == EXPECTED_SYMBOL, "snapshot instrument mismatch")
     _require(scope.get("kind") == "entry", "snapshot decision scope must be entry")
     _require(scope.get("symbol") == EXPECTED_SYMBOL, "decision scope symbol mismatch")
+    fingerprint = instrument.get("contract_fingerprint")
     _require(
-        instrument.get("contract_fingerprint") == manifest["contract_fingerprint"],
-        "contract fingerprint differs from readiness manifest",
+        isinstance(fingerprint, str)
+        and re.fullmatch(r"[0-9A-Fa-f]{64}", fingerprint) is not None,
+        "snapshot contract_fingerprint is not SHA-256",
     )
 
     bid = quote.get("bid")
@@ -320,6 +327,27 @@ def validate_snapshot_contract(
     _require(
         ticks.get("cursor_status") in {"incomplete", "not_started", "stalled"},
         "snapshot tick sample must not claim continuous cursor coverage",
+    )
+
+
+def validate_snapshot_contract(
+    packet: Any,
+    manifest: dict[str, Any],
+    validate_schema: Callable[[Any], None],
+    expected_environment: str = EXPECTED_ENVIRONMENT,
+) -> None:
+    """Validate packet invariants and the original handoff-manifest bindings."""
+    validate_published_snapshot_contract(packet, validate_schema, expected_environment)
+    _require(packet.get("snapshot_id") == manifest["snapshot_id"], "snapshot_id mismatch")
+    captured_at = packet.get("captured_at", {})
+    _require(
+        captured_at.get("value") == manifest["created_at"],
+        "snapshot capture time does not match readiness manifest",
+    )
+    instrument = packet.get("instrument", {})
+    _require(
+        instrument.get("contract_fingerprint") == manifest["contract_fingerprint"],
+        "contract fingerprint differs from readiness manifest",
     )
 
 
