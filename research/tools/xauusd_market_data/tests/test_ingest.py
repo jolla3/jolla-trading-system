@@ -547,6 +547,128 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         self.assertFalse(archive_root.exists())
 
+    def test_process_run_indexes_overwide_events_and_flags_invalid_optional_integers(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "run-overwide-events"
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", "run-overwide-events"],
+            ["account_mode", "LIVE"],
+            ["server", "HFMarketsKE-Live2"],
+            ["collector_version", "1.05"],
+            ["run_status", "STOPPED"],
+        ])
+
+        event_headers = [
+            "capture_server_time_calculated", "last_quote_server_time",
+            "capture_gmt_time", "poll_sequence", "code", "symbol", "detail",
+            "batch_sequence", "interval_start_msc", "interval_end_msc",
+        ]
+        events_path = run_dir / "events.csv"
+        self.write_csv(events_path, event_headers, [
+            ["t1", "q1", "g1", "1", "INFO", "XAUUSD", "surplus",
+             "7", "100", "200", "extra-cell"],
+            ["t2", "q2", "g2", "2", "WARN", "XAUUSD", "bad optional integers",
+             "not-int", "bad-start", "bad-end"],
+        ])
+        raw_events = events_path.read_bytes()
+
+        archive_root = self.root / "archive"
+        db = ingest.connect_database(archive_root / "index.sqlite3")
+        try:
+            archived, _, issues = ingest.process_run(run_dir, archive_root, db, 0)
+            self.assertEqual(archived, 2)
+            self.assertGreaterEqual(issues, 4)
+
+            event_chunk = db.execute(
+                "SELECT validation_status FROM chunks WHERE relative_path='events.csv'"
+            ).fetchone()
+            self.assertEqual(event_chunk, ("degraded",))
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM quality_events").fetchone()[0], 2
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM quality_event_occurrences").fetchone()[0], 2
+            )
+            bad_optional = db.execute(
+                """
+                SELECT batch_sequence, interval_start_msc, interval_end_msc
+                FROM quality_events WHERE detail='bad optional integers'
+                """
+            ).fetchone()
+            self.assertEqual(bad_optional, (None, None, None))
+
+            archive_path = db.execute(
+                "SELECT archive_path FROM source_objects WHERE relative_path='events.csv'"
+            ).fetchone()[0]
+            with gzip.open(archive_root / archive_path, "rb") as stream:
+                self.assertEqual(stream.read(), raw_events)
+            self.assertEqual(events_path.read_bytes(), raw_events)
+        finally:
+            db.close()
+
+    def test_main_adopts_matching_preexisting_gzip_before_orphan_recovery(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "retry-run"
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", "retry-run"],
+            ["account_mode", "LIVE"],
+            ["server", "HFMarketsKE-Live2"],
+            ["collector_version", "1.05"],
+            ["run_status", "STOPPED"],
+        ])
+        events_path = run_dir / "events.csv"
+        event_headers = [
+            "capture_server_time_calculated", "last_quote_server_time",
+            "capture_gmt_time", "poll_sequence", "code", "symbol", "detail",
+        ]
+        self.write_csv(events_path, event_headers, [
+            ["t1", "q1", "g1", "1", "INFO", "XAUUSD", "existing immutable bytes"],
+        ])
+        original_events = events_path.read_bytes()
+        digest = ingest.sha256_file(events_path)
+
+        archive_root = self.root / "archive"
+        relative = ingest.relative_archive_path(
+            "LIVE", "HFMarketsKE-Live2", "retry-run", Path("events.csv"), digest
+        )
+        existing_object = archive_root / relative
+        ingest.gzip_copy_immutable(
+            events_path, existing_object, archive_root=archive_root,
+            expected_sha256=digest,
+        )
+
+        argv = [
+            "ingest.py", "--source", str(source_root), "--archive", str(archive_root),
+            "--account-mode", "LIVE", "--server", "HFMarketsKE-Live2",
+            "--settle-seconds", "0",
+        ]
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
+            result = ingest.main()
+
+        self.assertEqual(result, 0, output.getvalue())
+        self.assertIn("RUN retry-run: archived=2", output.getvalue())
+
+        db = sqlite3.connect(f"file:{archive_root / 'index.sqlite3'}?mode=ro", uri=True)
+        try:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM source_objects").fetchone()[0], 2
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM archive_integrity_findings "
+                    "WHERE finding_code='ORPHAN_ARCHIVE'"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            db.close()
+
+        with gzip.open(existing_object, "rb") as stream:
+            self.assertEqual(stream.read(), original_events)
+        self.assertEqual(events_path.read_bytes(), original_events)
+
     def test_manifest_without_header_is_rejected(self) -> None:
         path = self.root / "manifest.csv"
         path.write_text("", encoding="utf-8")
