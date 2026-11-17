@@ -13,7 +13,7 @@ void FillBenchmarkRow(const int index,const int batch_size,string &tick[])
    tick[2]="1";
    tick[3]=IntegerToString(index);
    tick[4]="2026.11.17 12:00:00";
-   tick[5]=IntegerToString(1794920000000+(long)(index-1));
+   tick[5]=IntegerToString(StringToInteger("1794920000000")+(long)(index-1));
    tick[6]="2026.11.17 12:00:01";
    tick[7]="2026.11.17 12:00:01";
    tick[8]="2026.11.17 10:00:01";
