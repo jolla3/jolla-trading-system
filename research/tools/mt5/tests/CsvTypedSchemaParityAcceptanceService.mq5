@@ -331,6 +331,7 @@ bool WriteLegacyStrings(const int handle,const string &f[])
    switch(n)
    {
       case 2: written=FileWrite(handle,f[0],f[1]); break;
+      case 3: written=FileWrite(handle,f[0],f[1],f[2]); break;
       case 8: written=FileWrite(handle,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7]); break;
       case 10: written=FileWrite(handle,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9]); break;
       case 12: written=FileWrite(handle,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11]); break;
@@ -532,7 +533,7 @@ bool WriteSpecialBinaryFile(const string family,const string filename,
    return true;
 }
 
-bool WriteEmptyFileCreation(const string manifest_header[],const string manifest_row[])
+bool WriteEmptyFileCreation(const string &manifest_header[],const string &manifest_row[])
 {
    string path=RelativePath("empty_file_created_then_written.csv");
    int handle=INVALID_HANDLE;
@@ -566,7 +567,7 @@ bool WriteEmptyFileCreation(const string manifest_header[],const string manifest
    return true;
 }
 
-bool WriteBomOnlyAppend(const string manifest_header[],const string manifest_row[])
+bool WriteBomOnlyAppend(const string &manifest_header[],const string &manifest_row[])
 {
    string path=RelativePath("bom_only_file_appended.csv");
    int handle=INVALID_HANDLE;
