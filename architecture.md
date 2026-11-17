@@ -1909,6 +1909,23 @@ The host resolved the exact path using Wine's `winepath`, then ran the independe
 
 This proves all ten schema fixtures under the test's explicit binary/FILE_COMMON append sequence. It does not prove a live collector migration. The production source has not been changed, compiled, attached or restarted.
 
+#### Per-schema FILE_COMMON append acceptance (2026-11-17)
+
+The new chart-independent Service compiled with 0 errors and 0 warnings, was installed in the isolated portable terminal and ran with Algo Trading disabled. It wrote the ten schema fixtures into the unique Common Files subfolder `jolla_csv_serializer_schema_acceptance_20261117`, never into the collector's run directory.
+
+The host resolved the exact path using Wine's `winepath`, then ran the independent Python verifier against the actual Common Files bytes. Results:
+
+- Exact file inventory: 11/11 expected files, no missing or unexpected files.
+- All ten production schemas: PASS; 30 logical records total (one header plus two data rows each).
+- Header/data widths: 15, 25, 2, 10, 35, 8, 20, 25, 12 and 13 columns, all exact.
+- Special characters in event detail, manifest value and symbol description/path round-tripped exactly.
+- Each schema preserved its prefix across close/reopen and appended the second row.
+- Legacy `FILE_CSV|FILE_ANSI|FILE_COMMON` prefix remained byte-for-byte unchanged (46 bytes); the binary serializer appended a new quoted/multiline UTF-8 row and the Python parser verified all three logical records.
+- Total schema/compatibility bytes: 6,194.
+- Final: `CSV_SCHEMA_APPEND_ROUNDTRIP=PASS schemas=10 records=30` and `CSV_LEGACY_PREFIX_PRESERVED=PASS`.
+
+This proves all ten schema fixtures under the test's explicit binary/FILE_COMMON append sequence. It does not prove a live collector migration. The production source has not been changed, compiled, attached or restarted.
+
 The separate `JollaXauusdSnapshotExporter.mq5` source has one `FileWriteString()` call for its JSON payload. It is not a CSV writer and is outside this migration; its JSON escaping is a separate contract. The read-only collector itself has no `FileWriteString()` or `FileWriteArray()` call today.
 
 #### Required production migration and missing tests
