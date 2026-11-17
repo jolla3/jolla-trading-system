@@ -4,14 +4,14 @@
 **Version:** 0.2
 **Branch:** work/xauusd-market-pipeline-20261114
 **Date:** 2026-11-14
-**Scope:** HFM MT5 Live/Demo read-only collection, gold market-state design, Qwen benchmark preparation.
+**Scope:** Historical HFM MT5 Live/Demo collector design and Qwen benchmark preparation. Current active research admission is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; see §11.14.
 
 ## 1. Decisions in this document
 
 1. The first research instrument is HFM Live `XAUUSD` (standard Gold Spot). `XAUUSD247` is a separate instrument and dataset. They are never merged or treated as interchangeable.
 2. Collection is read-only. The collector has no order, deal, position-modification, pending-order or trade-request API.
 3. The collector is a small MQL5 Expert Advisor using a timer and incremental CopyTicks polling. It is not a script that runs once, and it does not treat OnTick as a lossless tick stream.
-4. The initial live collection allowlist is exactly `XAUUSD` and `XAUUSD247`. Other discovered names are retained in the broker inventory but are not silently promoted into this data stream.
+4. Historical 2026-11-14 collector design only: the initial live collection allowlist was written as XAUUSD and XAUUSD247. This is superseded by §11.14. Current research admission is exact HFM LIVE / HFMarketsKE-Live2 / XAUUSD only.
 5. Raw broker/server timestamps remain authoritative. UTC is an explicitly derived estimate backed by clock-offset observations; a single offset is never applied blindly to an entire historical file.
 6. Raw ticks and bars are immutable, partitioned files. Python validates, hashes, indexes and compresses closed partitions. SQLite stores manifests and derived research metadata, not a replacement for the raw feed.
 7. The model packet is bounded, versioned and provenance-bearing. It exposes measurements as evidence, not as directional gates.
@@ -118,7 +118,7 @@ An Ubuntu-side Python ingestor:
 
 The current source path is MT5 Common Files in the Wine 10 prefix. The final archive destination must be configured only after checking the actual mounted filesystem and free space. Do not assume an NTFS mount supports the locking/fsync properties required for the future execution ledger. The research archive does not itself implement the execution ledger.
 
-### 3.6 Initial symbol scope
+### 3.6 Initial symbol scope (historical; current scope superseded by §11.14)
 
 Initial continuous collection is restricted to:
 - `XAUUSD`: HFM standard Gold Spot on the verified Live server.
@@ -880,3 +880,50 @@ A zero count in `archive_integrity_findings` does not prove all 271 gzip objects
 **Current state:** SQLite catalogue is populated and structurally healthy, but the ingestion command exited 1 and validation findings remain. No source path has been accepted into DuckDB. No normalized facts or production `research.duckdb` exist. Do not start the normalizer or analytical reports on these catalogue projections.
 
 **Next gates:** exact-HEAD host test acceptance; full gzip integrity audit; fresh stable observation/archive of the uncatalogued quote/clock/forming-bar sources; read-only published-snapshot reconciliation; exporter/collector coexistence acceptance; and proof of physical CSV source-record numbering plus DuckDB gzip/ordinality behavior. Update and challenge the typed normalized-store specification after those facts are closed. The active research tuple remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; DEMO is engineering-only; XAUUSD247/Gold247 is excluded; the active MT5 collector/runtime is not to be disturbed.
+
+### 11.14 Current XAUUSD-only research toolkit and quality-engine design (2026-11-17)
+
+**Scope supersession:** Earlier sections of this document preserve the original collector design and its historical instrument discussion. They are not the current admission scope. The active research path is exactly **HFM LIVE / HFMarketsKE-Live2 / XAUUSD**. The earlier multi-instrument allowlist in §1 item 4 and §3.6 is superseded. Do not read, ingest, normalize, compare or analyze excluded-instrument data in this workstream. Synthetic fixtures remain permitted only for isolated engineering tests.
+
+The current implementation inventory is raw archive/catalogue, source admission, tick-source catalogue snapshot adapter, snapshot publisher/reconciler, benchmark harness, MQL5 collector/exporter, one JSON market-state schema and tests for those components. A production normalized fact writer, research.duckdb and the analytical toolkit are not implemented.
+
+#### Typed source-family contract
+
+The existing catalogue_snapshot.py implementation verifies the tick family only. Do not relax its tick header requirements to accept unrelated files. Add explicit, versioned validators/adapters for each family before normalizing it:
+- tick occurrences;
+- CopyTicks poll metrics;
+- quote snapshots;
+- clock samples;
+- completed bars;
+- forming-bar sightings;
+- session schedules;
+- instrument specifications;
+- collector event occurrences;
+- published JSON snapshots.
+
+Each contract specifies path pattern, exact environment/server/symbol identity, schema/header, encoding/parser semantics, record count, source occurrence identity, archive integrity and family-specific quality rules. Unimplemented families remain raw-only.
+
+#### Record identity and time
+
+Normalized identity is (source_epoch_id, source_record_number), where the source record number is the one-based logical CSV data-record ordinal after the header. Preserve physical line start/end separately for diagnostics. Before fact loading, prove behaviour for BOM, LF, CRLF, blank rows, quoted delimiters, quoted multiline fields, malformed widths and terminal newline variants. Any ambiguous mapping defers/quarantines the source; do not infer row identity from a physical line count.
+
+Preserve broker-server timestamps exactly. UTC remains null unless contemporaneous clock observations support a defensible mapping for that specific interval. Store the mapping method/version, source observations, offset interval and quality. Never apply a fixed current offset to the full historical run.
+
+#### Metric and quality contract
+
+The first offline library contains deterministic, non-directional measurements:
+1. tick/quote frequency over verified elapsed intervals;
+2. spread in price units and broker points with sample counts/distributions;
+3. quote inter-arrival, stale age and collector poll gaps as distinct measures;
+4. volatility/returns/ranges with explicit formula, sampling and window;
+5. session/time-bucket summaries only after schedule and clock semantics are qualified;
+6. completed-bar OHLC, alignment, duplicate/conflict and expected-interval checks;
+7. clock offset, drift and consistency diagnostics.
+
+Each result carries formula ID/version, units, exact window, source-set fingerprint, occurrence references, coverage denominator and quality state. Tick flags distinguish quote updates from trade-related updates; a tick count is not automatically a trade count. A CopyTicks error or UNVERIFIED boundary is preserved but cannot be presented as verified continuous coverage. Market quiet, closed session, stale quote and collector outage remain separate states. No missing data is synthesized.
+
+#### Delivery and blockers
+
+The latest malformed-event fail-closed projection fix is committed but host acceptance remains pending. Expected acceptance is 45 archive-catalogue tests, 25 ingestor tests and 218 full research tests on the pinned host. The current partial LIVE archive contains 271 gzip objects and 266 source-path heads; SQLite integrity and foreign-key checks passed, but full gzip object verification and actual ten-snapshot catalogue reconciliation are still open. The actual archive includes CopyTicks error 4403 / PARTIAL_API_ERROR_PAUSED and an UNVERIFIED_PAUSED batch. These intervals must be represented as degraded evidence, not filled or silently counted as continuous ticks.
+
+Next: accept the pending tests; perform bounded read-only archive and snapshot verification; prove CSV record numbering and gzip suffix cost; implement typed source-family adapters and the transactional DuckDB fact writer; then implement and test pure quality/measurement functions. Production research.duckdb is created only after those gates. No collector/runtime mutation, order path, strategy or model training is authorized by this section.
