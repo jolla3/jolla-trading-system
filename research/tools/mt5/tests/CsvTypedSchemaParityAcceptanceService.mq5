@@ -398,7 +398,7 @@ bool WriteLegacyTypedRow(const int handle,const string family)
          "0.01000000","100.00000000","0.01000000","0.00000000",
          "SYMBOL_CALC_MODE_CFD","SYMBOL_TRADE_MODE_FULL","SYMBOL_TRADE_EXECUTION_MARKET",
          filling,orders,stops,freeze,"SYMBOL_SWAP_MODE_POINTS","0.00000000",
-         "0.00000000","","","","",has_tick,
+         "0.00000000","","","",has_tick,
          "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF");
    }
    else if(family=="sessions")
