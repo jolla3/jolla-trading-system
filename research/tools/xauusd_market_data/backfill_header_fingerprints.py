@@ -9,6 +9,7 @@ This utility never creates a catalogue or mutates archived/source files.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sqlite3
 import sys
 from dataclasses import dataclass
@@ -297,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         if not archive_root.is_dir():
             raise ValueError(f"archive root is not a directory: {archive_root}")
 
-        with _readonly_connection(catalogue) as db:
+        with contextlib.closing(_readonly_connection(catalogue)) as db:
             scan = scan_source_objects(
                 db, archive_root,
                 account_mode=args.account_mode,
