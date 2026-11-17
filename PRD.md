@@ -1053,6 +1053,10 @@ Do not delete/recreate the archive, remove gzip files, run a broad cleanup, or r
 5. Add regression tests for well-formed fingerprint compatibility, over-wide event rows in both legacy event indexing and stable occurrence indexing, invalid optional event integers, and retry adoption of a pre-existing matching gzip object without a false orphan finding.
 6. Host-accept focused tests and the complete research suite with Python 3.14.4 / DuckDB 2.0.0, terminal-only output, and a clean worktree. Then perform a read-only archive inventory and inspect the existing LIVE source `events.csv` rows that triggered the defect. Only after reviewing those results may the corrected LIVE-only ingestion be retried.
 
+#### Implementation status
+
+The correction is now pushed on `work/xauusd-snapshot-exporter-20261116` at `569c4a8b202e6a051610cb99d54b0e772cb92a9d`. It adds a shared canonical row serializer, safe optional integer parsing, event-row validation, coverage across symbol/event/occurrence indexing, post-run orphan discovery, and regression tests for overflow rows and retry adoption. This is an implementation candidate only: the new focused tests and full research suite have **not** yet been run on the user's pinned host. The existing partial archive remains unverified and must be inventoried read-only before retry.
+
 #### Scope remains unchanged
 
 This repair is limited to the raw CSV archive and SQLite catalogue. It does not normalize tick facts, create `research.duckdb`, alter source CSVs, stop/reconfigure the MT5 collector, or enable any trading/execution behavior. The longer-term Gold-first research and portfolio-aware AI trading destination remains the product goal; this incident does not replace or narrow that destination.
