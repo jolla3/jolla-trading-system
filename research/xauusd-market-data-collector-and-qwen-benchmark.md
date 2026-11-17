@@ -791,6 +791,10 @@ The real published-snapshot reconciliation audit cannot yet run because the docu
 
 A whole-tree dry run also examined DEMO and surfaced an invalid UTF-8 manifest and a malformed manifest CSV. More importantly, `ingest.py` catches per-run dry-run errors but then returns 0 unconditionally. The dry run parses manifests and uses `stable_stat` to count stable CSV files; it does not call `inspect_csv`, hash/copy source bytes or validate tick sequences. Exit code zero was therefore not evidence that every selected source passed.
 
+#### Implementation draft and acceptance state
+
+The draft implementation is pushed in `research/tools/xauusd_market_data/ingest.py` with six new focused tests at commit `9e75b986af0c96bcf1764af54bafdfe3f05c021b`. The branch has not yet been host-tested. Do not perform an actual archive write until the scoped ingestor tests and full research suite pass on the pinned host.
+
 #### Required design
 
 Implement paired `--account-mode` and `--server` selectors. They must be supplied together. Filter the candidate run paths by the exact three-part relative path mode/server/run before parsing manifests, so malformed excluded DEMO manifests cannot cause an error in a LIVE-only invocation. Then independently cross-check manifest `account_mode` and `server` against the selected tuple. Fail when the selected tuple yields no runs. Retain the unfiltered default for compatibility, but all research archive commands must specify LIVE / HFMarketsKE-Live2.

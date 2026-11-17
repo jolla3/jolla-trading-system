@@ -1441,7 +1441,7 @@ This accepts the reconciliation implementation against disposable fixtures, incl
 
 
 
-## 16.8.11 LIVE-only raw archive bootstrap and ingestor scope hardening
+## 16.8.11 LIVE-only raw archive bootstrap and ingestor scope hardening — implementation draft (host acceptance pending)
 
 ### Host evidence and current blocker
 
