@@ -1031,4 +1031,28 @@ Before creating the raw archive, harden `ingest.py` as follows:
 4. Immediately before actual archival, recheck filesystem type, free capacity and source scope. Archive only to the documented local Linux destination, with explicit LIVE / HFMarketsKE-Live2 selectors. This creates the raw SQLite catalogue and immutable source gzip objects; it does not create normalized facts.
 5. Run the snapshot catalogue reconciler in default read-only mode against the now-existing catalogue and the ten published LIVE snapshots. Review the complete report before any separately authorized `--apply`.
 
-No archive write has occurred yet. No active MT5 collector/runtime change, snapshot repair, normalized tick fact loader or production `research.duckdb` is authorized by this section.
+### 17.13 First LIVE archive-write failure and recovery design (2026-11-17)
+
+The scoped host checks were accepted before the first archive write:
+
+- Exact checkout: `c152ec1e7faa25fbcee46036cda5b820b8cafc8b`; clean worktree.
+- Selected scope: exactly two runs under `LIVE/HFMarketsKE-Live2`; both manifests independently matched the path.
+- Scoped dry-run: 266 stable CSV files, 3 unstable CSV files, 0 selected-scope errors; archive path remained absent during dry-run.
+- Destination: ext4, mounted read-write, approximately 17 GiB available, ample free inodes.
+- First actual ingest created `$HOME/jolla-market-research/archive/index.sqlite3` and then aborted while indexing `events.csv`. `csv.DictReader` represents surplus row columns under a `None` dictionary key; `json.dumps(row, sort_keys=True)` then raised `TypeError: '<' not supported between instances of 'NoneType' and 'str'`.
+- SQLite returned `PRAGMA integrity_check=ok` and zero foreign-key violations. The aborted run transaction left 0 rows in `runs`, `chunks`, `source_objects`, `source_file_observations`, `source_path_heads`, and the inspected issue tables. This does not prove that no gzip objects were written: immutable gzip publication precedes the SQLite transaction commit, so the archive may contain unreferenced objects from the failed attempt.
+
+Do not delete/recreate the archive, remove gzip files, run a broad cleanup, or retry ingestion until the partial archive has been inventoried read-only and the fix below is host-tested. The source Common Files tree and active collector/runtime remain out of scope for mutation.
+
+#### Required correction before retry
+
+1. Add one canonical CSV-row JSON/fingerprint helper used by every ingestion and event-occurrence fingerprint path. Rows without surplus columns must retain their existing JSON representation and fingerprints byte-for-byte. A `DictReader` overflow list under key `None` must be represented deterministically under a collision-safe named field; no source field/value is discarded.
+2. Keep malformed-row validation visible. An over-wide CSV record remains a validation issue/degraded source observation, but must not make raw archival or occurrence indexing crash after its immutable bytes have been published.
+3. Validate optional integer event fields during CSV inspection and parse them defensively during index insertion. Invalid optional values must become explicit validation issues, not an uncaught exception.
+4. Run unreferenced-gzip recovery after the selected runs have had a chance to register matching, hash-verified objects. This lets a retry adopt objects published before a previous SQLite rollback before classifying any remaining objects as true orphans.
+5. Add regression tests for well-formed fingerprint compatibility, over-wide event rows in both legacy event indexing and stable occurrence indexing, invalid optional event integers, and retry adoption of a pre-existing matching gzip object without a false orphan finding.
+6. Host-accept focused tests and the complete research suite with Python 3.14.4 / DuckDB 2.0.0, terminal-only output, and a clean worktree. Then perform a read-only archive inventory and inspect the existing LIVE source `events.csv` rows that triggered the defect. Only after reviewing those results may the corrected LIVE-only ingestion be retried.
+
+#### Scope remains unchanged
+
+This repair is limited to the raw CSV archive and SQLite catalogue. It does not normalize tick facts, create `research.duckdb`, alter source CSVs, stop/reconfigure the MT5 collector, or enable any trading/execution behavior. The longer-term Gold-first research and portfolio-aware AI trading destination remains the product goal; this incident does not replace or narrow that destination.
