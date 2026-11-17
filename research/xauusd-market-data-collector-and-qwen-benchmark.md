@@ -1174,7 +1174,13 @@ The host resolved the exact path using Wine's `winepath`, then ran the independe
 
 This proves all ten schema fixtures under the test's explicit binary/FILE_COMMON append sequence. It does not prove a live collector migration. The production source has not been changed, compiled, attached or restarted.
 
-The separate `JollaXauusdSnapshotExporter.mq5` source has one `FileWriteString()` call for its JSON payload. It is not a CSV writer and is outside this migration; its JSON escaping is a separate contract. The read-only collector itself has no `FileWriteString()` or `FileWriteArray()` call today.
+The separate `JollaXauusdSnapshotExporter.mq5`
+
+#### Writer-overhead benchmark follow-up (draft)
+
+Two test-only artifacts are now present: research/tools/mt5/tests/CsvWriterBufferBenchmarkService.mq5 and research/tools/mt5/tests/verify_csv_writer_buffer_benchmark.py. The Service compares the current per-row binary helper, a bounded 100-row chunked binary candidate, and the legacy FileWrite() path at 1, 10, 100, 1,000, 5,000 and 20,000 data rows. The verifier requires the three outputs at each size to parse to exact expected 25-column rows and to be byte-for-byte identical.
+
+The benchmark writes only reserved filenames in the isolated terminal's local MQL5/Files sandbox; it does not use FILE_COMMON. The Service has not yet been compiled or run. No production collector source has been changed. source has one `FileWriteString()` call for its JSON payload. It is not a CSV writer and is outside this migration; its JSON escaping is a separate contract. The read-only collector itself has no `FileWriteString()` or `FileWriteArray()` call today.
 
 #### Required production migration and missing tests
 
