@@ -851,7 +851,12 @@ def _audit(
             "original_size": row.original_size,
             "archive_path": row.archive_path,
             "status": status,
-            "reason": detail,
+            "reason_code": archive_status,
+            "reason": (
+                f"{archive_status}: {detail}"
+                if detail is not None
+                else None
+            ),
         })
 
     attention_statuses = {

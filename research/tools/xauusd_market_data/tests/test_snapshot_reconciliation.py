@@ -335,6 +335,10 @@ class SnapshotReconciliationTests(unittest.TestCase):
             report["catalogued_objects_without_directory_identity"][0]["status"],
             "CATALOGUE_ARCHIVE_CORRUPT",
         )
+        self.assertEqual(
+            report["catalogued_objects_without_directory_identity"][0]["reason_code"],
+            "ARCHIVE_CONTENT_INVALID",
+        )
         self.assertIn(
             "ARCHIVE_CONTENT_INVALID",
             report["catalogued_objects_without_directory_identity"][0]["reason"],
