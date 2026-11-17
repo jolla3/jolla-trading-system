@@ -344,7 +344,7 @@ class SnapshotReconciliationTests(unittest.TestCase):
             report["catalogued_objects_without_directory_identity"][0]["reason"],
         )
 
-    def test_catalogue_only_valid_archive_is_schema_and_identity_verified(self) -> None:
+    def test_catalogue_only_valid_archive_reports_capture_time_range(self) -> None:
         payload = self.payload()
         self.register(payload)
 
