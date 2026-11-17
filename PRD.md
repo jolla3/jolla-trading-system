@@ -1327,6 +1327,7 @@ Before wiring the shared writer into the active collector:
 - Parse the produced bytes with Python's standard-library `csv.reader` using UTF-8 and `newline=""`; assert every field round-trips exactly, every logical row has the expected width, and no extra records or shifted columns appear.
 - Audit every collector CSV writer call site and add representative dynamic-string round trips for each affected schema.
 - Compile the actual MQL5 harness and capture its terminal output. A Python reimplementation of the encoder alone is not acceptance of the MQL5 implementation.
+- Compare 20,000 tick-shaped rows written through the binary serializer with the same values written through the existing `FileWrite()` path. Record elapsed microseconds and output bytes; review measured overhead rather than inventing a performance threshold before the host measurement.
 
 The historical malformed event object remains immutable and quarantined. No in-place archive rewrite, source re-ingestion, collector recompilation, terminal restart or live-path mutation is part of this gate.
 
