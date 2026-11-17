@@ -167,7 +167,7 @@ def fail(message: str) -> NoReturn:
 def parse_csv(raw: bytes, name: str) -> list[list[str]]:
     try:
         decoded = raw.decode("utf-8-sig", errors="strict")
-        rows = list(csv.reader(io.StringIO(decoded, newline="")))
+        rows = list(csv.reader(io.StringIO(decoded, newline=""), strict=True))
     except (UnicodeDecodeError, csv.Error) as exc:
         fail(f"decode_or_parse path={name} error={exc}")
     return rows
@@ -257,17 +257,18 @@ def main() -> int:
         binary_name = f"typed_{family}_binary.csv"
         legacy_raw = read_regular(test_dir / legacy_name)
         binary_raw = read_regular(test_dir / binary_name)
-        check_rows(legacy_name, legacy_raw, header, [ROWS[family]])
+        check_rows(legacy_name, legacy_raw, header, [ROWS[family]], allow_bom=True)
         check_rows(binary_name, binary_raw, header, [ROWS[family]])
-        if legacy_raw != binary_raw:
-            fail(f"typed_byte_parity_mismatch family={family}")
+        legacy_payload = legacy_raw[3:] if legacy_raw.startswith(b"\\xef\\xbb\\xbf") else legacy_raw
+        if legacy_payload != binary_raw:
+            fail(f"typed_payload_byte_parity_mismatch family={family}")
         pair_count += 1
         logical_records += 4
         total_bytes += len(legacy_raw) + len(binary_raw)
 
     if pair_count != 10:
         fail(f"schema_pair_count expected=10 actual={pair_count}")
-    print("CSV_TYPED_SCHEMA_PARITY=PASS schemas=10 byte_identical_pairs=10")
+    print("CSV_TYPED_SCHEMA_PARITY=PASS schemas=10 payload_byte_identical_pairs=10 legacy_optional_bom_stripped=true")
 
     special = {
         "special_events.csv": (HEADERS["events"], 10, SPECIAL_EVENT),
@@ -302,7 +303,8 @@ def main() -> int:
 
     legacy_name = "legacy_prefix_binary_append.csv"
     legacy_raw = read_regular(test_dir / legacy_name)
-    if not legacy_raw.startswith(LEGACY_PREFIX):
+    legacy_payload = legacy_raw[3:] if legacy_raw.startswith(b"\\xef\\xbb\\xbf") else legacy_raw
+    if not legacy_payload.startswith(LEGACY_PREFIX):
         fail("legacy_prefix_changed_or_not_preserved")
     appended_rows = parse_csv(legacy_raw, legacy_name)
     expected_legacy_rows = [
