@@ -2,7 +2,7 @@
 #property service
 #property description "Offline production-lifecycle FILE_COMMON CSV writer benchmark."
 
-#include "..\\JollaCsvWriter.mqh"
+#include "..\JollaCsvWriter.mqh"
 
 #define ROW_CASES 6
 #define WRITER_COUNT 2
