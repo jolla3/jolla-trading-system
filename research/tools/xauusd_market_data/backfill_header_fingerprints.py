@@ -338,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         # Independent fresh read-only recomputation after commit.
-        with _readonly_connection(catalogue) as db:
+        with contextlib.closing(_readonly_connection(catalogue)) as db:
             verified = scan_source_objects(
                 db, archive_root,
                 account_mode=args.account_mode,
