@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture
 
-**Status:** Proposed target architecture; not implementation-ready until Gate 0 and the architecture challenge are accepted.  
+**Status:** Proposed target architecture; not implementation-ready until Gate 0 and the applicable architecture/data gates are accepted. The current XAUUSD research toolkit design is recorded in §16.8.14; no normalized fact loader or analytical toolkit is implemented.  
 **Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
@@ -1574,3 +1574,131 @@ The latest ingestion exit code 1 and 12 validation issues are not an all-success
 **Required next order:** (1) host-test exact HEAD: focused archive tests, focused ingestor tests, full suite, clean worktree; (2) full streaming gzip integrity audit; (3) reconcile the three uncatalogued source paths from stable immutable observations; (4) read-only snapshot coverage reconciliation; (5) close exporter/collector coexistence and physical source-record numbering/gzip suffix semantics; (6) revise and challenge the normalized schema/checkpoint/recovery contract; (7) only then implement the fact writer against disposable fixtures. Do not create production `research.duckdb` during these gates.
 
 Scope remains LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is engineering-only. Gold247/XAUUSD247 is excluded from this research path. Do not modify the active MT5 collector/runtime or introduce any trading authority.
+
+## 16.8.14 XAUUSD analytical toolkit and typed data-quality architecture (2026-11-17)
+
+**Status:** Design only. The normalized fact loader, production DuckDB database and analytical toolkit are not implemented. This section is the implementation contract for the next research foundation slice. Product authority and later AI/execution architecture in Sections 1–12 remain unchanged.
+
+### Active data boundary
+
+The only active research identity is HFM / LIVE / HFMarketsKE-Live2 / exact symbol XAUUSD. The normalizer and analytical views must reject any different account mode, server or symbol. Synthetic fixtures may be used for tests but must carry an explicit fixture identity and can never be admitted to the LIVE research store.
+
+### Existing modules and actual gap
+
+The current tracked research tool package contains:
+- archive_catalogue.py and ingest.py: immutable raw gzip publication and SQLite source/run/revision/quality catalogue;
+- source_admission.py: DuckDB-owned admission, checkpoint, quarantine and source-epoch state;
+- catalogue_snapshot.py: read-only SQLite snapshot and archive/prefix verification for tick sources;
+- snapshot_reconciliation.py and publish_snapshots.py: immutable JSON publication and archive/catalogue reconciliation;
+- benchmark_storage.py: disposable SQLite/DuckDB fixture benchmark;
+- MQL5 collector and snapshot exporter sources, one JSON market-state schema and tests for these components.
+
+There is no production fact writer, no normalized research.duckdb, and no implemented tick-frequency/spread/gap/volatility/session/bar/clock analysis library. The existing adapter's fixed hfm-mt5-ticks-v1 namespace and tick-header contract do not admit every CSV/JSON source family. Treat the adapter as a proven tick boundary, not as a generic source-family loader.
+
+### Layered data flow
+
+HFM LIVE XAUUSD collector / immutable published snapshots
+        |
+        v
+raw content-addressed gzip archive + SQLite observed-source catalogue
+        |
+        v
+typed source-family snapshot + archive/hash/schema/prefix verification
+        |
+        v
+DuckDB admission / quarantine / source epoch / checkpoint
+        |
+        v
+typed normalized observations + occurrence-level quality findings
+        |
+        v
+feature-specific eligible analytical views
+        |
+        v
+versioned measurements, quality reports and frozen datasets
+
+The SQLite catalogue is read-only input during normalization. The DuckDB transaction commits facts, quality state, admission event and checkpoint together. There is no cross-database transaction. The raw archive is never rewritten by normalization. Parquet remains an on-demand frozen-dataset export.
+
+### Typed fact families and identity
+
+Preserve separate normalized fact families for:
+- tick occurrences and their MqlTick flags;
+- every CopyTicks poll call, including empty/error/capped calls;
+- quote snapshots and quote-age observations;
+- raw clock samples and calculated offset evidence;
+- completed-bar sightings and forming-bar sightings;
+- raw session schedule observations;
+- instrument specification/contract fingerprint observations;
+- collector event occurrences;
+- immutable published market-state snapshots.
+
+Each row carries the exact source run, mode/server/symbol, source path, source object/hash, schema version, source epoch and logical source-record ordinal. (source_epoch_id, source_record_number) is the normalized occurrence identity. Physical line positions are retained separately for diagnostics and must not be substituted for logical CSV record identity when quoted multiline records are possible. Market keys such as tick sequence and bar open time are non-unique observation attributes; preserve collisions and surface them as findings.
+
+Completed-bar canonical views may group identical sightings by exact server/instrument/timeframe/bar-open identity. Conflicting sightings are never overwritten. Forming bars remain time-stamped samples and do not replace completed bars.
+
+### Source-family admission
+
+Keep source-family contracts explicit and versioned. A family contract defines accepted relative-path pattern, exact LIVE/server/symbol identity, exact required/optional headers or JSON schema, encoding, parser rules, identity columns, record-count semantics, archive verification and the quality rules relevant to that family.
+
+The current tick-only adapter must not be stretched to accept bars or quote files by relaxing its header requirements. Implement typed adapters or a small shared verification core with separate family validators. Every path still uses the same observed-history, prefix, epoch, quarantine and checkpoint invariants. A family with no complete verification contract remains raw-only and is not normalized.
+
+Before fact loading, prove logical CSV record numbering for BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants. Keep the logical data-record ordinal stable and store physical line start/end as auxiliary diagnostics. A parser ambiguity blocks the affected source path.
+
+### Quality and analytical eligibility
+
+Quality has distinct archive, revision, record, interval/window and metric-eligibility layers. A source can be archived and structurally valid while still failing append admission or continuity requirements. A source can contain retained raw observations that are ineligible for a particular metric.
+
+The analytical layer must distinguish:
+- market quiet from collector/poll outage;
+- closed/unknown session from an expected-open missing interval;
+- a stale quote from a missing tick record;
+- an unverified/partial CopyTicks batch from a verified interval;
+- an identical duplicate sighting from a conflicting observation;
+- broker-server wall time from a defensible UTC mapping.
+
+No missing tick, bar or quote is synthesized. No invalid field is coerced to zero. A malformed row cannot contribute numeric projections from potentially shifted columns. Feature views must declare their minimum coverage and excluded quality states.
+
+### First analysis library
+
+Pure deterministic functions, independent of MT5 and DuckDB I/O, should expose:
+1. tick/quote frequency over verified elapsed intervals;
+2. spread in price units and points, with sample counts and empirical distributions;
+3. quote inter-arrival, stale-age and poll-gap measurements as separate outputs;
+4. realized volatility/returns/ranges with formula ID, sampling method and window;
+5. session/time-bucket summaries using raw schedule evidence and qualified time mapping;
+6. bar integrity, duplicate/conflict and expected-open-interval checks;
+7. clock offset/drift/consistency diagnostics.
+
+Every output includes formula version, units, window, source-set fingerprint, input occurrence references, coverage denominator, computation timestamp and a quality state. No measurement function emits BUY/SELL or an execution recommendation. No fixed universal spread/volatility threshold is inferred from the small current sample.
+
+### Failure and acceptance contract
+
+Tests must prove:
+- source-family identity mismatch is rejected before facts/checkpoints are written;
+- unsafe intermediate source revisions quarantine even when the latest head looks append-only;
+- archive hash/size/CRC and source-prefix mismatch do not advance checkpoints;
+- a crash cannot commit facts without the corresponding quality/admission/checkpoint state;
+- repeated scans are idempotent and repeated source occurrences are not collapsed;
+- malformed CSV/JSON never becomes plausible numeric data;
+- logical source record ordinals survive BOM, newline, quoting and malformed-row cases;
+- tick gaps, duplicate sequences, same-millisecond occurrences, unverified batches and CopyTicks errors remain visible;
+- closed-session intervals are not mislabeled as collector gaps;
+- clock mapping remains null when offset evidence is insufficient;
+- each metric excludes only the states its own contract forbids and reports its denominator.
+
+### Plan challenge
+
+- **What breaks:** one global VALID flag; a single parser for all source families; unique market keys that delete duplicate occurrences; fixed UTC offsets; 24-hour gap assumptions; trusting forming bars; or deriving continuity from file stability.
+- **What is overkill:** Kafka/streaming infrastructure, a second raw catalogue, multiple analytical databases, permanent Parquet duplication, vector search, dashboards or paid data providers before coverage is measured.
+- **What was missing:** family-specific source adapters, logical CSV record identity, a metric-level eligibility contract and explicit separation of market inactivity from collector failure.
+
+### Implementation gates
+
+1. Host-accept the latest malformed-event projection hardening (45 archive tests, 25 ingestor tests and the 218-test full suite expected).
+2. Verify the current partial LIVE archive and the ten published LIVE snapshots read-only; do not repair automatically.
+3. Prove source-record numbering and gzip/ordinality behavior.
+4. Implement typed adapters and the DuckDB fact writer with transactional checkpoint/recovery tests.
+5. Implement pure quality/measurement functions and fixture tests.
+6. Connect the functions to admitted LIVE normalized views and publish the first descriptive report only for windows that pass their metric-specific gates.
+
+No production database, active collector/runtime change, order path, strategy or model-training work is part of this slice.
