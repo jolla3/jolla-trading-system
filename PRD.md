@@ -1386,6 +1386,40 @@ All CSV call sites use the shared `OpenAppendCsv()`, which currently opens `FILE
 
 Even controlled labels should be passed through the same encoder. All fixed headers should also use the shared row writer so every file has one explicit UTF-8/CRLF contract.
 
+#### Per-schema and Common Files append regression gate
+
+The production schema headers were counted directly from the collector source. The test-only follow-up shall cover all ten CSV families with the exact current header field order and width:
+
+| CSV family | Header/data width |
+|---|---:|
+| `events.csv` | 15 |
+| `tick_poll_metrics.csv` | 25 |
+| `manifest.csv` | 2 |
+| `clock_samples.csv` | 10 |
+| `symbols.csv` | 35 |
+| `sessions.csv` | 8 |
+| `quote_snapshots.csv` | 20 |
+| `ticks_*.csv` | 25 |
+| `bars_*.csv` | 12 |
+| `forming_bars.csv` | 13 |
+
+Add a separate test-only MQL5 Service and Python verifier. For every schema file, the Service must:
+1. Use the actual production-equivalent binary append flags `FILE_READ|FILE_WRITE|FILE_BIN|FILE_COMMON|FILE_SHARE_READ`.
+2. Call `FileSeek(handle,0,SEEK_END)` after each open.
+3. Write the exact current header plus the first expected data row, flush and close the file.
+4. Reopen the same file using the same flags, confirm the pre-append file size is unchanged, seek to end, write a second row, flush, and close.
+5. Emit the Common Data path and each file's before/after byte counts in its log.
+
+The test directory must be a unique, dedicated subfolder below the shared Common Files root (for example, `jolla_csv_serializer_schema_acceptance_20261117`). It must not be inside the collector's actual run directory. The test may delete only the exact named files it owns. Do not call `FolderClean()` or delete any parent/shared directory. Use `FILE_COMMON` so the real shared-folder behavior is tested, while the unique subfolder prevents collision with live collector output. The Python verifier must read those exact files from the host filesystem and check exact headers, field counts, both rows, values, UTF-8, CRLF, no BOM and no NUL.
+
+Add one compatibility fixture created with the current legacy `FILE_CSV|FILE_ANSI|FILE_COMMON` writer using only plain fields. Close it, reopen it with the new binary append flags, seek to end and append a row containing comma, quote and newline data. The Python verifier must prove that the legacy prefix is byte-for-byte unchanged and that both the old row and new quoted row parse as expected. This does not authorize rewriting existing production files.
+
+The schema fixture values should put special characters in the production fields that can genuinely carry variable text, notably event detail, manifest value, and symbol description/path/reason. Keep numeric and boolean fields as the canonical strings emitted by current collector code. For controlled status/enum fields, retain realistic current labels and verify their exact spelling. The generic serializer fixture continues to carry the complete CR/LF/CRLF/Unicode/leading-zero matrix.
+
+The current per-row binary writer benchmark is approximately 1.94x slower than the legacy writer on 20,000 rows, with equal output size. Preserve this measured fact. Before considering optimization, add measurements at representative row counts (at minimum 1, 10, 100, 1,000, 5,000 and 20,000) and compare a bounded buffered/chunked binary-write candidate against per-row binary and legacy output. Buffering may not change field values, record boundaries, partial-write handling, or flush/close durability. Do not add an arbitrary speed threshold before measuring.
+
+Acceptance from this gate means test evidence for schema serialization and append mechanics only. It is still not production integration. All ten collector schemas remain unchanged until a separate, reviewed migration converts every header and row callsite, preserves canonical value rendering, and is tested on an isolated copy.
+
 The separate `JollaXauusdSnapshotExporter.mq5` source has one `FileWriteString()` call for its JSON payload. It is not a CSV writer and is outside this migration; its JSON escaping is a separate contract. The read-only collector itself has no `FileWriteString()` or `FileWriteArray()` call today.
 
 #### Required production migration and missing tests
