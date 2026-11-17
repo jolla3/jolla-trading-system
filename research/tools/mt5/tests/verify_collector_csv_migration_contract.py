@@ -57,7 +57,11 @@ def fail(message: str) -> NoReturn:
 
 
 def extract_function(source: str, name: str) -> str:
-    match = re.search(r"(?m)^[^\n;{}]*\\b" + re.escape(name) + r"\\s*\\([^;{}]*\\)\\s*\\n\\s*\\{", source)
+    pattern = (
+        r"(?m)^[^\n;{}]*\b" + re.escape(name)
+        + r"\s*\([^;{}]*\)\s*\n\s*\{"
+    )
+    match = re.search(pattern, source)
     if match is None:
         fail(f"function_missing name={name}")
     opening = source.find("{", match.start())
@@ -81,7 +85,7 @@ def extract_function(source: str, name: str) -> str:
         elif in_string or in_char:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif char == "\\":
                 escaped = True
             elif in_string and char == '"':
                 in_string = False
@@ -109,41 +113,42 @@ def extract_function(source: str, name: str) -> str:
 
 
 def check_header(function_name: str, schema_name: str, body: str) -> None:
-    declarations = re.findall(r"\\bstring\\s+header\\s*\\[\\s*(\\d+)\\s*\\]\\s*;", body)
-    if declarations != [str(len(HEADERS[schema_name]))]:
+    declarations = re.findall(r"\bstring\s+header\s*\[\s*(\d+)\s*\]\s*;", body)
+    expected = HEADERS[schema_name]
+    if declarations != [str(len(expected))]:
         fail(
             f"header_array_size function={function_name} "
-            f"expected={len(HEADERS[schema_name])} actual={declarations}"
+            f"expected={len(expected)} actual={declarations}"
         )
     assignments = {
         int(index): value
         for index, value in re.findall(
-            r'\\bheader\\s*\\[\\s*(\\d+)\\s*\\]\\s*=\\s*"((?:\\\\.|[^"\\\\])*)"\\s*;',
+            r'\bheader\s*\[\s*(\d+)\s*\]\s*=\s*"((?:\\.|[^"\\])*)"\s*;',
             body,
         )
     }
-    expected = HEADERS[schema_name]
     actual = [assignments.get(i) for i in range(len(expected))]
     if len(assignments) != len(expected) or actual != expected:
         fail(f"header_mismatch function={function_name} schema={schema_name} actual={actual}")
-    if len(re.findall(r"\\bJollaCsvWriteRow\\s*\\(\\s*[^,]+,\\s*header\\s*\\)", body)) != 1:
-        fail(f"header_write_count function={function_name}")
+    header_writes = len(re.findall(r"\bJollaCsvWriteRow\s*\(\s*[^,]+,\s*header\s*\)", body))
+    if header_writes != 1:
+        fail(f"header_write_count function={function_name} actual={header_writes}")
 
 
 def check_rows(function_name: str, expected_width: int, expected_declarations: int, body: str) -> None:
-    declarations = re.findall(r"\\bstring\\s+row\\s*\\[\\s*(\\d+)\\s*\\]\\s*;", body)
+    declarations = re.findall(r"\bstring\s+row\s*\[\s*(\d+)\s*\]\s*;", body)
     if declarations != [str(expected_width)] * expected_declarations:
         fail(
             f"row_array_declarations function={function_name} "
             f"expected={expected_declarations}x{expected_width} actual={declarations}"
         )
-    indices = [int(x) for x in re.findall(r"\\brow\\s*\\[\\s*(\\d+)\\s*\\]\\s*=", body)]
+    indices = [int(x) for x in re.findall(r"\brow\s*\[\s*(\d+)\s*\]\s*=", body)]
     counts = {i: indices.count(i) for i in range(expected_width)}
     if len(indices) != expected_width * expected_declarations or any(
         count != expected_declarations for count in counts.values()
     ):
         fail(f"row_assignments function={function_name} counts={counts} total={len(indices)}")
-    row_writes = len(re.findall(r"\\bJollaCsvWriteRow\\s*\\(\\s*[^,]+,\\s*row\\s*\\)", body))
+    row_writes = len(re.findall(r"\bJollaCsvWriteRow\s*\(\s*[^,]+,\s*row\s*\)", body))
     if row_writes != expected_declarations:
         fail(f"row_write_count function={function_name} expected={expected_declarations} actual={row_writes}")
 
@@ -162,9 +167,9 @@ def main() -> int:
 
     if '#include "JollaCsvWriter.mqh"' not in source:
         fail("shared_helper_include_missing")
-    if re.search(r"\\bFileWrite\\s*\\(", source):
+    if re.search(r"\bFileWrite\s*\(", source):
         fail("legacy_filewrite_call_remains")
-    total_writes = len(re.findall(r"\\bJollaCsvWriteRow\\s*\\(", source))
+    total_writes = len(re.findall(r"\bJollaCsvWriteRow\s*\(", source))
     if total_writes != 21:
         fail(f"writer_call_count expected=21 actual={total_writes}")
 
@@ -172,12 +177,12 @@ def main() -> int:
     required_flags = "FILE_READ|FILE_WRITE|FILE_BIN|FILE_COMMON|FILE_SHARE_READ"
     if required_flags not in opener or "FILE_CSV" in opener or "FILE_ANSI" in opener:
         fail("append_open_flags_not_binary_common_read_shared")
-    if not re.search(r"if\\s*\\(\\s*!FileSeek\\s*\\(\\s*handle\\s*,\\s*0\\s*,\\s*SEEK_END\\s*\\)\\s*\\)", opener):
+    if not re.search(r"if\s*\(\s*!FileSeek\s*\(\s*handle\s*,\s*0\s*,\s*SEEK_END\s*\)\s*\)", opener):
         fail("seek_end_not_checked")
     if "FileClose(handle);" not in opener or "return INVALID_HANDLE;" not in opener:
         fail("seek_failure_does_not_close_and_reject_handle")
     new_file = extract_function(source, "IsNewFile")
-    if "FileSize(handle)<=3" not in re.sub(r"\\s+", "", new_file):
+    if "FileSize(handle)<=3" not in re.sub(r"\s+", "", new_file):
         fail("is_new_file_threshold_changed")
 
     for function_name, schema_name in FUNCTION_SCHEMAS.items():
@@ -189,7 +194,7 @@ def main() -> int:
             EXPECTED_ROW_DECLARATIONS[function_name],
             body,
         )
-        writes = len(re.findall(r"\\bJollaCsvWriteRow\\s*\\(", body))
+        writes = len(re.findall(r"\bJollaCsvWriteRow\s*\(", body))
         if writes != EXPECTED_WRITES_PER_FUNCTION[function_name]:
             fail(
                 f"function_writer_count function={function_name} "
