@@ -1548,3 +1548,29 @@ The previous canonical-row correction is host-accepted; this strict integer foll
 4. Only after the raw archive is reconciled, run snapshot reconciliation in default read-only mode against the ten published LIVE snapshots.
 
 No normalized fact loader or production `research.duckdb` is authorized by this recovery gate. The active MT5 collector/runtime, the Common Files source data and the broader product destination remain unchanged.
+
+
+
+### 16.8.14 Current LIVE archive state and next admission gate (2026-11-17)
+
+This subsection supersedes earlier statements in §§16.8.12–16.8.13 that the catalogue remained empty with 119 unregistered gzip objects. Those are retained as historical failure records only.
+
+At branch `work/xauusd-snapshot-exporter-20261116`, HEAD `b50a9e943642a9ff0272dc4852da3de6989e3aec`, the latest implementation contains strict ASCII-decimal/int64 event integer parsing and fail-closed suppression of all three optional numeric projections for structurally malformed event rows. Host acceptance of this exact HEAD is still unverified and must be recorded from the pinned host before further write operations.
+
+The operator's latest exact-scope LIVE / HFMarketsKE-Live2 ingestion reported two runs selected, five newly archived objects, 264 skipped-or-unstable files, 12 validation issues and exit code 1. The five new objects were append-only bar revisions (H1/H4/M15/M1/M5) from the RUNNING run. The skip counter includes unchanged already-catalogued files and is not an unstable-file count. The live source changed between successive observations, including the M1 file size; no multi-file atomic snapshot is implied.
+
+Read-only SQLite diagnostics after ingestion:
+- `integrity_check=ok`; foreign-key violations: 0.
+- Runs: 2; source_objects: 271; source_file_observations: 271; source_path_heads: 266.
+- ingest_issues: 12; run_quality_issues: 5; archive_integrity_findings: 0.
+- The 12 issue rows include repeated representations of the same underlying poll/batch/event findings. Distinct findings include an over-wide event row in the STOPPED run, CopyTicks error 4403 and degraded/paused poll, and an UNVERIFIED batch/poll paused in the RUNNING run.
+
+A separate read-only revision classification reported 261 unchanged catalogued files and five APPEND_ONLY bar revisions. Three paths were not yet catalogued: `quote_snapshots.csv` was stable in that observation (3,895,640 bytes), while `clock_samples.csv` and `forming_bars.csv` were unstable during the settle interval. These are observations, not admission decisions; refresh only when needed and never treat the live tree as atomic.
+
+The catalogue's zero `archive_integrity_findings` count is not a substitute for a full verification pass. Before normalizer work, stream every referenced gzip object to EOF, verify CRC, decompressed byte count and SHA-256 against the corresponding source_objects row, and reconcile missing/extra objects without deleting or overwriting evidence. Then run the snapshot reconciliation audit in read-only mode against the real published LIVE directory.
+
+The latest ingestion exit code 1 and 12 validation issues are not an all-successful archive run. The SQLite database is structurally healthy and populated, but the source set is not yet fully reconciled. Do not equate structural CSV validation with normalized eligibility, and do not admit any facts based only on `chunks.validation_status`, the latest source head or an APPEND_ONLY label.
+
+**Required next order:** (1) host-test exact HEAD: focused archive tests, focused ingestor tests, full suite, clean worktree; (2) full streaming gzip integrity audit; (3) reconcile the three uncatalogued source paths from stable immutable observations; (4) read-only snapshot coverage reconciliation; (5) close exporter/collector coexistence and physical source-record numbering/gzip suffix semantics; (6) revise and challenge the normalized schema/checkpoint/recovery contract; (7) only then implement the fact writer against disposable fixtures. Do not create production `research.duckdb` during these gates.
+
+Scope remains LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is engineering-only. Gold247/XAUUSD247 is excluded from this research path. Do not modify the active MT5 collector/runtime or introduce any trading authority.
