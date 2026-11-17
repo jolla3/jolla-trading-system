@@ -1791,7 +1791,7 @@ The CSV contract is comma delimiter, double-quote quote character, doubled embed
 
 ### Offline acceptance design
 
-Before collector integration, add a shared MQL5 helper and a test-only script/harness that calls that exact helper and writes only to a disposable test location in an isolated MT5 terminal/profile. No account, live collector or active Common Files run directory is required.
+Before collector integration, add a shared MQL5 helper and a test-only MQL5 Service harness (`#property service`) that calls that exact helper and writes only to disposable local files in an isolated portable MT5 terminal. Launch the service instance from Navigator → Services. This avoids requiring a chart profile, broker configuration or account, and must not use the live collector or active Common Files run directory.
 
 The harness must cover empty and ordinary fields; commas; quotes; CR, LF and CRLF; UTF-8 non-ASCII; numeric-looking strings with leading zeros; and combinations of special characters. It must exercise headers and data rows, multiple records and each schema's expected field count. Python's standard-library `csv.reader`, using UTF-8 and `newline=""`, must parse the actual MQL5-produced bytes and assert exact field-value round-trip, row widths and record counts. It must also write 20,000 tick-shaped rows through both the binary serializer and the existing `FileWrite()` path, compare parsed values, and record elapsed microseconds and output size. Do not invent a performance threshold before measuring on the target host. A Python-only clone of the encoder does not prove the MQL5 writer.
 
@@ -1800,13 +1800,13 @@ The change is not accepted until the MQL5 harness compiles and executes, the Pyt
 ### Plan challenge
 
 - **What breaks:** patching only the known event detail; lossy comma substitution; failure to escape quotes or line breaks; changed numeric rendering; a manual serializer combined with automatic `FILE_CSV` delimiters; and tests that exercise a Python clone rather than the MQL5 helper.
-- **What is overkill:** an external CSV dependency, another archive, a service or a storage redesign. A small shared helper plus an isolated real-runtime round-trip harness is enough.
+- **What is overkill:** an external CSV dependency, another archive, a separate ingestion/production service or a storage redesign. The test-only MQL5 Service is only a chart-independent execution wrapper; a small shared helper plus an isolated real-runtime round-trip harness is enough.
 - **What was missing:** a project-wide collector CSV serialization contract and proof that the exact emitted bytes round-trip through the project's Python parser.
 
 ### Required order
 
-1. The docs contract and plan challenge are recorded. Draft artifacts are present at `research/tools/mt5/JollaCsvWriter.mqh`, `research/tools/mt5/tests/CsvSerializerAcceptance.mq5` and `research/tools/mt5/tests/verify_csv_serializer_output.py`; they are not wired into the collector.
-2. Compile/run the harness in an isolated terminal/profile and verify all three output files with the Python verifier. Record the 20,000-row binary-versus-legacy timing and size comparison.
+1. The docs contract and plan challenge are recorded. Draft artifacts are present at `research/tools/mt5/JollaCsvWriter.mqh`, `research/tools/mt5/tests/CsvSerializerAcceptance.mq5` and `research/tools/mt5/tests/verify_csv_serializer_output.py`; they are not wired into the collector. The script harness compiled with 0 errors and 0 warnings but did not execute because the isolated terminal has no chart.
+2. Add and compile a test-only `#property service` variant, stage it under the isolated terminal's `MQL5/Services`, start it from Navigator → Services, and verify all three output files with the Python verifier. Record the 20,000-row binary-versus-legacy timing and size comparison.
 3. Audit and test every collector CSV writer call site; then review any production integration separately.
 5. Keep the two tick-quality windows degraded and finish the separate header-fingerprint metadata repair/test gate.
 6. Continue with typed source-family admission and transactional DuckDB facts only after those gates.
