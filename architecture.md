@@ -1771,7 +1771,9 @@ The emitted row does not quote/escape this comma. It splits the detail into two 
 MQL5 references:
 - [FileWrite](https://www.mql5.com/en/docs/files/filewrite) documents automatic delimiter insertion and record line termination, but no CSV field-quoting parameter.
 - [FileOpen](https://www.mql5.com/en/docs/files/fileopen) distinguishes `FILE_CSV` (automatic separators) from `FILE_TXT` (no separator handling).
-- [FileWriteString](https://www.mql5.com/en/docs/files/filewritestring) writes a complete string to CSV/TXT; its text-mode line-feed behaviour is documented separately.
+- [FileWriteString](https://www.mql5.com/en/docs/files/filewritestring) inserts CR before bare LF in CSV/TXT mode, so it cannot preserve an embedded bare LF byte-for-byte.
+- [FileWriteArray](https://www.mql5.com/en/docs/files/filewritearray) writes byte arrays to binary files.
+- [StringToCharArray](https://www.mql5.com/en/docs/convert/stringtochararray) converts a string to `uchar[]`; use `CP_UTF8` and exclude the terminal NUL returned by whole-string conversion.
 - [CopyTicks](https://www.mql5.com/en/docs/series/copyticks) and [runtime error codes](https://www.mql5.com/en/docs/constants/errorswarnings/errorcodes) define the API request and code 4403.
 
 ### Shared serializer design
@@ -1781,11 +1783,11 @@ Implement one small shared MQL5 row serializer and use it for every collector CS
 1. Convert typed values to the current canonical field text first. Preserve integer, bool, datetime, price precision, empty values and UTF-8 semantics.
 2. Use one field encoder: quote a field when it contains the comma delimiter, a quote, CR or LF; double every embedded quote within a quoted field. Preserve the underlying value exactly after CSV parsing.
 3. Join encoded fields with commas and append explicit CRLF.
-4. Write the already-serialized row via `FileWriteString()` on a `FILE_TXT|FILE_ANSI` UTF-8 handle. Do not use `FileWrite()` for an already joined record, and do not mix both APIs in a single record.
+4. Convert the complete serialized row to UTF-8 bytes with `StringToCharArray(record, bytes, 0, WHOLE_ARRAY, CP_UTF8)`. Whole-string conversion includes a terminal NUL; exclude that final byte. Write the remaining `uchar[]` through a `FILE_BIN` handle with `FileWriteArray()` and require the returned element count to equal the payload length. Do not use `FileWrite()` or text-mode `FileWriteString()` for the serialized record.
 5. Centralize header and data-row writes. Audit all existing `FileWrite()` call sites for dynamic strings, especially event details, manifest values, symbol descriptions, symbol paths and specification reasons.
 6. Keep existing source files append-only. Do not repair the historical malformed row in place or change the archive ingestion parser to accept over-wide records.
 
-The CSV contract is comma delimiter, double-quote quote character, doubled embedded quote, CRLF record terminator and UTF-8 encoding. Quoted embedded line breaks are supported as one logical CSV record; physical line positions remain separate diagnostics.
+The CSV contract is comma delimiter, double-quote quote character, doubled embedded quote, CRLF record terminator and UTF-8 encoding. Quoted embedded line breaks are supported as one logical CSV record; physical line positions remain separate diagnostics. Binary byte emission is intentional: text-mode `FileWriteString()` inserts CR before bare LF and would otherwise silently change the original field value.
 
 ### Offline acceptance design
 
