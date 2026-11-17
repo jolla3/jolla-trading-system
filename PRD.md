@@ -1508,7 +1508,7 @@ The legacy writer's speed does not make it a safe replacement: the benchmark's t
 
 The benchmark uses local `MQL5/Files`, one open handle per output file, and excludes final flush/close from its timed interval. The production collector uses `FILE_COMMON|FILE_SHARE_READ`; its tick writer keeps an append handle through a batch and flushes/closes at chunk transitions or batch completion, while several lower-volume writers open, flush and close for each call. These lifecycle differences mean this experiment is a controlled serializer/write-call comparison, not a production end-to-end throughput measurement.
 
-The actual archived LIVE batch-size profile and strict poll/tick reconciliation are now recorded below. The remaining performance gate is a test-only benchmark that reproduces the production `FILE_COMMON` flags, seek-to-end append behavior, shared-read flag and writer-specific open/flush/close lifecycle. Keep it in a unique disposable Common Files directory, include write-only and full open-to-close timings, and retain exact byte/parse parity. Do not use the active collector directory.
+The actual archived LIVE batch-size profile, strict poll/tick reconciliation and production-lifecycle `FILE_COMMON` writer benchmark are recorded below. Workload measurement and the writer-performance gate are complete. The remaining work is an isolated collector-source migration, regression review and isolated collector validation. Do not use the active collector directory or modify/restart the active collector.
 
 #### Required production migration and remaining gates
 
@@ -1518,7 +1518,7 @@ The actual archived LIVE batch-size profile and strict poll/tick reconciliation 
 4. Preserve existing file bytes. The verified close/reopen test used a disposable unique Common Files subdirectory; never run integration against the active collector's Common Files directory.
 5. Compile and exercise an isolated collector copy before a separate production migration review. The current work has not changed, compiled, attached or restarted the live collector.
 
-The original serializer benchmark's two-run average (78,367 μs binary versus 40,431.5 μs legacy), the first writer-comparison run (77,284 μs versus 49,534 μs) and the later three-trial byte-buffer run are separate experiments; do not combine their samples. The archived LIVE batch-size distribution is now measured. The only remaining writer-performance evidence is the production-lifecycle `FILE_COMMON` comparison with flush/close included.
+The original serializer benchmark's two-run average (78,367 μs binary versus 40,431.5 μs legacy), the first writer-comparison run (77,284 μs versus 49,534 μs) and the later three-trial byte-buffer run are separate experiments; do not combine their samples. The archived LIVE batch-size distribution and the accepted production-lifecycle `FILE_COMMON` comparison are separate evidence sets. Use the lifecycle medians recorded below for the workload-aligned comparison; do not merge samples across experiments.
 
 No active collector/runtime change, terminal restart, source rewrite, trading path or production `research.duckdb` is authorized here.
 
@@ -1545,14 +1545,31 @@ There were 9 cross-file batches, no capped batches and one unverified batch. Pol
 
 The single unverified batch remains an explicit quality exception; it is not reclassified as verified coverage. The STOPPED 4,438-row API-error batch is kept separate from the RUNNING distribution. No missing persisted batch or unexplained persisted-row mismatch was found in this two-run reconciliation.
 
-**Decision and next performance gate:** the actual workload is strongly concentrated at small batches (median 3, p95 8, p99 10), with one observed 4,624-row maximum in the RUNNING sample. Do not optimize around synthetic 20,000-row workloads or infer write cost from CopyTicks duration. The remaining writer-performance gate is a test-only, production-lifecycle comparison in a unique disposable Common Files subfolder. Compare per-row binary serialization with legacy `FileWrite()` using the production-equivalent access/share flags, `FILE_COMMON`, seek-to-end append, and final `FileFlush()`/`FileClose()`. Measure tick-batch writes at 1, 3, 8, 10, 100 and 4,624 rows, plus the one-row-per-open/flush/close append pattern used by poll metrics; include a separate new-file/header case. Report write-only and full open-to-close timings, use identical plain tick-shaped fixtures for performance parity, and verify exact bytes/CSV parsing independently. Keep special-character correctness covered by the existing schema acceptance. Use no active collector directory and make no live collector changes.
+**Decision:** the production-lifecycle performance gate is complete. The archived workload's median/p95/p99 batches (3/8/10 rows) and observed 4,624-row maximum were all exercised under the production-equivalent `FILE_COMMON` append lifecycle. The binary helper is selected as the correctness-preserving migration candidate: full-lifecycle medians are comparable for the common tick batches, with small absolute differences. The benchmark does not justify claiming a speedup, and its plain tick-shaped fixtures do not replace the separate special-character schema tests. Do not optimize for synthetic 20,000-row loads or infer writer cost from CopyTicks duration. Isolated source migration and review remain open; make no active collector changes.
 
-The batch profile completes the previously open workload-measurement gate. Production-lifecycle `FILE_COMMON` timing, isolated collector migration and review remain open.
+The archived batch profile and production-lifecycle `FILE_COMMON` timing gate are complete. Isolated collector migration, all-callsite regression review and isolated collector validation remain open.
 
-#### Production-lifecycle benchmark harness staged; host acceptance pending (2026-11-17)
+#### Production-lifecycle Common Files benchmark accepted (2026-11-17)
 
-Two test-only files are now present: `research/tools/mt5/tests/CsvWriterLifecycleBenchmarkService.mq5` and `research/tools/mt5/tests/verify_csv_writer_lifecycle_benchmark.py`. The chart-independent Service compares per-row binary CSV serialization with the current legacy `FileWrite()` path under production-equivalent `FILE_COMMON`, `FILE_SHARE_READ`, read/write, seek-to-end and per-append header-check behavior.
+The test-only `CsvWriterLifecycleBenchmarkService.mq5` and `verify_csv_writer_lifecycle_benchmark.py` completed in the isolated portable MT5 terminal. The Service used a dedicated subfolder under the terminal's shared Common Files root, with production-equivalent `FILE_COMMON`, `FILE_SHARE_READ`, read/write, seek-to-end and header-check behavior. Tick-batch append cycles and poll-metric append cycles each included `FileFlush()` and `FileClose()`; the separate first-file case included header creation.
 
-The planned workload is six tick-batch sizes (1, 3, 8, 10, 100 and 4,624 rows), five batch appends per trial and three trials. It separately models 500 one-row poll-metric appends per trial, each with its own open/seek/write/flush/close, and a new-file/header case. It records write-only and full open-to-close timings. The verifier expects 48 exact files, checks schema widths, values, CRLF/UTF-8, record counts and byte equality between the two writers, then removes only those 48 named files and the now-empty test subfolder after a successful verification. Use `--keep` only when retaining the test bytes for manual inspection is necessary.
+MetaEditor reported `Result: 0 errors, 0 warnings`, generated a fresh `.ex5`, and the Service emitted `CSV_LIFECYCLE_STATUS=WRITE_PASS`. The Wine launcher returned exit code 1 despite the successful MetaEditor result and generated output; compile acceptance is based on the explicit compiler log plus the fresh `.ex5`, not the launcher return code.
 
-**Status:** source is staged, but no MetaEditor compile, Service run or host verifier result has been supplied yet. It is not accepted evidence and provides no timing conclusion. Compile and run only in the isolated portable terminal with Algo Trading disabled; the Common Files target is the dedicated test subfolder, never the active collector directory.
+The three-trial median timings below are microseconds. Tick-batch write-only and full-lifecycle figures are medians of three trial averages, with five append cycles per trial. Poll-metric figures are medians of three trial averages, with 500 separate one-row append cycles per trial. The first-file figures are medians of three individual first-file/header writes.
+
+| Workload | Binary write-only | Legacy write-only | Binary open-to-close | Legacy open-to-close |
+|---|---:|---:|---:|---:|
+| 1 tick row | 8 | 9 | 123 | 114 |
+| 3 tick rows (observed median) | 19 | 20 | 128 | 132 |
+| 8 tick rows (observed p95) | 45 | 76 | 160 | 179 |
+| 10 tick rows (observed p99) | 64 | 70 | 177 | 185 |
+| 100 tick rows | 611 | 628 | 773 | 825 |
+| 4,624 tick rows (observed maximum) | 28,893 | 28,488 | 29,150 | 28,725 |
+| One-row poll-metric append | 6 | 7 | 115 | 100 |
+| First file: header plus one row | 23 | 28 | 278 | 250 |
+
+For the common 3–100 row tick batches, the binary writer's full-lifecycle median was 4–52 μs lower in this run. At 4,624 rows it was 425 μs (about 1.5%) higher. A single-row poll-metric append was 15 μs higher and first-file creation was 28 μs higher. These are small-sample observations from one Wine/MT5 host, not stable latency guarantees or evidence of a statistically significant speed advantage. The lifecycle figures include the MQL5 open/seek/write/flush/close calls but do not claim power-loss durability or a forced physical-media sync.
+
+The independent host verifier accepted all 48 expected files: 36 tick-batch files, 6 poll-metric files and 6 first-file files. It checked row counts, exact field values and widths, strict UTF-8, CRLF, no BOM/NUL, and 24 exact binary-versus-legacy byte-parity pairs. Result: `CSV_LIFECYCLE_INVENTORY=PASS files=48`, `CSV_LIFECYCLE_PARITY=PASS byte_identical_pairs=24`, and `CSV_LIFECYCLE_VERIFY=PASS tick_batch_files=36 poll_append_files=6 first_file_files=6 logical_records=145434 bytes=35168874`. The verifier then removed only its 48 named files and its now-empty test subfolder: `CSV_LIFECYCLE_CLEANUP=PASS`.
+
+The lifecycle fixture contains plain tick-shaped fields; its byte parity is not special-character coverage. The separate ten-schema Common Files append acceptance remains the evidence for dynamic event/manifest/symbol strings, commas, quotes and multiline UTF-8 values. This benchmark closes the writer-performance gate and supports proceeding with the per-row binary helper as the correctness-preserving migration candidate, not as a performance optimization. The production collector source remains unchanged, uncompiled, unattached and unrestarted.
