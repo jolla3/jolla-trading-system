@@ -1498,13 +1498,17 @@ CSV schema inspection deliberately records a malformed over-wide row as a qualit
 
 The transaction behavior is important: SQLite metadata for a run is committed as a unit, while immutable gzip objects are published before that SQLite commit. On an exception, the database rolls back but already-published gzip bytes remain. This is an expected crash-recovery boundary, not permission to delete or overwrite those bytes.
 
-### Required implementation
+### Correction implementation pushed; host acceptance pending
 
-- Centralize deterministic CSV row serialization. Preserve the exact prior serialization for well-formed rows. Encode surplus `DictReader` fields under a collision-safe named key while retaining every extra cell and missing-field `None` value.
-- Use the helper in all old and active symbol/event row fingerprint paths, including `quality_event_occurrences`.
-- Validate optional `batch_sequence`, `interval_start_msc` and `interval_end_msc` values and parse them safely so malformed optional metadata becomes a validation issue rather than aborting ingestion.
-- Move the unreferenced-object scan until after the selected run processing loop. A retry must first be allowed to match, verify and catalogue a pre-existing gzip object at the deterministic source/hash path. Remaining unreferenced gzip files are still retained and reported; no automatic deletion or overwrite is added.
-- Add fixture coverage for unchanged fingerprints on valid rows, extra-column event rows, invalid optional integers, and retry reuse of an existing matching gzip object.
+Implementation is pushed at `569c4a8b202e6a051610cb99d54b0e772cb92a9d`:
+
+- `archive_catalogue.py` now provides one canonical DictReader-row JSON helper. For rows without surplus values it preserves the historical JSON representation exactly; overflow cells are retained under a collision-safe named key.
+- All legacy and active symbol-spec/event fingerprints and stable event-occurrence fingerprints use the shared helper.
+- Optional event integers use defensive parsing; `inspect_csv` records invalid optional integer values as explicit issues.
+- Unreferenced-object discovery now runs after selected-run processing so verified matching objects can be adopted on retry before the remaining files are classified.
+- Regression tests cover historical fingerprint compatibility, over-wide event rows, invalid optional integers, complete raw-byte retention and adoption of a matching pre-existing gzip object.
+
+These changes have not yet been host-tested. A static source review does not substitute for the pinned-host focused and full test results.
 
 ### Recovery and acceptance sequence
 
