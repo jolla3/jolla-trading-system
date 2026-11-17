@@ -29,6 +29,8 @@ from archive_catalogue import (
     CatalogueCrash,
     commit_source_observation,
     connect_catalogue,
+    canonical_csv_row_json,
+    optional_csv_int,
     insert_event_occurrences_from_bytes,
     plan_source_observation,
     record_run_assessments,
@@ -133,6 +135,15 @@ def inspect_csv(path: Path) -> CsvInspection:
         if None in row or any(value is None for value in row.values()):
             issues.append(f"malformed_csv_row:{line_number}")
             continue
+
+        if path.name == "events.csv":
+            for field in ("batch_sequence", "interval_start_msc", "interval_end_msc"):
+                value = row.get(field)
+                if value not in (None, ""):
+                    try:
+                        int(value)
+                    except (TypeError, ValueError):
+                        issues.append(f"invalid_event_integer:{field}:{line_number}")
 
         symbol = row.get("symbol")
         if symbol:
@@ -430,7 +441,7 @@ def insert_symbol_specs(
             (
                 run_id, source_hash, row.get("observed_server_time_calculated"), row.get("reason"),
                 row.get("symbol"), row.get("spec_fingerprint"),
-                json.dumps(row, sort_keys=True, ensure_ascii=False),
+                canonical_csv_row_json(row),
             ),
         )
 
@@ -451,12 +462,12 @@ def insert_quality_events(
             """,
             (
                 run_id, source_hash,
-                hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest(),
+                hashlib.sha256(canonical_csv_row_json(row).encode("utf-8")).hexdigest(),
                 row_number, row.get("capture_server_time_calculated"), row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
-                int(row["batch_sequence"]) if row.get("batch_sequence") else None,
-                int(row["interval_start_msc"]) if row.get("interval_start_msc") else None,
-                int(row["interval_end_msc"]) if row.get("interval_end_msc") else None,
+                optional_csv_int(row.get("batch_sequence")),
+                optional_csv_int(row.get("interval_start_msc")),
+                optional_csv_int(row.get("interval_end_msc")),
             ),
         )
 
@@ -690,8 +701,8 @@ def insert_symbol_specs_from_bytes(
                 run_id, source_hash,
                 row.get("observed_server_time_calculated"), row.get("reason"),
                 row.get("symbol"),
-                hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
-                json.dumps(row, sort_keys=True, ensure_ascii=False),
+                hashlib.sha256(canonical_csv_row_json(row).encode("utf-8")).hexdigest(),
+                canonical_csv_row_json(row),
             ),
         )
 
@@ -713,12 +724,12 @@ def insert_quality_events_from_bytes(
             """,
             (
                 run_id, source_hash,
-                hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
+                hashlib.sha256(canonical_csv_row_json(row).encode("utf-8")).hexdigest(),
                 row_number, row.get("capture_server_time_calculated"), row.get("last_quote_server_time"),
                 row.get("code"), row.get("symbol"), row.get("detail"),
-                int(row["batch_sequence"]) if row.get("batch_sequence") else None,
-                int(row["interval_start_msc"]) if row.get("interval_start_msc") else None,
-                int(row["interval_end_msc"]) if row.get("interval_end_msc") else None,
+                optional_csv_int(row.get("batch_sequence")),
+                optional_csv_int(row.get("interval_start_msc")),
+                optional_csv_int(row.get("interval_end_msc")),
             ),
         )
 
@@ -1095,7 +1106,6 @@ def main() -> int:
     db_path = archive_root / "index.sqlite3"
     db = connect_database(db_path)
     try:
-        recover_unreferenced_archive_objects(db, archive_root)
         for run_dir in runs:
             try:
                 archived, skipped, issues = process_run(
@@ -1112,6 +1122,13 @@ def main() -> int:
             except (OSError, ValueError, sqlite3.Error, RuntimeError, CatalogueCrash) as exc:
                 print(f"ERROR run={run_dir}: {exc}", file=sys.stderr)
                 total_issues += 1
+
+        # Let selected runs adopt matching, verified gzip objects left by a prior
+        # SQLite rollback before classifying any still-unreferenced objects.
+        recovery_actions = recover_unreferenced_archive_objects(db, archive_root)
+        if recovery_actions:
+            print(f"ARCHIVE_RECOVERY findings={len(recovery_actions)}")
+
         findings = verify_catalogue_integrity(db, archive_root)
         if findings:
             print(f"INTEGRITY findings={len(findings)}")
