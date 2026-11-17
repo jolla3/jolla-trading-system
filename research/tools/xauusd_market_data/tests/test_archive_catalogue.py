@@ -1043,7 +1043,7 @@ class FinalCorrectnessTests(unittest.TestCase):
         self.assertEqual(ac.optional_csv_int("42"), 42)
 
     def test_event_occurrences_index_overwide_rows_and_invalid_optional_integers(self) -> None:
-        db = self._connect()
+        db = ac.connect_catalogue(self.db_path)
         data = (
             b"capture_server_time_calculated,last_quote_server_time,capture_gmt_time,"
             b"poll_sequence,code,symbol,detail,batch_sequence,interval_start_msc,interval_end_msc\n"
