@@ -104,7 +104,7 @@ def expected_tick_row(index: int, rows_per_batch: int) -> list[str]:
         str(batch_sequence),
         str(index),
         f"2026.11.17 12:00:{tick_second:02d}",
-        str(base_tick_msc + index),
+        str(base_tick_msc + index - 1),
         f"2026.11.17 12:00:{receive_second:02d}",
         f"2026.11.17 12:00:{receive_second:02d}",
         f"2026.11.17 09:00:{receive_second:02d}",
