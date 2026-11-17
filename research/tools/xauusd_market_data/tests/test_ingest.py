@@ -4,6 +4,7 @@ import contextlib
 import csv
 import gzip
 import io
+import sqlite3
 import sys
 import tempfile
 import unittest
