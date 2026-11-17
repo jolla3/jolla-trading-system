@@ -159,16 +159,17 @@ void FillTickRow(const int tick_sequence,const int batch_sequence,
    row[1]="CSV_LIFECYCLE_TEST";
    row[2]=IntegerToString(batch_sequence);
    row[3]=IntegerToString(tick_sequence);
-   row[4]="2026.11.17 12:00:00";
+   int tick_second=(tick_sequence-1)/1000;
+   row[4]=StringFormat("2026.11.17 12:00:%02d",tick_second);
    row[5]=IntegerToString(g_base_tick_msc+(long)tick_sequence);
-   row[6]="2026.11.17 12:00:01";
-   row[7]="2026.11.17 12:00:01";
-   row[8]="2026.11.17 09:00:01";
-   row[9]="2026.11.17 15:00:01";
+   row[6]="2026.11.17 12:00:05";
+   row[7]="2026.11.17 12:00:05";
+   row[8]="2026.11.17 09:00:05";
+   row[9]="2026.11.17 12:00:05";
    row[10]="10800";
    row[11]="0";
    row[12]="calculated_only";
-   row[13]="1000";
+   row[13]=IntegerToString(5000-tick_sequence);
    row[14]="1030";
    row[15]="3856.17";
    row[16]="3856.58";
@@ -214,7 +215,7 @@ void FillPollHeader(string &header[])
 void FillPollRow(const int poll_sequence,string &row[])
 {
    long cursor=g_base_tick_msc+(long)poll_sequence;
-   long monotonic=1794920000000000+(long)poll_sequence*1000;
+   long monotonic=1000000+(long)poll_sequence*10;
 
    row[0]="CSV_LIFECYCLE_TEST";
    row[1]=IntegerToString(poll_sequence);
@@ -225,10 +226,10 @@ void FillPollRow(const int poll_sequence,string &row[])
    row[6]="true";
    row[7]=IntegerToString(cursor);
    row[8]="1";
-   row[9]="2026.11.17 12:00:00";
-   row[10]="2026.11.17 12:00:00";
-   row[11]="2026.11.17 09:00:00";
-   row[12]="2026.11.17 09:00:00";
+   row[9]="2026.11.17 12:00:05";
+   row[10]="2026.11.17 12:00:05";
+   row[11]="2026.11.17 09:00:05";
+   row[12]="2026.11.17 09:00:05";
    row[13]=IntegerToString(monotonic);
    row[14]=IntegerToString(monotonic+5);
    row[15]="5";
@@ -475,7 +476,7 @@ void OnStart()
    FillTickHeader(tick_header);
    FillPollHeader(poll_header);
 
-   g_base_tick_msc=StringToInteger("1794920000000");
+   g_base_tick_msc=StringToInteger("1794906000000");
 
    int row_counts[ROW_CASES]={1,3,8,10,100,4624};
    bool ok=true;
