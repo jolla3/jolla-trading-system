@@ -1055,7 +1055,29 @@ Do not delete/recreate the archive, remove gzip files, run a broad cleanup, or r
 
 #### Implementation status
 
-The correction is now pushed on `work/xauusd-snapshot-exporter-20261116` at `569c4a8b202e6a051610cb99d54b0e772cb92a9d`. It adds a shared canonical row serializer, safe optional integer parsing, event-row validation, coverage across symbol/event/occurrence indexing, post-run orphan discovery, and regression tests for overflow rows and retry adoption. This is an implementation candidate only: the new focused tests and full research suite have **not** yet been run on the user's pinned host. The existing partial archive remains unverified and must be inventoried read-only before retry.
+The canonical-row/retry correction was host-tested at `1c99aa1f86d01a2e1c36863565e23b27fcddfc39`: archive catalogue tests 43/43 and the full research suite 216/216 passed with Python 3.14.4 / DuckDB 2.0.0, exit code 0 and a clean worktree. A retry at that commit exposed a second defect: Python `int()` accepts underscores in strings, so the run ID `20261116_125446_93500228` was accepted as an integer in the `batch_sequence` column and overflowed SQLite INTEGER. The follow-up strict-decimal / signed-int64 fix and regression tests are now pushed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`; this latest change is **not yet host-tested**.
+
+### 17.14 Second LIVE archive retry failure: underscored run ID parsed as integer (2026-11-17)
+
+The host accepted the canonical DictReader-row serialization and retry-recovery implementation at `1c99aa1f86d01a2e1c36863565e23b27fcddfc39` with 43/43 archive catalogue tests and 216/216 full research tests. The next LIVE-only retry passed the earlier mixed-key fingerprinting point but failed in `insert_quality_events_from_bytes` with `OverflowError: Python int too large to convert to SQLite INTEGER`. The per-run SQLite transaction again rolled back; SQLite remained structurally sound with zero run/chunk/source-object/observation/head rows.
+
+The follow-up read-only audit established:
+- The partial archive contains 119 gzip objects. All 119 decompressed successfully; no corrupt gzip, temporary files or symlinks were found.
+- The archive's SQLite database passed `PRAGMA integrity_check` and had zero foreign-key violations. It still contained zero catalogue rows.
+- All 119 gzip objects were therefore unregistered; none were missing from a catalogue because no catalogue source objects had committed.
+- The STOPPED LIVE run's `events.csv` has a 15-column header and 20 data records. Record 4 has 16 columns; its mapped `batch_sequence` value is `20261116_125446_93500228`.
+- The RUNNING LIVE run's `events.csv` has 15 columns and 104 data records, all with the expected row width.
+
+Python accepts underscores between digits in `int()`. The run ID was therefore interpreted as a very large integer rather than rejected as an identifier; SQLite's signed 64-bit binding then raised `OverflowError`. The malformed row was already detected by the CSV inspector, but the event integer validation used the same permissive conversion and ran after the malformed-row early-continue.
+
+#### Required correction and current status
+
+1. `optional_csv_int` accepts only strict ASCII decimal integer text (optional sign) and values within SQLite's signed 64-bit range. Identifiers with underscores, non-decimal strings and positive/negative overflow return SQL `NULL`; no truncation, clamping or zero substitution.
+2. `inspect_csv` uses the shared parser for event integer validation before its malformed-row early-continue, so a malformed row can report both its width defect and invalid mapped optional integer.
+3. The immutable source CSV and canonical row fingerprint retain the original identifier and any surplus cells. The database's optional numeric projection is `NULL`, accompanied by explicit `ingest_issues`.
+4. Regression coverage tests underscore identifiers, positive/negative overflow, both signed-int64 boundaries, and an over-wide event row with a run ID mapped into `batch_sequence`. Legacy well-formed-row fingerprints remain unchanged.
+
+The implementation and tests are pushed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`. Host acceptance is pending. Do not retry ingestion until the focused catalogue/ingestor tests and full research suite pass on the pinned host. Preserve the existing 119 gzip objects and the existing SQLite database. After host acceptance, retry the same scoped LIVE ingestion, then verify catalogue coverage and source gzip identity before read-only snapshot reconciliation.
 
 #### Scope remains unchanged
 
