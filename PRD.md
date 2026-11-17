@@ -1253,7 +1253,7 @@ The inventory verifies gzip integrity, CSV readability, row counts and broad fie
 
 The active source boundary remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO remains engineering-only; Gold247/XAUUSD247 remains excluded. Do not modify or restart the active MT5 collector/runtime, and do not add a trading command path.
 
-### 17.17 LIVE tick-quality findings and collector CSV serialization defect (2026-11-17)
+## 17.17 LIVE tick-quality findings and collector CSV serialization defect (2026-11-17)
 
 This section supersedes the generic quality summary in §17.16 with the operator's focused, read-only investigation. It does not authorize collector modification or normalized fact loading.
 
@@ -1303,7 +1303,7 @@ The only width-anomalous row in the 271-object archive is STOPPED-run `events.cs
 - The detail `Rows were preserved, but CopyTicks reported an error; continuity is unproven so cursor will not advance` contains a comma.
 - The resulting CSV row does not quote/escape that comma. It splits the detail into two cells and shifts the subsequent run ID, batch sequence and interval values one column to the right.
 
-The MQL5 `FileWrite` reference documents automatic delimiter insertion and a line terminator, but exposes no field-quoting/escaping parameter. The archived 16-cell row is direct evidence of the current writer's behaviour. This is a serialization defect, not a malformed batch identifier or an archive-gzip corruption. The ingestion hardening correctly treats the over-wide row as malformed and projects all optional event numeric fields as SQL NULL; its original bytes remain immutable.
+The MQL5 `FileWrite` reference documents automatic delimiter insertion and a line terminator, but exposes no field-quoting/escaping parameter. The archived 16-cell row is direct evidence of the current writer's behaviour. `FileWriteString()` is not a byte-exact alternative for multiline values because its text-mode contract inserts CR before a bare LF. This is a serialization defect, not a malformed batch identifier or an archive-gzip corruption. The ingestion hardening correctly treats the over-wide row as malformed and projects all optional event numeric fields as SQL NULL; its original bytes remain immutable.
 
 The source audit must cover every `FileWrite()` call that accepts dynamic strings, not only `events.csv`. Known review targets include `AppendEventRow()`, `AppendManifest()` and `WriteSymbolSpecification()` (reason, description and path fields). Static enums/timestamps and numeric-only fields still need schema/field-count regression coverage.
 
@@ -1314,7 +1314,7 @@ Use one small shared MQL5 CSV writer, not one-off comma replacement at individua
 1. Convert each typed field to its existing canonical text representation before encoding. Preserve current integer, boolean, timestamp, price precision, empty-value and UTF-8 semantics.
 2. Encode a field using comma-delimited CSV rules: quote fields containing a comma, double quote, CR or LF; double each embedded quote inside a quoted field. Preserve the field's actual content after parsing.
 3. Join encoded fields with commas and terminate each record with explicit CRLF.
-4. Write the already-serialized record with `FileWriteString()` through a text-mode handle (`FILE_TXT|FILE_ANSI`, UTF-8 code page), so MQL5 does not insert an implicit delimiter between fields. Do not mix the new row writer with `FileWrite()` in the same record.
+4. Convert the complete serialized record to a UTF-8 `uchar[]` using `StringToCharArray(..., CP_UTF8)`, excluding only the terminating NUL, then write those bytes through a `FILE_BIN` handle using `FileWriteArray()`. This avoids implicit delimiters and text-mode newline normalization. Do not use `FileWriteString()` for this contract: MQL5 adds CR before bare LF in text mode, which would mutate embedded field content.
 5. Centralize header and data-row writes so every CSV file uses the same escaping and record-termination contract. Preserve append-only output; never rewrite an existing source file to repair old rows.
 
 #### Offline acceptance gate
