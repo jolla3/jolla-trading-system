@@ -1053,6 +1053,17 @@ class FinalCorrectnessTests(unittest.TestCase):
         self.assertIsNone(ac.optional_csv_int("not-an-integer"))
         self.assertIsNone(ac.optional_csv_int(""))
 
+    def test_optional_csv_int_rejects_identifiers_and_sqlite_overflow(self) -> None:
+        self.assertIsNone(ac.optional_csv_int("20261116_125446_93500228"))
+        self.assertIsNone(ac.optional_csv_int("9223372036854775808"))
+        self.assertIsNone(ac.optional_csv_int("-9223372036854775809"))
+        self.assertIsNone(ac.optional_csv_int("1_000"))
+        self.assertEqual(ac.optional_csv_int("9223372036854775807"), 2**63 - 1)
+        self.assertEqual(ac.optional_csv_int("-9223372036854775808"), -(2**63))
+        self.assertEqual(ac.optional_csv_int("+42"), 42)
+        self.assertIsNone(ac.optional_csv_int("not-an-integer"))
+        self.assertIsNone(ac.optional_csv_int(""))
+
     def test_event_occurrences_index_overwide_rows_and_invalid_optional_integers(self) -> None:
         db = ac.connect_catalogue(self.db_path)
         data = (
