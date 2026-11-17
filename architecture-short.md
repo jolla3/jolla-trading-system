@@ -367,3 +367,6 @@ Full details: PRD.md §17.17, architecture.md §16.8.16 and research/xauusd-mark
 
 
 **Typed conversion acceptance harness:** staged, not yet compiled or accepted. The isolated Common Files Service writes 11 legacy typed `FileWrite()` rows and 11 `JollaCsvWriteRow()` equivalents across ten schemas, including both QUOTE and TRADE session rows. It also writes three special-text files and tests empty/BOM-only/legacy-prefix append edge cases plus NUL rejection. The verifier requires 26 exact files, schema widths/values and ten legacy-vs-binary payload comparisons (optional legacy UTF-8 BOM excluded), then cleans only its named outputs on PASS. Production collector source remains unchanged.
+
+
+**Typed fixture correction:** first Service compile passed 0/0 and wrote all outputs, but verification caught 36 legacy symbols fields against the 35-column schema. Removed one excess empty argument from the test-only row; production collector unchanged. The first 26-file output set must be removed by exact inventory before a fresh Service run. Typed acceptance remains pending.
