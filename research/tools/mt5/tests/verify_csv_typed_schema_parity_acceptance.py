@@ -118,7 +118,7 @@ ROWS: dict[str, list[str]] = {
         "SYMBOL_CALC_MODE_CFD", "SYMBOL_TRADE_MODE_FULL",
         "SYMBOL_TRADE_EXECUTION_MARKET", "3", "127", "25", "10",
         "SYMBOL_SWAP_MODE_POINTS", "0.00000000", "0.00000000",
-        "3856.17", "3856.58", "2026.11.17 16:10:00", "true",
+        "", "", "", "false",
         "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
     ],
     "sessions": [
@@ -127,9 +127,9 @@ ROWS: dict[str, list[str]] = {
     "quotes": [
         "101", "XAUUSD", "2026.11.17 16:10:00", "2026.11.17 16:10:01",
         "2026.11.17 13:10:00", "2026.11.17 19:10:00", "10800", "-1250",
-        "fresh_quote_crosscheck", "2026.11.17 16:09:59", "1794920000123",
-        "-1000", "3856.17", "3856.58", "0.41", "0.00", "0",
-        "0.00000000", "1030", "quote_observed",
+        "calculated_only", "", "0",
+        "-1", "", "", "", "", "0",
+        "", "0", "missing",
     ],
     "ticks": [
         "XAUUSD", "CSV_TYPED_RUN_001", "707", BIG_POSITIVE,
