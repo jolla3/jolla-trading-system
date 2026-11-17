@@ -1234,7 +1234,7 @@ The archive-object integrity gate and the ten-snapshot catalogue reconciliation 
 
 The inventory reported 271 header-fingerprint comparisons as false. Source inspection explains this result: `archive_catalogue.py` defines `header_fingerprint()` and `commit_source_observation()` accepts `header_fp`, but neither source-object registration call in `ingest.py::process_run()` supplies that argument. The inventory therefore compared a correctly computed CSV-header hash with an unpopulated catalogue field. This is not evidence of 271 malformed or mismatched CSV headers.
 
-A direct read-only SQL count of NULL/non-NULL `source_objects.header_fingerprint` values should confirm the persisted state before repair. A code fix must handle both new observations and already-catalogued UNCHANGED objects: `commit_source_observation()` currently returns early for UNCHANGED, so merely adding `header_fp` to the two existing call sites will not backfill existing rows. Backfill only missing metadata derived from the exact hash-verified immutable object; do not overwrite a non-NULL conflicting value silently and do not rewrite gzip bytes.
+The operator's read-only SQL count confirmed `source_objects.header_fingerprint`: **271 NULL, 0 non-NULL**. This is a persisted metadata omission, not evidence of 271 header/schema mismatches. The repair must handle both new observations and already-catalogued UNCHANGED objects: `commit_source_observation()` currently returns early for UNCHANGED, so merely adding `header_fp` to the two existing call sites will not backfill existing rows. Backfill only missing metadata derived from the exact hash-verified immutable object; do not overwrite a non-NULL conflicting value silently and do not rewrite gzip bytes.
 
 ### Quality and admission boundary
 
@@ -1244,11 +1244,96 @@ The inventory verifies gzip integrity, CSV readability, row counts and broad fie
 
 ### Next work order
 
-1. Confirm the catalogue fingerprint NULL/non-NULL counts with one compact read-only query.
-2. Update the source-object metadata path and safe NULL-only backfill, with focused tests for new, unchanged, missing and conflicting metadata.
-3. Run focused archive/ingestor tests and the complete research suite on the pinned host. The final malformed-row fail-closed change still needs exact-HEAD host acceptance.
-4. Build the source-family admission matrix from concise SQL summaries and existing quality evidence; do not repeat the 271-object verbose inventory.
+1. Record and test the confirmed 271-NULL/0-populated header-fingerprint metadata defect; implement safe NULL-only backfill from verified immutable objects.
+2. Complete the shared MQL5 CSV serializer design and isolated round-trip acceptance harness before any collector integration.
+3. Obtain exact-HEAD pinned-host acceptance of the final malformed-row fail-closed changes.
+4. Build the source-family admission matrix from concise summaries and preserve the two exact degraded tick windows; do not repeat the 271-object verbose inventory.
 5. Prove logical CSV record numbering and DuckDB gzip/ordinality cost before selecting the append strategy.
 6. Only after those gates, implement typed source-family adapters and the transactional DuckDB fact writer. Production `research.duckdb` remains uncreated.
 
 The active source boundary remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO remains engineering-only; Gold247/XAUUSD247 remains excluded. Do not modify or restart the active MT5 collector/runtime, and do not add a trading command path.
+
+### 17.17 LIVE tick-quality findings and collector CSV serialization defect (2026-11-17)
+
+This section supersedes the generic quality summary in §17.16 with the operator's focused, read-only investigation. It does not authorize collector modification or normalized fact loading.
+
+#### Tick-source admission preflight
+
+Against host code checkout `2d3885267b69a2b485c69abc539db3180c9f67e8`, the read-only tick-path preflight evaluated 14 current LIVE XAUUSD tick-file heads:
+
+- 14/14 immutable source objects verified; 14/14 path decisions were `BASELINE`.
+- 285,797 complete tick records were structurally parsed across those paths.
+- There were zero preflight exceptions.
+- Each path had one `FIRST_SEEN` observation in the current source history.
+
+These are path-level structural baseline candidates only. The command did not call `apply_snapshot()`, write facts, create a DuckDB checkpoint or admit any market observations into a normalized research store. The 14 paths are separate source files; passing each path does not establish cross-file market coverage by itself.
+
+A separate read-only sequence audit found:
+- STOPPED run `20261116_125446_93500228`: 4,438 rows, sequence 1–4,438, no missing or duplicate sequence values.
+- RUNNING run `20261116_125554_93567973`: 281,359 rows, sequence 1–281,359, no missing or duplicate sequence values.
+
+Contiguous persisted sequence numbers prove only that the archived sequence labels have no internal gaps or duplicates. They do not prove that CopyTicks returned every market tick.
+
+#### Exact degraded tick windows
+
+**STOPPED run — initial batch 1**
+
+- The poll requested 20,000 ticks and returned/persisted 4,438; `batch_fresh_count=4438`, `batch_returned_count=4438`, `batch_capped=false`.
+- `copy_error=4403`, mapped by the MQL5 reference to `ERR_HISTORY_TIMEOUT` (exceeded history request timeout). The poll outcome was `PARTIAL_API_ERROR_PAUSED`.
+- The collector wrote `COPY_TICKS_PARTIAL_ERROR` and `TICK_CURSOR_PAUSED_COPY_ERROR`, retaining the rows but refusing to advance the cursor.
+- The returned timestamps span 2026-11-13 23:45:00 through 23:59:59 in broker-server time, while the poll was recorded on 2026-11-16. This is an initial historical window, not proof of a complete 16 November live stream.
+- All 4,438 returned rows are preserved. Their count matching the batch's reported fresh count does not establish completeness because the API also reported the history timeout.
+
+**RUNNING run — batch 85775 / poll 85776**
+
+- The prior verified cursor was `time_msc=1794873072838`, with one occurrence expected at that millisecond.
+- Polls 85765–85774 repeatedly returned that one overlap occurrence and persisted zero new rows. Poll 85775 returned zero ticks without an API error.
+- Poll 85776 requested from the same cursor and returned two later ticks, at `1794873076698` and `1794873077802`, without returning the expected prior occurrence.
+- The collector recorded `CURSOR_OVERLAP_MISMATCH: expected_old_occurrences=1 observed=0`, followed by `TICK_INTERVAL_QUALITY_DEGRADED` and `TICK_CURSOR_PAUSED_UNVERIFIED`.
+- Both later rows were persisted: 2 returned, 2 fresh, 2 persisted; sequences 281358–281359. Their batch remains `UNVERIFIED`.
+
+The second incident proves a cursor-boundary response inconsistency in the captured history. Current evidence does not distinguish a transient terminal/history response from a collector cursor/overlap logic defect. The collector's pause was the correct fail-closed action. Neither incident justifies deleting its run or raw rows; both intervals must remain ineligible for metrics requiring verified continuous tick coverage.
+
+#### Confirmed collector CSV serialization defect
+
+The only width-anomalous row in the 271-object archive is STOPPED-run `events.csv` record 4. The header has 15 fields; this record has 16. Raw-record inspection and source inspection identify the exact cause:
+
+- `OpenAppendCsv()` opens `FILE_CSV` with comma delimiter.
+- `AppendEventRow()` passes the free-text `detail` directly to `FileWrite()`.
+- The detail `Rows were preserved, but CopyTicks reported an error; continuity is unproven so cursor will not advance` contains a comma.
+- The resulting CSV row does not quote/escape that comma. It splits the detail into two cells and shifts the subsequent run ID, batch sequence and interval values one column to the right.
+
+The MQL5 `FileWrite` reference documents automatic delimiter insertion and a line terminator, but exposes no field-quoting/escaping parameter. The archived 16-cell row is direct evidence of the current writer's behaviour. This is a serialization defect, not a malformed batch identifier or an archive-gzip corruption. The ingestion hardening correctly treats the over-wide row as malformed and projects all optional event numeric fields as SQL NULL; its original bytes remain immutable.
+
+The source audit must cover every `FileWrite()` call that accepts dynamic strings, not only `events.csv`. Known review targets include `AppendEventRow()`, `AppendManifest()` and `WriteSymbolSpecification()` (reason, description and path fields). Static enums/timestamps and numeric-only fields still need schema/field-count regression coverage.
+
+#### Approved serializer design before collector integration
+
+Use one small shared MQL5 CSV writer, not one-off comma replacement at individual call sites:
+
+1. Convert each typed field to its existing canonical text representation before encoding. Preserve current integer, boolean, timestamp, price precision, empty-value and UTF-8 semantics.
+2. Encode a field using comma-delimited CSV rules: quote fields containing a comma, double quote, CR or LF; double each embedded quote inside a quoted field. Preserve the field's actual content after parsing.
+3. Join encoded fields with commas and terminate each record with explicit CRLF.
+4. Write the already-serialized record with `FileWriteString()` through a text-mode handle (`FILE_TXT|FILE_ANSI`, UTF-8 code page), so MQL5 does not insert an implicit delimiter between fields. Do not mix the new row writer with `FileWrite()` in the same record.
+5. Centralize header and data-row writes so every CSV file uses the same escaping and record-termination contract. Preserve append-only output; never rewrite an existing source file to repair old rows.
+
+#### Offline acceptance gate
+
+Before wiring the shared writer into the active collector:
+
+- Add a test-only MQL5 harness that calls the exact shared serializer used by production code and writes only to a disposable test file.
+- Run it in an isolated MT5 terminal/profile with no account requirement and no collector attached. Do not use the live Common Files run directory.
+- Include empty/plain fields, commas, quotes, CR, LF, CRLF, UTF-8 non-ASCII, numeric-looking strings with leading zeros, and mixed special characters. Test header and data rows, exact field counts and multiple records.
+- Parse the produced bytes with Python's standard-library `csv.reader` using UTF-8 and `newline=""`; assert every field round-trips exactly, every logical row has the expected width, and no extra records or shifted columns appear.
+- Audit every collector CSV writer call site and add representative dynamic-string round trips for each affected schema.
+- Compile the actual MQL5 harness and capture its terminal output. A Python reimplementation of the encoder alone is not acceptance of the MQL5 implementation.
+
+The historical malformed event object remains immutable and quarantined. No in-place archive rewrite, source re-ingestion, collector recompilation, terminal restart or live-path mutation is part of this gate.
+
+#### Plan challenge and order
+
+- **What breaks:** fixing only this one detail string; replacing commas with semicolons (lossy); encoding quotes but not line breaks; changing numeric/timestamp rendering accidentally; retaining `FILE_CSV` automatic delimiters while also joining fields manually; or using the live collector as the test harness.
+- **What is overkill:** a third-party CSV library, a new service, a second archive, or redesigning all source storage. One shared field/row encoder plus a focused MQL5 round-trip harness is sufficient.
+- **What was missing:** a single tested CSV writer contract shared by every collector output file, plus independent verification by the actual downstream CSV parser.
+
+Next order: finish this docs-first contract; create and run the isolated serializer acceptance harness; review all writer call sites; only after round-trip acceptance may the collector integration be prepared as a separately reviewed change. The active collector/runtime remains untouched. Production `research.duckdb` remains uncreated.
