@@ -618,6 +618,59 @@ def find_run_directories(source_root: Path) -> list[Path]:
         if path.is_dir() and (path / "manifest.csv").is_file()
     )
 
+def filter_run_directories(
+    source_root: Path,
+    run_directories: list[Path],
+    expected_scope: tuple[str, str] | None,
+) -> list[Path]:
+    """Select runs by source layout before opening any manifest."""
+    if expected_scope is None:
+        return list(run_directories)
+
+    expected_mode, expected_server = expected_scope
+    selected: list[Path] = []
+    for run_dir in run_directories:
+        try:
+            relative = run_dir.relative_to(source_root)
+        except ValueError:
+            continue
+        if (
+            len(relative.parts) == 3
+            and relative.parts[0] == expected_mode
+            and relative.parts[1] == expected_server
+        ):
+            selected.append(run_dir)
+    return selected
+
+
+def validate_run_scope(
+    run_dir: Path,
+    metadata: dict[str, str],
+    expected_scope: tuple[str, str] | None,
+) -> None:
+    """Cross-check selected path scope against the independently parsed manifest."""
+    if expected_scope is None:
+        return
+
+    expected_mode, expected_server = expected_scope
+    if (
+        run_dir.parent.parent.name != expected_mode
+        or run_dir.parent.name != expected_server
+    ):
+        raise ValueError(
+            f"run directory is outside selected scope "
+            f"{expected_mode}/{expected_server}: {run_dir}"
+        )
+    actual_mode = metadata.get("account_mode")
+    actual_server = metadata.get("server")
+    if actual_mode != expected_mode or actual_server != expected_server:
+        raise ValueError(
+            f"manifest scope mismatch for {run_dir}: "
+            f"expected {expected_mode}/{expected_server}, "
+            f"found {actual_mode!r}/{actual_server!r}"
+        )
+
+
 
 def insert_symbol_specs_from_bytes(
     db: sqlite3.Connection, run_id: str, filename: str, source_hash: str, data: bytes
@@ -745,10 +798,13 @@ def process_run(
     archive_root: Path,
     db: sqlite3.Connection,
     settle_seconds: float,
+    *,
+    expected_scope: tuple[str, str] | None = None,
 ) -> tuple[int, int, int]:
     source_run_id, metadata = parse_run_metadata(run_dir)
     mode = metadata.get("account_mode", "UNKNOWN")
     server = metadata.get("server", "UNKNOWN")
+    validate_run_scope(run_dir, metadata, expected_scope)
     run_id = f"{mode}|{server}|{source_run_id}"
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -937,9 +993,27 @@ def main() -> int:
                         help="Local Linux destination for immutable archive and index.sqlite3")
     parser.add_argument("--settle-seconds", type=float, default=3.0,
                         help="Skip source files modified more recently than this (default: 3)")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Validate and count stable files without copying or indexing")
+    parser.add_argument("--account-mode", choices=("DEMO", "LIVE"),
+                        help="Select one source account mode; must be paired with --server")
+    parser.add_argument("--server",
+                        help="Select one exact broker server; must be paired with --account-mode")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "Parse selected run manifests and count stable/unstable CSV files only; "
+            "does not inspect CSV rows, hash/copy files, or create the archive/catalogue"
+        ),
+    )
     args = parser.parse_args()
+
+    if (args.account_mode is None) != (args.server is None):
+        parser.error("--account-mode and --server must be supplied together")
+    expected_scope = (
+        (args.account_mode, args.server)
+        if args.account_mode is not None and args.server is not None
+        else None
+    )
 
     source_root = args.source.expanduser().resolve()
     archive_root = args.archive.expanduser().resolve()
@@ -953,31 +1027,80 @@ def main() -> int:
         print("ERROR: archive must not be inside the live MT5 source tree", file=sys.stderr)
         return 2
 
-    runs = find_run_directories(source_root)
+    discovered_runs = find_run_directories(source_root)
+    runs = filter_run_directories(source_root, discovered_runs, expected_scope)
     if not runs:
+        if expected_scope is not None:
+            print(
+                f"ERROR: no collector runs found for selected scope "
+                f"{expected_scope[0]}/{expected_scope[1]} beneath {source_root}",
+                file=sys.stderr,
+            )
+            return 2
         print(f"No collector run directories found beneath {source_root}")
         return 0
 
     total_archived = total_skipped = total_issues = 0
-    db_path = archive_root / "index.sqlite3"
-    db = None if args.dry_run else connect_database(db_path)
-    try:
-        if db is not None:
-            recover_unreferenced_archive_objects(db, archive_root)
+    total_stable_csv = total_unstable_csv = 0
+
+    if args.dry_run:
         for run_dir in runs:
             try:
-                if args.dry_run:
-                    run_id, metadata = parse_run_metadata(run_dir)
-                    stable_count = sum(
-                        1 for p in run_dir.rglob("*.csv")
-                        if stable_stat(p, args.settle_seconds) is not None
-                    )
-                    print(f"RUN {metadata.get('account_mode')}|{metadata.get('server')}|{run_id} stable_files={stable_count}")
-                    continue
+                run_id, metadata = parse_run_metadata(run_dir)
+                validate_run_scope(run_dir, metadata, expected_scope)
+                csv_files = sorted(
+                    path for path in run_dir.rglob("*.csv") if path.is_file()
+                )
+                stable_count = sum(
+                    1 for path in csv_files
+                    if stable_stat(path, args.settle_seconds) is not None
+                )
+                unstable_count = len(csv_files) - stable_count
+                total_stable_csv += stable_count
+                total_unstable_csv += unstable_count
+                print(
+                    f"RUN {metadata.get('account_mode')}|{metadata.get('server')}|{run_id} "
+                    f"stable_csv_files={stable_count} unstable_csv_files={unstable_count}"
+                )
+            except (OSError, ValueError, sqlite3.Error, RuntimeError, CatalogueCrash) as exc:
+                print(f"ERROR run={run_dir}: {exc}", file=sys.stderr)
+                total_issues += 1
 
-                assert db is not None
+        print(
+            f"DRY_RUN_SUMMARY selected_runs={len(runs)} "
+            f"stable_csv_files={total_stable_csv} "
+            f"unstable_csv_files={total_unstable_csv} errors={total_issues}"
+        )
+        return 1 if total_issues else 0
+
+    # For an explicitly scoped archive bootstrap, validate every selected
+    # manifest before connect_database can create the archive root or catalogue.
+    if expected_scope is not None:
+        preflight_errors = 0
+        for run_dir in runs:
+            try:
+                _, metadata = parse_run_metadata(run_dir)
+                validate_run_scope(run_dir, metadata, expected_scope)
+            except (OSError, ValueError, sqlite3.Error, RuntimeError, CatalogueCrash) as exc:
+                print(f"ERROR preflight run={run_dir}: {exc}", file=sys.stderr)
+                preflight_errors += 1
+        if preflight_errors:
+            print(
+                f"REFUSING ARCHIVE WRITE: selected_scope={expected_scope[0]}/{expected_scope[1]} "
+                f"selected_runs={len(runs)} preflight_errors={preflight_errors}",
+                file=sys.stderr,
+            )
+            return 1
+
+    db_path = archive_root / "index.sqlite3"
+    db = connect_database(db_path)
+    try:
+        recover_unreferenced_archive_objects(db, archive_root)
+        for run_dir in runs:
+            try:
                 archived, skipped, issues = process_run(
-                    run_dir, archive_root, db, args.settle_seconds
+                    run_dir, archive_root, db, args.settle_seconds,
+                    expected_scope=expected_scope,
                 )
                 total_archived += archived
                 total_skipped += skipped
@@ -989,18 +1112,13 @@ def main() -> int:
             except (OSError, ValueError, sqlite3.Error, RuntimeError, CatalogueCrash) as exc:
                 print(f"ERROR run={run_dir}: {exc}", file=sys.stderr)
                 total_issues += 1
-        if db is not None:
-            findings = verify_catalogue_integrity(db, archive_root)
-            if findings:
-                print(f"INTEGRITY findings={len(findings)}")
-            reconstruct_quality_event_occurrences(db, archive_root)
-            db.commit()
+        findings = verify_catalogue_integrity(db, archive_root)
+        if findings:
+            print(f"INTEGRITY findings={len(findings)}")
+        reconstruct_quality_event_occurrences(db, archive_root)
+        db.commit()
     finally:
-        if db is not None:
-            db.close()
-
-    if args.dry_run:
-        return 0
+        db.close()
 
     print(
         f"SUMMARY archived={total_archived} skipped_or_unstable={total_skipped} "

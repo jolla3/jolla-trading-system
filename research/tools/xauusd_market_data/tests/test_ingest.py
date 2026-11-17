@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import gzip
+import io
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -405,6 +408,135 @@ class IngestTests(unittest.TestCase):
             issue.issue_code == "tick_sequence_duplicate_or_reset"
             for issue in issues
         ))
+
+    def test_filter_run_directories_excludes_demo_before_manifest_parsing(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "live-run"
+        demo_run = source_root / "DEMO" / "HFMarketsKE-Demo2" / "demo-run"
+        live_run.mkdir(parents=True)
+        demo_run.mkdir(parents=True)
+        (live_run / "manifest.csv").write_text(
+            "field,value\\nrun_id,live-run\\naccount_mode,LIVE\\nserver,HFMarketsKE-Live2\\n",
+            encoding="utf-8",
+        )
+        (demo_run / "manifest.csv").write_bytes(b"\\xff\\xfe")
+
+        discovered = ingest.find_run_directories(source_root)
+        selected = ingest.filter_run_directories(
+            source_root, discovered, ("LIVE", "HFMarketsKE-Live2")
+        )
+        self.assertEqual(selected, [live_run])
+
+    def test_scoped_dry_run_ignores_malformed_demo_and_does_not_create_archive(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "live-run"
+        demo_run = source_root / "DEMO" / "HFMarketsKE-Demo2" / "demo-run"
+        self.write_csv(live_run / "manifest.csv", ["field", "value"], [
+            ["run_id", "live-run"],
+            ["account_mode", "LIVE"],
+            ["server", "HFMarketsKE-Live2"],
+            ["run_status", "STOPPED"],
+        ])
+        demo_run.mkdir(parents=True)
+        (demo_run / "manifest.csv").write_bytes(b"\\xff\\xfe")
+        archive_root = self.root / "archive"
+
+        argv = [
+            "ingest.py", "--source", str(source_root), "--archive", str(archive_root),
+            "--account-mode", "LIVE", "--server", "HFMarketsKE-Live2",
+            "--dry-run", "--settle-seconds", "0",
+        ]
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \\
+             mock.patch.object(ingest, "stable_stat", side_effect=lambda path, _: path.stat()), \\
+             contextlib.redirect_stdout(output):
+            result = ingest.main()
+
+        self.assertEqual(result, 0)
+        self.assertIn("LIVE|HFMarketsKE-Live2|live-run", output.getvalue())
+        self.assertNotIn("DEMO|", output.getvalue())
+        self.assertIn("DRY_RUN_SUMMARY selected_runs=1 stable_csv_files=1", output.getvalue())
+        self.assertFalse(archive_root.exists())
+
+    def test_selected_dry_run_manifest_error_returns_nonzero(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "broken-live-run"
+        live_run.mkdir(parents=True)
+        (live_run / "manifest.csv").write_bytes(b"\\xff\\xfe")
+        archive_root = self.root / "archive"
+
+        argv = [
+            "ingest.py", "--source", str(source_root), "--archive", str(archive_root),
+            "--account-mode", "LIVE", "--server", "HFMarketsKE-Live2", "--dry-run",
+            "--settle-seconds", "0",
+        ]
+        output = io.StringIO()
+        errors = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \\
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            result = ingest.main()
+
+        self.assertEqual(result, 1)
+        self.assertIn("errors=1", output.getvalue())
+        self.assertIn("ERROR run=", errors.getvalue())
+        self.assertFalse(archive_root.exists())
+
+    def test_scoped_archive_preflight_rejects_manifest_path_mismatch_without_creating_db(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "mismatch-run"
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", "mismatch-run"],
+            ["account_mode", "DEMO"],
+            ["server", "HFMarketsKE-Demo2"],
+        ])
+        archive_root = self.root / "archive"
+
+        argv = [
+            "ingest.py", "--source", str(source_root), "--archive", str(archive_root),
+            "--account-mode", "LIVE", "--server", "HFMarketsKE-Live2",
+        ]
+        errors = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(errors):
+            result = ingest.main()
+
+        self.assertEqual(result, 1)
+        self.assertIn("manifest scope mismatch", errors.getvalue())
+        self.assertFalse(archive_root.exists())
+
+    def test_scoped_empty_selection_fails_without_creating_archive(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        demo_run = source_root / "DEMO" / "HFMarketsKE-Demo2" / "demo-run"
+        self.write_csv(demo_run / "manifest.csv", ["field", "value"], [
+            ["run_id", "demo-run"],
+            ["account_mode", "DEMO"],
+            ["server", "HFMarketsKE-Demo2"],
+        ])
+        archive_root = self.root / "archive"
+        argv = [
+            "ingest.py", "--source", str(source_root), "--archive", str(archive_root),
+            "--account-mode", "LIVE", "--server", "HFMarketsKE-Live2", "--dry-run",
+        ]
+        errors = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(errors):
+            result = ingest.main()
+
+        self.assertEqual(result, 2)
+        self.assertIn("no collector runs found for selected scope", errors.getvalue())
+        self.assertFalse(archive_root.exists())
+
+    def test_account_mode_and_server_must_be_paired(self) -> None:
+        source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
+        source_root.mkdir(parents=True)
+        archive_root = self.root / "archive"
+        argv = [
+            "ingest.py", "--source", str(source_root), "--archive", str(archive_root),
+            "--account-mode", "LIVE", "--dry-run",
+        ]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                ingest.main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(archive_root.exists())
 
     def test_manifest_without_header_is_rejected(self) -> None:
         path = self.root / "manifest.csv"

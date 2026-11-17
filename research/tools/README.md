@@ -132,6 +132,8 @@ Example dry run:
 python3 research/tools/xauusd_market_data/ingest.py \\
   --source "$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files/JollaResearch/HFM" \\
   --archive "$HOME/jolla-market-research/archive" \\
+  --account-mode LIVE \\
+  --server HFMarketsKE-Live2 \\
   --dry-run
 \`\`\`
 
