@@ -214,10 +214,10 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[27]="SYMBOL_SWAP_MODE_POINTS";
       fields[28]="0.00000000";
       fields[29]="0.00000000";
-      fields[30]="3856.17";
-      fields[31]="3856.58";
-      fields[32]="2026.11.17 16:10:00";
-      fields[33]=BoolText(true);
+      fields[30]="";
+      fields[31]="";
+      fields[32]="";
+      fields[33]=BoolText(false);
       fields[34]="0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
    }
    else if(family=="sessions")
@@ -244,17 +244,17 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[6]=IntegerToString(10800);
       fields[7]=IntegerToString(-1250);
       fields[8]="fresh_quote_crosscheck";
-      fields[9]="2026.11.17 16:09:59";
-      fields[10]=IntegerToString(1794920000123);
-      fields[11]=IntegerToString(-1000);
-      fields[12]="3856.17";
-      fields[13]="3856.58";
-      fields[14]="0.41";
-      fields[15]="0.00";
+      fields[9]="";
+      fields[10]=IntegerToString(0);
+      fields[11]=IntegerToString(-1);
+      fields[12]="";
+      fields[13]="";
+      fields[14]="";
+      fields[15]="";
       fields[16]=IntegerToString(0);
-      fields[17]="0.00000000";
-      fields[18]=IntegerToString(1030);
-      fields[19]="quote_observed";
+      fields[17]="";
+      fields[18]=IntegerToString(0);
+      fields[19]="missing";
    }
    else if(family=="ticks")
    {
@@ -390,7 +390,7 @@ bool WriteLegacyTypedRow(const int handle,const string family)
    else if(family=="symbols")
    {
       long digits=2,filling=3,orders=127,stops=25,freeze=10;
-      bool has_tick=true;
+      bool has_tick=false;
       written=FileWrite(handle,"2026.11.17 16:10:00","2026.11.17 16:10:01",
          "SPECIFICATION_CHANGED","XAUUSD","Gold spot contract","Metals\\Gold\\Spot",
          "XAU","USD","USD",digits,"0.0100000000","100.0000000000",
@@ -398,8 +398,8 @@ bool WriteLegacyTypedRow(const int handle,const string family)
          "0.01000000","100.00000000","0.01000000","0.00000000",
          "SYMBOL_CALC_MODE_CFD","SYMBOL_TRADE_MODE_FULL","SYMBOL_TRADE_EXECUTION_MARKET",
          filling,orders,stops,freeze,"SYMBOL_SWAP_MODE_POINTS","0.00000000",
-         "0.00000000","3856.17","3856.58","2026.11.17 16:10:00",
-         has_tick,"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF");
+         "0.00000000","","","","",has_tick,
+         "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF");
    }
    else if(family=="sessions")
    {
@@ -408,12 +408,12 @@ bool WriteLegacyTypedRow(const int handle,const string family)
    }
    else if(family=="quotes")
    {
-      long poll=101,offset=10800,lag=-1250,tick_msc=1794920000123,age=-1000;
-      long volume=0,flags=1030;
+      long poll=101,offset=10800,lag=-1250,tick_msc=0,age=-1;
+      long volume=0,flags=0;
       written=FileWrite(handle,poll,"XAUUSD","2026.11.17 16:10:00",
          "2026.11.17 16:10:01","2026.11.17 13:10:00","2026.11.17 19:10:00",
-         offset,lag,"fresh_quote_crosscheck","2026.11.17 16:09:59",tick_msc,age,
-         "3856.17","3856.58","0.41","0.00",volume,"0.00000000",flags,"quote_observed");
+         offset,lag,"calculated_only","",tick_msc,age,
+         "","","","",volume,"",flags,"missing");
    }
    else if(family=="ticks")
    {
