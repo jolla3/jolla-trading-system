@@ -1057,4 +1057,30 @@ A Python-only reimplementation of CSV escaping is not evidence that the MQL5 run
 - **What is overkill:** third-party dependencies, a separate ingestion/production service, another archive database or changing the normalized-store architecture. The test-only MQL5 Service is just a chart-independent test runner; a shared MQL5 helper and isolated integration harness are sufficient.
 - **What was missing:** an explicit serializer shared by all collector file families and round-trip proof across the actual MQL5 output and Python ingestion parser.
 
-Order: the docs/design contract and original script harness are present. The script harness compiled in MetaEditor with 0 errors and 0 warnings, but execution did not start because the isolated portable terminal has no chart. Add a test-only MQL5 Service variant, compile it, stage it under the isolated terminal's `MQL5/Services`, and start it from Navigator → Services. Then parse its actual output files with Python and record the binary-versus-legacy benchmark. The shared helper, script harness, Service harness and verifier remain test-only and are not wired into the live collector. Then audit every dynamic-string writer call site and prepare production integration only as a separate reviewed change. Keep the live collector untouched. No active-terminal restart, source rewrite, trading authority or production `research.duckdb` is authorized.
+Order: the docs/design contract, script harness and chart-independent Service harness are present. Both MQL5 programs compiled with 0 errors and 0 warnings. The Service ran twice in the isolated portable terminal; the second run's three output files passed the Python verifier (10 fixture records, 20,001 records for each 25-column benchmark, exact parsed values, UTF-8/CRLF and no NUL). Binary and legacy files were both 4,809,281 bytes. Binary timings were 78,000/78,734 μs; legacy `FileWrite()` timings were 40,029/40,834 μs, about 1.94× faster for legacy and 37.9 ms average difference per 20,000 rows. The helper is correct for the tested vectors, with measurable overhead to evaluate against real collector cadence. The isolated terminal log reported Algo Trading enabled; disable that in the isolated test terminal. Next audit every dynamic-string collector writer and define per-schema coverage. Only after that review prepare production integration separately. Keep the live collector untouched. No active-terminal restart, source rewrite, trading authority or production `research.duckdb` is authorized.
+
+#### Actual isolated MQL5 Service acceptance (2026-11-17)
+
+The script harness and chart-independent Service variant compiled through the installed MetaEditor with **0 errors and 0 warnings**. The portable test terminal was a separate 147 MB runtime copy with no broker Bases, saved Config, Profiles, Tester data or live Common Files path. The test-only Service was run twice at approximately 16:01:53 and 16:02:40 local time, and each instance started and stopped normally without a chart.
+
+The Service wrote only to the isolated terminal's local `MQL5/Files` directory. The second run's outputs were verified using the repository's Python standard-library `csv.reader` oracle:
+
+- Fixtures: PASS, 10 logical records and 5 columns; 394 bytes.
+- Binary serializer: PASS, 20,001 logical records (header + 20,000 data rows), 25 columns.
+- Legacy `FileWrite()` baseline: PASS, 20,001 logical records, 25 columns.
+- Parsed benchmark rows matched exactly between binary and legacy output; the verifier also checked every expected field value, row width, UTF-8 decoding, CRLF termination and absence of NUL bytes.
+- Binary and legacy files were both 4,809,281 bytes.
+- Final verifier result: `CSV_SERIALIZER_ROUNDTRIP=PASS`.
+
+Two measured runs produced:
+
+| Writer | Run 1 | Run 2 | Mean |
+|---|---:|---:|---:|
+| Binary shared serializer | 78,000 μs | 78,734 μs | 78,367 μs |
+| Legacy `FileWrite()` | 40,029 μs | 40,834 μs | 40,431.5 μs |
+
+The binary serializer took about **1.94×** as long in this 20,000-row test, an average additional 37.9 ms per 20,000 rows (about 1.90 μs per row). Output size and parsed values were equal. This is measurable overhead, not a correctness failure; do not claim it is free. There is no arbitrary performance threshold yet. Review this cost against actual collector batch sizes and polling cadence before production integration.
+
+The isolated terminal's Experts log also reported `automated trading is enabled`. The test Service contains no order/trade calls and this log is not evidence that any order was placed. Disable Algo Trading in the isolated test terminal before leaving or reusing it; do not alter the original live terminal's setting.
+
+Acceptance proves the helper and its test harness round-trip for the specified vectors and benchmark schema only. It does **not** prove the production collector has been migrated, that every production schema has a test, or that the current active collector is safe to recompile. The live collector source and runtime remain unchanged.
