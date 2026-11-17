@@ -275,10 +275,10 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Remaining gates
 
-1. Reconcile published LIVE JSON snapshots that lack catalogue rows, audit catalogue coverage across the intended LIVE research set, and define explicit handling for orphan/missing/corrupt snapshot objects.
-2. Complete exporter/collector coexistence and source-default host verification using a recorded baseline and exporter-enabled window across multiple M15 boundaries; do not disturb the active collector.
+1. Build and host-accept the read-only snapshot catalogue coverage audit and explicit identity-aware reconciliation tool defined in `architecture.md` §16.8.10. Distinguish validated published JSON, recoverable canonical gzip orphans and unidentifiable/corrupt gzip orphans.
+2. Complete exporter/collector coexistence using a recorded baseline and exporter-enabled window across multiple M15 boundaries; do not disturb the active collector.
 3. Complete a clean MetaEditor compile for the intended exporter build without installing it over or changing the active collector/runtime.
-4. Measure DuckDB 2.0.0 gzip/ordinality decompression and parsing cost, and prove CSV source-record numbering for BOM, newline, blank-line, quoting and malformed-record cases.
+4. Measure DuckDB 2.0.0 gzip/ordinality decompression and parsing cost, and prove CSV source-record numbering for BOM, LF/CRLF, blank-line, quoted-field and malformed-record cases.
 5. Only after those gates, implement the normalized LIVE / HFMarketsKE-Live2 / XAUUSD fact loader with transactional DuckDB checkpoints and failure-injection coverage. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
 
 ### Next XAUUSD research gate: close snapshot-coverage and source-record contracts

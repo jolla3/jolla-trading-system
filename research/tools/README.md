@@ -225,6 +225,14 @@ Host acceptance at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc7`: **27/27** 
 
 The `--archive-root` flag remains optional for backward compatibility. Every LIVE snapshot intended for normalized research must use it and pass a catalogue-coverage audit. The snapshot retry implementation verifies existing archive bytes before idempotent success, repairs only missing objects from exact matching bytes, and preserves/fails on corrupt objects. The JSON publish, gzip archive and SQLite registration remain separate durability steps; unindexed published JSON still requires identity-aware reconciliation.
 
+### Snapshot coverage/reconciliation — design queued
+
+The next tool is a separate `snapshot_reconciliation.py` audit/apply command. Its default audit is read-only, requires an existing catalogue database and published directory, uses the publisher lock and a short SQLite `mode=ro` snapshot, then verifies archives after releasing the read transaction. It must not call `connect_catalogue`, create/migrate the database or write report files.
+
+A published JSON file is a candidate identity anchor only after stable-file, strict JSON, schema, exact filename/embedded ID and LIVE / HFM / HFMarketsKE-Live2 / XAUUSD checks. A canonical `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` orphan may also be recoverable, but only after CRC, decompressed size/hash, JSON/schema and embedded snapshot identity all verify. The gzip path alone is insufficient. Other anonymous/corrupt gzip orphans remain findings, not catalogue rows. Exact validated bytes may be applied explicitly using `archive_published_snapshot`; missing archives can be repaired from exact bytes, corrupt objects are never overwritten. Do not fabricate `run_id`.
+
+The full design and acceptance matrix are in architecture.md §16.8.10, PRD.md §17.11 and detailed research design §11.11. This work remains separate from `ingest.py` and does not authorize normalized facts or production `research.duckdb`.
+
 ### Gzip and suffix processing
 
 DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still decompress and parse the complete object before skipping committed rows. Benchmark the pinned DuckDB 2.0.0 behavior and prove BOM/newline/quoted-field/physical-row-number semantics before choosing the append strategy. Do not split CSV by newline without a proven one-record-per-physical-line contract.

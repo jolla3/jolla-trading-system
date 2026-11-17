@@ -938,3 +938,34 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
 ```
 
 The committed test modules contain 27 catalogue-adapter tests and 28 admission-state tests. The full research suite contains 172 tests at the accepted commit. Preserve terminal-only test output, disable bytecode/cache artifacts, and verify the worktree remains clean.
+
+
+## 17.11 Snapshot catalogue coverage and identity-aware reconciliation — design (2026-11-17)
+
+The read-only SQLite/archive adapter and admission state contract are now host-accepted (§17.10). The next blocker is proving that every published LIVE snapshot intended for research has a catalogue identity and verified immutable gzip object. The publisher's `--archive-root` remains optional, and JSON publication, gzip publication, catalogue insertion and SQLite commit are separate durability steps.
+
+### Product requirement
+
+Provide an explicit, deterministic audit of a supplied published-snapshot directory against an existing archive catalogue. The audit must reveal missing catalogue rows, missing/corrupt gzip objects, identity conflicts and valid recoverable orphans. It must not mutate anything by default. Repair requires an explicit apply mode and may register only snapshot identities proven from exact validated bytes.
+
+### Identity and recovery rules
+
+- A published JSON file is eligible only when its bytes are stable, strict JSON (no duplicate keys or non-finite numbers), schema-valid, within the publisher's 2 MB limit, named exactly `<snapshot_id>.json`, and self-consistent for LIVE / HFM / HFMarketsKE-Live2 / XAUUSD.
+- A canonical archive at `snapshots/real/HFMarketsKE-Live2/<sha256>.json.gz` is not trusted from its path alone. It becomes recoverable only after streaming gzip CRC/hash/size validation, strict JSON/schema validation and matching embedded snapshot identity/environment/server/symbol.
+- Existing `snapshot_objects` rows must match the exact snapshot ID, SHA-256, byte size, account mode, server and schema, and their gzip objects must verify. Multiple/conflicting rows or a same-ID/different-hash condition block recovery.
+- Exact validated JSON bytes may rebuild a missing gzip object or complete a missing row through the existing idempotent archive API. A corrupt existing object is preserved and never overwritten. Unidentifiable/corrupt gzip orphans remain findings.
+- Do not fabricate `run_id`; the exporter currently does not supply one to the snapshot catalogue and its nullable field remains NULL.
+
+### Operational boundary
+
+The audit uses a short read-only SQLite snapshot, closes it before archive verification, shares the publisher lock, and writes a terminal-only report. It requires an existing archive database and schema. It must not call the migration-capable `connect_catalogue` path, create a database, migrate schema, change journal mode, read active MT5 Common Files, modify the collector/exporter, or create production `research.duckdb`. Mutations require explicit `--apply`, use the existing snapshot archive API, and commit one identity per transaction. It remains separate from `ingest.py`.
+
+### Required tests and plan challenge
+
+Tests must cover missing rows, matching rows, missing/corrupt archives, crash windows, idempotent retry, recoverable and unidentifiable gzip orphans, duplicate/conflicting IDs, strict JSON/schema/scope/filename identity, symlinks and path traversal, stable-file checks, read-only audit immutability, missing database/schema without auto-creation, publisher lock contention and per-item transaction isolation.
+
+- **What can break:** trusting a path/name without checking embedded bytes; treating publisher success as catalogue coverage; overwriting corrupt evidence; turning an audit into an implicit migration; or treating all gzip files as snapshots.
+- **What is overkill:** a second registry, background service, schema migration, distributed lock or cross-database transaction. Existing `snapshot_objects` and `archive_published_snapshot` remain authoritative.
+- **What was missing:** coverage reporting and a proof-based distinction between recoverable canonical snapshot archives and anonymous/corrupt gzip orphans.
+
+This section authorizes the reconciliation tool and disposable fixtures only. The normalized fact loader, production database and active MT5 runtime remain outside scope.
