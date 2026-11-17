@@ -1053,6 +1053,15 @@ class FinalCorrectnessTests(unittest.TestCase):
         self.assertIsNone(ac.optional_csv_int("not-an-integer"))
         self.assertIsNone(ac.optional_csv_int(""))
 
+    def test_optional_csv_row_int_rejects_misaligned_records(self) -> None:
+        self.assertEqual(ac.optional_csv_row_int({"value": "7"}, "value"), 7)
+        self.assertIsNone(
+            ac.optional_csv_row_int({"value": "7", None: ["extra"]}, "value")
+        )
+        self.assertIsNone(
+            ac.optional_csv_row_int({"value": "7", "other": None}, "value")
+        )
+
     def test_event_occurrences_index_overwide_rows_and_invalid_optional_integers(self) -> None:
         db = ac.connect_catalogue(self.db_path)
         data = (
@@ -1073,7 +1082,7 @@ class FinalCorrectnessTests(unittest.TestCase):
             WHERE run_id='r-overwide' AND source_record_number=2
             """
         ).fetchone()
-        self.assertEqual(row[:3], (None, 100, 200))
+        self.assertEqual(row[:3], (None, None, None))
         self.assertEqual(
             row[3],
             hashlib.sha256(
