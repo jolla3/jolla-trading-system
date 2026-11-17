@@ -4,7 +4,7 @@
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
 **Date:** 2026-11-14
-**Scope:** Historical HFM MT5 Live/Demo collector design and Qwen benchmark preparation. Current active research admission is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; see §11.14.
+**Scope:** Historical HFM MT5 Live/Demo collector design and Qwen benchmark preparation. Current active research admission is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; see §§11.14–11.15.
 
 ## 1. Decisions in this document
 
@@ -929,3 +929,33 @@ Each result carries formula ID/version, units, exact window, source-set fingerpr
 The latest malformed-event fail-closed projection fix is committed but host acceptance remains pending. Expected acceptance is 45 archive-catalogue tests, 25 ingestor tests and 218 full research tests on the pinned host. The current partial LIVE archive contains 271 gzip objects and 266 source-path heads; SQLite integrity and foreign-key checks passed, but full gzip object verification and actual ten-snapshot catalogue reconciliation are still open. The actual archive includes CopyTicks error 4403 / PARTIAL_API_ERROR_PAUSED and an UNVERIFIED_PAUSED batch. These intervals must be represented as degraded evidence, not filled or silently counted as continuous ticks.
 
 Next: accept the pending tests; perform bounded read-only archive and snapshot verification; prove CSV record numbering and gzip suffix cost; implement typed source-family adapters and the transactional DuckDB fact writer; then implement and test pure quality/measurement functions. Production research.duckdb is created only after those gates. No collector/runtime mutation, order path, strategy or model training is authorized by this section.
+
+
+### 11.15 LIVE archive and snapshot integrity verified; header metadata defect identified (2026-11-17)
+
+This section supersedes the open archive-integrity and snapshot-coverage statements in §11.14 for the observed catalogue state.
+
+The operator's read-only inventory verified all 271 catalogue-referenced gzip objects by reading each object to EOF and comparing decompressed byte count and SHA-256 with SQLite metadata. All 271 CSVs parsed, all 271 catalogue record counts matched logical data-record counts, and there were no archive or parser failures. The archive contains 379,521 logical records: 285,797 ticks, 85,777 poll-metric rows, 7,656 bars and 291 supporting records. There were no empty records and one width-anomalous row, the known STOPPED-run `events.csv` record 4 (16 cells against 15 header fields). SQLite integrity was `ok`, with zero foreign-key violations.
+
+The separate default read-only snapshot reconciliation reported 10/10 published LIVE JSON snapshots as CATALOGUED_AND_VERIFIED, with zero missing catalogue rows, missing archives or gzip orphans. Archive-object integrity and observed snapshot catalogue coverage are closed for this state. This is not a semantic source admission decision.
+
+#### Header-fingerprint investigation
+
+All 271 computed-header comparisons were reported false by the inventory. Inspection of the actual source path found that `archive_catalogue.py` has a shared `header_fingerprint(headers)` helper and the `source_objects` table has a `header_fingerprint` column, but both calls to `commit_source_observation()` in `ingest.py::process_run()` omit the `header_fp` argument. The comparisons therefore indicate absent catalogue metadata, not 271 proven schema mismatches. Confirm actual NULL/non-NULL counts using a compact read-only SQL query before patching.
+
+The repair must calculate the hash from the exact header strings, populate it for new source objects, and backfill only NULL values for existing unchanged objects from exact hash/size-verified immutable archive bytes. Because `commit_source_observation()` exits early for UNCHANGED objects, this needs a separate metadata-reconciliation path or equivalent explicit handling. Never overwrite a non-NULL conflicting value without recording and failing closed. Do not rewrite or re-archive source bytes. Add regression tests for new objects, unchanged-object backfill, idempotence and conflicting metadata.
+
+#### Quality boundary
+
+The 12 ingestion issue rows and five run-quality rows include repeated representations of the same underlying findings. The distinct findings include the malformed event occurrence, CopyTicks error 4403 with a degraded/paused poll in the STOPPED run, and an UNVERIFIED batch/poll pause in the RUNNING run. Preserve the raw observations and their occurrence identities. Affected tick intervals are not verified continuous coverage. Structural parsing and row-count equality do not prove every value is semantically valid.
+
+#### Updated next order
+
+1. Confirm fingerprint metadata NULL counts.
+2. Fix fingerprint persistence and NULL-only verified backfill; host-test the final malformed-row fail-closed code on the pinned environment.
+3. Generate the source-family/revision admission matrix from compact summaries, not a repeated per-object dump.
+4. Prove logical CSV record ordinals for BOM, LF/CRLF, blank rows, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants.
+5. Measure DuckDB gzip/ordinality behaviour on the pinned DuckDB version.
+6. Implement typed source-family adapters and the transactional fact writer only after admission, coexistence and parser contracts pass.
+
+No production `research.duckdb` or descriptive LIVE report is authorized until the required source-family records have passed admission. The active scope stays HFM LIVE / HFMarketsKE-Live2 / XAUUSD; DEMO is engineering-only; XAUUSD247/Gold247 is excluded; the active collector/runtime remains untouched.
