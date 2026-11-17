@@ -243,7 +243,7 @@ bool BuildTypedFields(const string family,string &fields[])
       fields[5]="2026.11.17 19:10:00";
       fields[6]=IntegerToString(10800);
       fields[7]=IntegerToString(-1250);
-      fields[8]="fresh_quote_crosscheck";
+      fields[8]="calculated_only";
       fields[9]="";
       fields[10]=IntegerToString(0);
       fields[11]=IntegerToString(-1);
