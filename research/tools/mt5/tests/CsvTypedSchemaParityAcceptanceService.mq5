@@ -362,13 +362,16 @@ bool WriteLegacyTypedRow(const int handle,const string family)
    }
    else if(family=="metrics")
    {
-      long poll=101,batch=707,requested=1794920000000,requested_count=20000;
+      long poll=101,cursor_before=1794920000000,cursor_after=1794920001000;
+      int batch=707,requested_count=20000,occurrences=2;
+      int returned=3,error=0,rows=3;
       bool cursor_initialized=true,capped=false;
-      long cursor_before=1794920000000,occurrences=2;
-      long started=big_positive,finished=big_positive+1234,duration=1234;
-      long returned=3,error=0,cursor_after=1794920001000,rows=3;
+      ulong requested_from_msc=1794920000000;
+      ulong call_started_us=(ulong)big_positive;
+      ulong call_finished_us=(ulong)(big_positive+1234);
+      long started=(long)call_started_us,finished=(long)call_finished_us,duration=1234;
       written=FileWrite(handle,"CSV_TYPED_RUN_001",poll,"XAUUSD",batch,
-         requested,requested_count,cursor_initialized,cursor_before,occurrences,
+         (long)requested_from_msc,requested_count,cursor_initialized,cursor_before,occurrences,
          "2026.11.17 16:10:00","2026.11.17 16:10:01",
          "2026.11.17 13:10:00","2026.11.17 13:10:01",
          started,finished,duration,returned,error,"OK","VERIFIED",capped,
@@ -414,9 +417,9 @@ bool WriteLegacyTypedRow(const int handle,const string family)
    }
    else if(family=="ticks")
    {
-      long batch=707,sequence=big_positive,tick_msc=1794920000123;
+      int batch=707,copy_error=0,returned=3,fresh=2;
+      long sequence=big_positive,tick_msc=1794920000123;
       long offset=10800,lag=-1250,age=-1000,flags=1030,volume=0;
-      int copy_error=0,returned=3,fresh=2;
       bool capped=false;
       written=FileWrite(handle,"XAUUSD","CSV_TYPED_RUN_001",batch,sequence,
          "2026.11.17 16:09:59",tick_msc,"2026.11.17 16:10:00",
