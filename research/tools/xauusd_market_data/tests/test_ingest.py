@@ -567,7 +567,7 @@ class IngestTests(unittest.TestCase):
         events_path = run_dir / "events.csv"
         self.write_csv(events_path, event_headers, [
             ["t1", "q1", "g1", "1", "INFO", "XAUUSD", "surplus",
-             "7", "100", "200", "extra-cell"],
+             "20261116_125446_93500228", "7", "100", "200"],
             ["t2", "q2", "g2", "2", "WARN", "XAUUSD", "bad optional integers",
              "not-int", "bad-start", "bad-end"],
         ])
@@ -578,7 +578,15 @@ class IngestTests(unittest.TestCase):
         try:
             archived, _, issues = ingest.process_run(run_dir, archive_root, db, 0)
             self.assertEqual(archived, 2)
-            self.assertGreaterEqual(issues, 4)
+            self.assertGreaterEqual(issues, 5)
+
+            recorded_issues = {
+                row[0] for row in db.execute(
+                    "SELECT issue FROM ingest_issues WHERE relative_path='events.csv'"
+                )
+            }
+            self.assertIn("malformed_csv_row:2", recorded_issues)
+            self.assertIn("invalid_event_integer:batch_sequence:2", recorded_issues)
 
             event_chunk = db.execute(
                 "SELECT validation_status FROM chunks WHERE relative_path='events.csv'"
@@ -597,6 +605,24 @@ class IngestTests(unittest.TestCase):
                 """
             ).fetchone()
             self.assertEqual(bad_optional, (None, None, None))
+
+            malformed_event = db.execute(
+                """
+                SELECT batch_sequence, interval_start_msc, interval_end_msc
+                FROM quality_events WHERE detail='surplus'
+                """
+            ).fetchone()
+            self.assertEqual(malformed_event, (None, 7, 100))
+
+            occurrence = db.execute(
+                """
+                SELECT batch_sequence, interval_start_msc, interval_end_msc
+                FROM quality_event_occurrences
+                WHERE run_id='LIVE|HFMarketsKE-Live2|run-overwide-events'
+                  AND source_record_number=2
+                """
+            ).fetchone()
+            self.assertEqual(occurrence, (None, 7, 100))
 
             archive_path = db.execute(
                 "SELECT archive_path FROM source_objects WHERE relative_path='events.csv'"
