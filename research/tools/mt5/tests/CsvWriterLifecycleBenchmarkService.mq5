@@ -163,7 +163,7 @@ void FillTickRow(const int tick_sequence,const int batch_sequence,
    int tick_millisecond=(tick_sequence-1)%1000;
    int receive_second=tick_second+1;
    row[4]=StringFormat("2026.11.17 12:00:%02d",tick_second);
-   row[5]=IntegerToString(g_base_tick_msc+(long)tick_sequence);
+   row[5]=IntegerToString(g_base_tick_msc+(long)tick_sequence-1);
    row[6]=StringFormat("2026.11.17 12:00:%02d",receive_second);
    row[7]=StringFormat("2026.11.17 12:00:%02d",receive_second);
    row[8]=StringFormat("2026.11.17 09:00:%02d",receive_second);
