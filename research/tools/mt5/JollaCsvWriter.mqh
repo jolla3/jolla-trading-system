@@ -18,7 +18,7 @@ bool JollaCsvFieldNeedsQuotes(const string value)
 string JollaCsvEncodeField(const string value)
 {
    string encoded=value;
-   StringReplace(encoded,"\"","\\"");
+   StringReplace(encoded,"\"","\"\"");
 
    if(JollaCsvFieldNeedsQuotes(value))
       encoded="\""+encoded+"\"";
