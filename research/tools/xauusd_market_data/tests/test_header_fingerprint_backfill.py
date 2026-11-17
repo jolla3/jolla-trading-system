@@ -359,6 +359,27 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
             db.close()
         self.assertEqual([row[0] for row in values], [None, None])
 
+    def test_new_source_object_after_preflight_aborts_complete_scope_apply(self) -> None:
+        data = self._csv_bytes(["field", "value"])
+        self._add_object("a", "a.csv", data)
+        scan = self._scan()
+        self._add_object("b", "b.csv", data)
+
+        with self.assertRaises(ac.ArchiveObjectConflict):
+            backfill.apply_scan_result(
+                self.catalogue, self.archive, scan,
+                account_mode="LIVE", server="HFMarketsKE-Live2",
+            )
+
+        db = self._connect()
+        try:
+            values = db.execute(
+                "SELECT header_fingerprint FROM source_objects ORDER BY source_object_id"
+            ).fetchall()
+        finally:
+            db.close()
+        self.assertEqual([row[0] for row in values], [None, None])
+
     def test_catalogue_identity_change_after_preflight_aborts(self) -> None:
         data = self._csv_bytes(["field", "value"])
         self._add_object("a", "a.csv", data)
