@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL_DIR = Path(__file__).resolve().parents[1]
+TEST_DIR = Path(__file__).resolve().parent
+for item in (str(TOOL_DIR), str(TEST_DIR)):
+    if item not in sys.path:
+        sys.path.insert(0, item)
+
+import archive_catalogue as catalogue
+import publish_snapshots as publisher
+import snapshot_reconciliation as reconciliation
+from test_publish_snapshots import SNAPSHOT_ID, make_packet
+
+
+class SnapshotReconciliationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="xauusd-snapshot-reconcile-")
+        self.root = Path(self.temp.name)
+        self.archive_root = self.root / "archive"
+        self.archive_root.mkdir()
+        self.published_dir = self.root / "published"
+        self.published_dir.mkdir()
+        self.db_path = self.archive_root / "index.sqlite3"
+        db = catalogue.connect_catalogue(self.db_path)
+        db.close()
+        self.validator = publisher.load_schema_validator(publisher.DEFAULT_SCHEMA_PATH)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def payload(self, snapshot_id: str = SNAPSHOT_ID, *, bid: float = 4000.0) -> bytes:
+        packet = make_packet(snapshot_id)
+        packet["quote"]["bid"] = bid
+        return json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+    def write_published(self, payload: bytes, name: str | None = None) -> Path:
+        packet = publisher._decode_json(payload, "test snapshot")
+        path = self.published_dir / (name or f"{packet['snapshot_id']}.json")
+        path.write_bytes(payload)
+        return path
+
+    def connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path)
+
+    def register(self, payload: bytes, snapshot_id: str | None = None) -> str:
+        packet = publisher._decode_json(payload, "test snapshot")
+        db = self.connect()
+        try:
+            object_id = catalogue.archive_published_snapshot(
+                db, self.archive_root,
+                snapshot_id=snapshot_id or packet["snapshot_id"],
+                payload=payload,
+                account_mode="real",
+                server="HFMarketsKE-Live2",
+                schema_version=publisher.SCHEMA_VERSION,
+                run_id=None,
+            )
+            db.commit()
+            return object_id
+        finally:
+            db.close()
+
+    def archive_only(self, payload: bytes, *, digest_name: str | None = None) -> Path:
+        digest = hashlib.sha256(payload).hexdigest()
+        relative = (
+            Path("snapshots") / "real" / "HFMarketsKE-Live2"
+            / f"{digest_name or digest}.json.gz"
+        )
+        catalogue.publish_immutable_gzip(
+            self.archive_root, relative, payload, expected_sha256=digest
+        )
+        return self.archive_root / relative
+
+    def row_count(self) -> int:
+        db = self.connect()
+        try:
+            return db.execute("SELECT COUNT(*) FROM snapshot_objects").fetchone()[0]
+        finally:
+            db.close()
+
+    def run_audit(self, *, apply: bool = False) -> dict:
+        return reconciliation.reconcile_snapshot_catalogue(
+            self.archive_root, self.published_dir, apply=apply
+        )
+
+    def test_audit_missing_row_is_read_only_and_reports_identity(self) -> None:
+        payload = self.payload()
+        self.write_published(payload)
+        before_db = hashlib.sha256(self.db_path.read_bytes()).hexdigest()
+        before_archive = sorted(
+            path.relative_to(self.archive_root).as_posix()
+            for path in self.archive_root.rglob("*") if path.is_file()
+        )
+
+        report = self.run_audit()
+
+        after_db = hashlib.sha256(self.db_path.read_bytes()).hexdigest()
+        after_archive = sorted(
+            path.relative_to(self.archive_root).as_posix()
+            for path in self.archive_root.rglob("*") if path.is_file()
+        )
+        self.assertEqual(report["mode"], "AUDIT")
+        self.assertEqual(report["status"], "ATTENTION_REQUIRED")
+        self.assertEqual(report["snapshot_id_evaluations"][0]["status"], "CATALOGUE_ROW_MISSING")
+        self.assertEqual(report["summary"]["validated_published_json"], 1)
+        self.assertEqual(
+            report["summary"]["validated_snapshot_capture_time_range"]["earliest_observed"],
+            "2026-11-16T12:00:00",
+        )
+        self.assertEqual(before_db, after_db)
+        self.assertEqual(before_archive, after_archive)
+        self.assertEqual(self.row_count(), 0)
+
+    def test_explicit_apply_registers_exact_published_bytes_and_is_idempotent(self) -> None:
+        payload = self.payload()
+        self.write_published(payload)
+
+        first = self.run_audit(apply=True)
+        second = self.run_audit(apply=True)
+
+        self.assertEqual(first["mode"], "APPLY")
+        self.assertEqual(first["status"], "CLEAR")
+        self.assertEqual(first["summary"]["apply_succeeded"], 1)
+        self.assertEqual(first["apply_results"][0]["status"], "APPLIED_OR_ALREADY_REGISTERED")
+        self.assertEqual(second["status"], "CLEAR")
+        self.assertEqual(second["summary"]["apply_attempts"], 0)
+        self.assertEqual(self.row_count(), 1)
+        db = self.connect()
+        try:
+            row = db.execute(
+                "SELECT run_id, account_mode, server, sha256, original_size, schema_version "
+                "FROM snapshot_objects"
+            ).fetchone()
+        finally:
+            db.close()
+        self.assertEqual(row, (
+            None, "real", "HFMarketsKE-Live2",
+            hashlib.sha256(payload).hexdigest(), len(payload), publisher.SCHEMA_VERSION,
+        ))
+
+    def test_valid_canonical_gzip_orphan_is_recovered_from_embedded_identity(self) -> None:
+        payload = self.payload()
+        archive = self.archive_only(payload)
+
+        audit = self.run_audit()
+        self.assertEqual(audit["snapshot_gzip_orphans"][0]["status"], "RECOVERABLE_GZIP_ORPHAN")
+        self.assertEqual(audit["summary"]["recoverable_gzip_orphans"], 1)
+        self.assertEqual(self.row_count(), 0)
+
+        applied = self.run_audit(apply=True)
+        self.assertEqual(applied["status"], "CLEAR")
+        self.assertEqual(applied["summary"]["apply_succeeded"], 1)
+        self.assertTrue(archive.is_file())
+        self.assertEqual(self.row_count(), 1)
+
+    def test_existing_valid_catalogue_row_is_verified(self) -> None:
+        payload = self.payload()
+        self.write_published(payload)
+        self.register(payload)
+
+        report = self.run_audit()
+
+        self.assertEqual(report["status"], "CLEAR")
+        self.assertEqual(report["snapshot_id_evaluations"][0]["status"], "CATALOGUED_AND_VERIFIED")
+
+    def test_missing_archive_is_repaired_only_from_exact_published_payload(self) -> None:
+        payload = self.payload()
+        self.write_published(payload)
+        self.register(payload)
+        db = self.connect()
+        try:
+            archive_path = db.execute("SELECT archive_path FROM snapshot_objects").fetchone()[0]
+        finally:
+            db.close()
+        archive = self.archive_root / archive_path
+        archive.unlink()
+
+        audit = self.run_audit()
+        self.assertEqual(audit["snapshot_id_evaluations"][0]["status"], "ARCHIVE_MISSING_REPAIRABLE")
+        applied = self.run_audit(apply=True)
+        self.assertEqual(applied["status"], "CLEAR")
+        self.assertTrue(archive.is_file())
+        db = self.connect()
+        try:
+            findings = {
+                row[0] for row in db.execute(
+                    "SELECT finding_code FROM archive_integrity_findings WHERE object_id IS NOT NULL"
+                )
+            }
+        finally:
+            db.close()
+        self.assertIn("ARCHIVE_REPAIRED", findings)
+
+    def test_corrupt_existing_archive_is_blocked_and_never_overwritten(self) -> None:
+        payload = self.payload()
+        self.write_published(payload)
+        self.register(payload)
+        db = self.connect()
+        try:
+            archive_path = db.execute("SELECT archive_path FROM snapshot_objects").fetchone()[0]
+        finally:
+            db.close()
+        archive = self.archive_root / archive_path
+        corrupt = b"DO NOT OVERWRITE CORRUPT EVIDENCE"
+        archive.write_bytes(corrupt)
+
+        report = self.run_audit(apply=True)
+
+        self.assertEqual(report["snapshot_id_evaluations"][0]["status"], "ARCHIVE_CORRUPT_BLOCKED")
+        self.assertEqual(report["summary"]["apply_attempts"], 0)
+        self.assertEqual(archive.read_bytes(), corrupt)
+        self.assertEqual(self.row_count(), 1)
+
+    def test_invalid_gzip_orphan_remains_unregistered(self) -> None:
+        relative = Path("snapshots/real/HFMarketsKE-Live2") / (("a" * 64) + ".json.gz")
+        path = self.archive_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"not gzip")
+
+        report = self.run_audit(apply=True)
+
+        self.assertEqual(report["snapshot_gzip_orphans"][0]["status"], "UNIDENTIFIABLE_GZIP_ORPHAN")
+        self.assertEqual(report["summary"]["apply_attempts"], 0)
+        self.assertEqual(self.row_count(), 0)
+        self.assertEqual(path.read_bytes(), b"not gzip")
+
+    def test_gzip_path_hash_mismatch_is_not_recoverable(self) -> None:
+        payload = self.payload()
+        wrong_hash = "0" * 64
+        path = self.archive_only(payload, digest_name=wrong_hash)
+
+        report = self.run_audit()
+
+        self.assertEqual(report["snapshot_gzip_orphans"][0]["status"], "UNIDENTIFIABLE_GZIP_ORPHAN")
+        self.assertIn("ARCHIVE_SHA256_MISMATCH", report["snapshot_gzip_orphans"][0]["reason"])
+        self.assertEqual(self.row_count(), 0)
+        self.assertTrue(path.is_file())
+
+    def test_duplicate_json_keys_are_rejected_without_registration(self) -> None:
+        (self.published_dir / f"{SNAPSHOT_ID}.json").write_bytes(
+            b'{"snapshot_id":"a","snapshot_id":"b"}'
+        )
+
+        report = self.run_audit(apply=True)
+
+        self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
+        self.assertEqual(report["summary"]["apply_attempts"], 0)
+        self.assertEqual(self.row_count(), 0)
+
+    def test_published_filename_must_match_embedded_snapshot_id(self) -> None:
+        self.write_published(self.payload(), name="wrong-name.json")
+
+        report = self.run_audit()
+
+        self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
+        self.assertIn("filename does not match", report["published_files"][0]["reason"])
+        self.assertEqual(self.row_count(), 0)
+
+    def test_wrong_server_packet_is_rejected(self) -> None:
+        packet = make_packet()
+        packet["instrument"]["server"] = "Other-Server"
+        payload = json.dumps(packet, separators=(",", ":")).encode()
+        self.write_published(payload)
+
+        report = self.run_audit()
+
+        self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
+        self.assertEqual(self.row_count(), 0)
+
+    def test_conflicting_catalogue_rows_for_one_snapshot_id_are_blocked(self) -> None:
+        payload = self.payload()
+        self.write_published(payload)
+        self.register(payload)
+        db = self.connect()
+        try:
+            conflicting_hash = "f" * 64
+            conflicting_id = reconciliation._expected_object_id(SNAPSHOT_ID, conflicting_hash)
+            db.execute(
+                """
+                INSERT INTO snapshot_objects
+                (snapshot_object_id, snapshot_id, run_id, account_mode, server, sha256,
+                 original_size, archive_path, schema_version, published_utc)
+                VALUES (?, ?, NULL, 'real', 'HFMarketsKE-Live2', ?, 1,
+                        'snapshots/real/HFMarketsKE-Live2/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.json.gz',
+                        ?, '2026-11-17T00:00:00Z')
+                """,
+                (conflicting_id, SNAPSHOT_ID, conflicting_hash, publisher.SCHEMA_VERSION),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        report = self.run_audit(apply=True)
+
+        self.assertEqual(report["snapshot_id_evaluations"][0]["status"], "CATALOGUE_IDENTITY_CONFLICT")
+        self.assertEqual(report["summary"]["apply_attempts"], 0)
+        self.assertEqual(self.row_count(), 2)
+
+    def test_catalogue_only_row_requires_valid_embedded_snapshot(self) -> None:
+        payload = b'{"not":"a snapshot"}'
+        snapshot_id = "catalogue-only-invalid"
+        digest = hashlib.sha256(payload).hexdigest()
+        relative = Path("snapshots/real/HFMarketsKE-Live2") / f"{digest}.json.gz"
+        catalogue.publish_immutable_gzip(self.archive_root, relative, payload, expected_sha256=digest)
+        db = self.connect()
+        try:
+            object_id = reconciliation._expected_object_id(snapshot_id, digest)
+            db.execute(
+                """
+                INSERT INTO snapshot_objects
+                (snapshot_object_id, snapshot_id, run_id, account_mode, server, sha256,
+                 original_size, archive_path, schema_version, published_utc)
+                VALUES (?, ?, NULL, 'real', 'HFMarketsKE-Live2', ?, ?, ?, ?, '2026-11-17T00:00:00Z')
+                """,
+                (
+                    object_id, snapshot_id, digest, len(payload), relative.as_posix(),
+                    publisher.SCHEMA_VERSION,
+                ),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        report = self.run_audit()
+
+        self.assertEqual(
+            report["catalogued_objects_without_directory_identity"][0]["status"],
+            "CATALOGUE_ARCHIVE_CORRUPT",
+        )
+        self.assertIn(
+            "ARCHIVE_CONTENT_INVALID",
+            report["catalogued_objects_without_directory_identity"][0]["reason"],
+        )
+
+    def test_missing_catalogue_database_is_not_created(self) -> None:
+        path = self.archive_root / "index.sqlite3"
+        path.unlink()
+
+        with self.assertRaises(reconciliation.ReconciliationError):
+            self.run_audit()
+
+        self.assertFalse(path.exists())
+
+    def test_publisher_lock_serializes_audit(self) -> None:
+        lock = publisher._publisher_lock(self.published_dir)
+        lock.__enter__()
+        try:
+            with self.assertRaises(reconciliation.ReconciliationError):
+                self.run_audit()
+        finally:
+            lock.__exit__(None, None, None)
+
+
+if __name__ == "__main__":
+    unittest.main()

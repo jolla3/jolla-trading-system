@@ -71,6 +71,7 @@ class SnapshotIdentity:
     account_mode: str
     server: str
     schema_version: str
+    broker_server_capture_time: str
     sha256: str
     original_size: int
     payload: bytes
@@ -169,6 +170,7 @@ def _read_catalogue_snapshot(db_path: Path) -> list[SnapshotRow]:
 
 
 def _open_catalogue_for_apply(db_path: Path) -> sqlite3.Connection:
+    connection: sqlite3.Connection | None = None
     try:
         connection = sqlite3.connect(
             db_path,
@@ -179,10 +181,11 @@ def _open_catalogue_for_apply(db_path: Path) -> sqlite3.Connection:
         _check_catalogue_schema(connection)
         return connection
     except (sqlite3.Error, ReconciliationError) as exc:
-        try:
-            connection.close()
-        except (UnboundLocalError, sqlite3.Error):
-            pass
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
         if isinstance(exc, ReconciliationError):
             raise
         raise ReconciliationError(f"cannot open existing catalogue for explicit apply: {exc}") from exc
@@ -314,6 +317,7 @@ def _validate_identity(
         account_mode=instrument["account_mode"],
         server=instrument["server"],
         schema_version=packet["schema_version"],
+        broker_server_capture_time=packet["captured_at"]["value"],
         sha256=publisher.sha256_bytes(payload),
         original_size=len(payload),
         payload=payload,
@@ -466,7 +470,7 @@ def _scan_snapshot_gzip_orphans(
 
 def _expected_object_id(snapshot_id: str, digest: str) -> str:
     return hashlib.sha256(
-        f"snapshot\\0{snapshot_id}\\0{digest}".encode("utf-8")
+        ("snapshot" + chr(0) + snapshot_id + chr(0) + digest).encode("utf-8")
     ).hexdigest()
 
 
@@ -497,6 +501,7 @@ def _validate_catalogue_row(identity: SnapshotIdentity, row: SnapshotRow) -> str
 def _verify_catalogue_row_archive(
     archive_root: Path,
     row: SnapshotRow,
+    validate_schema: Any,
 ) -> tuple[str, str | None]:
     try:
         path = _archive_path(archive_root, row.archive_path)
@@ -513,6 +518,18 @@ def _verify_catalogue_row_archive(
         return "ARCHIVE_CORRUPT_OR_UNAVAILABLE", error
     if payload is None:
         return "ARCHIVE_CORRUPT_OR_UNAVAILABLE", "ARCHIVE_PAYLOAD_MISSING"
+    try:
+        identity = _validate_identity(
+            payload,
+            source_kind="catalogued_snapshot_archive",
+            source_path=row.archive_path,
+            validate_schema=validate_schema,
+        )
+    except (publisher.HandoffError, ReconciliationError) as exc:
+        return "ARCHIVE_CONTENT_INVALID", str(exc)
+    mismatch = _validate_catalogue_row(identity, row)
+    if mismatch is not None:
+        return "ARCHIVE_CATALOGUE_IDENTITY_MISMATCH", mismatch
     return "ARCHIVE_VERIFIED", None
 
 
@@ -520,6 +537,7 @@ def _evaluate_identity(
     identity: SnapshotIdentity,
     rows_by_id: dict[str, list[SnapshotRow]],
     archive_root: Path,
+    validate_schema: Any,
 ) -> tuple[dict[str, Any], bool]:
     rows = rows_by_id.get(identity.snapshot_id, [])
     expected_archive = _snapshot_archive_relative(identity.sha256)
@@ -584,7 +602,7 @@ def _evaluate_identity(
             "archive_path": row.archive_path,
         }, False)
 
-    archive_status, detail = _verify_catalogue_row_archive(archive_root, row)
+    archive_status, detail = _verify_catalogue_row_archive(archive_root, row, validate_schema)
     if archive_status == "ARCHIVE_VERIFIED":
         return ({
             "snapshot_id": identity.snapshot_id,
@@ -654,7 +672,7 @@ def _audit(
             (item for item in group if item.source_kind == "published_json"),
             group[0],
         )
-        result, should_apply = _evaluate_identity(identity, rows_by_id, archive_root)
+        result, should_apply = _evaluate_identity(identity, rows_by_id, archive_root, validate_schema)
         evaluated[snapshot_id] = result
         if should_apply:
             apply_candidates.append(identity)
@@ -674,7 +692,6 @@ def _audit(
             "reason": result.get("reason"),
             "archive_path": result.get("archive_path"),
         })
-    published_valid_names = {item.source_path for item in published_identities}
     for finding in published_findings:
         if finding.get("status") != "VALIDATED_PUBLISHED_JSON":
             published_rows.append(finding)
@@ -711,6 +728,8 @@ def _audit(
             orphan_rows.append(finding)
 
     # Catalogue objects with no matching published file/orphan are still checked.
+    # These rows do not have a separate published JSON anchor, so validate the
+    # archived packet's strict JSON/schema/embedded identity before calling them healthy.
     catalogued_rows: list[dict[str, Any]] = []
     candidate_ids = set(identities_by_id)
     for row in rows:
@@ -723,7 +742,30 @@ def _audit(
                 "status": "OUT_OF_SCOPE_CATALOGUE_OBJECT",
             })
             continue
-        archive_status, detail = _verify_catalogue_row_archive(archive_root, row)
+
+        metadata_invalid = (
+            not isinstance(row.snapshot_id, str)
+            or not row.snapshot_id
+            or row.run_id is not None
+            or row.account_mode != EXPECTED_ACCOUNT_MODE
+            or row.server != EXPECTED_SERVER
+            or not isinstance(row.sha256, str)
+            or re.fullmatch(r"[0-9a-f]{64}", row.sha256) is None
+            or not isinstance(row.original_size, int)
+            or isinstance(row.original_size, bool)
+            or row.original_size <= 0
+            or row.original_size > MAX_SNAPSHOT_BYTES
+            or row.archive_path != _snapshot_archive_relative(row.sha256)
+            or row.snapshot_object_id != _expected_object_id(row.snapshot_id, row.sha256)
+            or row.schema_version != publisher.SCHEMA_VERSION
+        )
+        if metadata_invalid:
+            archive_status, detail = "ARCHIVE_CATALOGUE_IDENTITY_MISMATCH", "CATALOGUE_ROW_METADATA_INVALID"
+        else:
+            archive_status, detail = _verify_catalogue_row_archive(
+                archive_root, row, validate_schema
+            )
+
         status = {
             "ARCHIVE_VERIFIED": "CATALOGUED_ARCHIVE_ONLY_VERIFIED",
             "ARCHIVE_MISSING": "CATALOGUE_ARCHIVE_MISSING_UNREPAIRABLE",
@@ -747,6 +789,11 @@ def _audit(
         "ARCHIVE_CORRUPT_BLOCKED",
         "CATALOGUE_ARCHIVE_MISSING_UNREPAIRABLE",
         "CATALOGUE_ARCHIVE_CORRUPT",
+        "CATALOGUE_ROW_MISSING_ARCHIVE_BLOCKED",
+        "CATALOGUE_ROW_MISSING_CORRUPT_ARCHIVE_BLOCKED",
+        "CATALOGUE_ROW_METADATA_INVALID",
+        "SNAPSHOT_ARCHIVE_DIRECTORY_UNAVAILABLE",
+        "ARCHIVE_PATH_UNSAFE",
     }
     statuses = (
         [item.get("status") for item in published_rows]
@@ -794,6 +841,19 @@ def _audit(
             ),
             "catalogue_rows": len(rows),
             "catalogued_objects_without_directory_identity": len(catalogued_rows),
+            "validated_snapshot_capture_time_range": {
+                "clock": "broker_server",
+                "earliest_observed": min(
+                    (item.broker_server_capture_time for item in all_identities),
+                    default=None,
+                ),
+                "latest_observed": max(
+                    (item.broker_server_capture_time for item in all_identities),
+                    default=None,
+                ),
+                "validated_snapshot_count": len(all_identities),
+                "note": "Observed broker-server timestamp strings; no UTC conversion or coverage-gap claim is implied.",
+            },
         },
     }
     return report, apply_candidates
