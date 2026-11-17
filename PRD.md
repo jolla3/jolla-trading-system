@@ -1364,3 +1364,5 @@ The binary serializer took about **1.94×** as long in this 20,000-row test, an 
 The isolated terminal's Experts log also reported `automated trading is enabled`. The test Service contains no order/trade calls and this log is not evidence that any order was placed. Disable Algo Trading in the isolated test terminal before leaving or reusing it; do not alter the original live terminal's setting.
 
 Acceptance proves the helper and its test harness round-trip for the specified vectors and benchmark schema only. It does **not** prove the production collector has been migrated, that every production schema has a test, or that the current active collector is safe to recompile. The live collector source and runtime remain unchanged.
+
+${audit}
