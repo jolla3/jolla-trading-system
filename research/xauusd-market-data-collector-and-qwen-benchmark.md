@@ -1037,12 +1037,12 @@ A shared MQL5 include/helper is preferred over per-call-site sanitization. Repla
 
 #### Offline acceptance test design
 
-Add a test-only MQL5 script/harness that calls the exact shared serializer intended for collector use. The harness writes a disposable file in an isolated MT5 terminal/profile, not into the live collector's Common Files run directory. It needs no connected account and must not attach, stop or reconfigure the active collector.
+Add a test-only MQL5 Service harness (`#property service`) that calls the exact shared serializer intended for collector use. The service writes disposable files in the isolated portable terminal's local `MQL5/Files` directory, not into the live collector's Common Files run directory. Start its instance from Navigator → Services. This is intentionally chart-independent and needs no broker configuration or connected account. It must not attach, stop or reconfigure the active collector.
 
 Input vectors must include empty/plain fields, commas, embedded quotes, CR, LF, CRLF, UTF-8 non-ASCII, leading-zero numeric-looking strings and mixed combinations. Exercise headers, data rows, multiple rows and exact field counts. In addition, write 20,000 tick-shaped rows using both the binary serializer and the current `FileWrite()` baseline; record elapsed microseconds and output bytes, and compare parsed row values without imposing an arbitrary speed threshold before measurement.
 
 The acceptance flow is:
-1. Compile and execute the MQL5 harness using the actual MetaTrader runtime.
+1. Compile the MQL5 Service harness using the actual MetaEditor compiler, stage its `.ex5` under the isolated terminal's `MQL5/Services`, then add/start the service instance from Navigator → Services. This executes through the actual MetaTrader runtime without requiring a chart.
 2. Preserve its temporary output until parsed.
 3. Use Python's standard-library `csv.reader` with `encoding="utf-8"` and `newline=""` to assert exact value round-trip, schema width, row count and no shifted columns.
 4. Verify the bytes use the expected UTF-8 encoding and CRLF record terminators.
@@ -1054,7 +1054,7 @@ A Python-only reimplementation of CSV escaping is not evidence that the MQL5 run
 #### Plan challenge and implementation boundary
 
 - **What breaks:** fixing only the observed detail field; lossy replacement of commas; failing to quote quotes/newlines; changing numeric/time formatting; writing already-delimited rows via `FILE_CSV`; accepting a Python-only encoder test; or rewriting old archives.
-- **What is overkill:** third-party dependencies, a new ingestion service, another archive database or changing the normalized-store architecture. A shared MQL5 helper and isolated integration harness are sufficient.
+- **What is overkill:** third-party dependencies, a separate ingestion/production service, another archive database or changing the normalized-store architecture. The test-only MQL5 Service is just a chart-independent test runner; a shared MQL5 helper and isolated integration harness are sufficient.
 - **What was missing:** an explicit serializer shared by all collector file families and round-trip proof across the actual MQL5 output and Python ingestion parser.
 
-Order: docs and design challenge are complete. Draft test-only artifacts now exist at `research/tools/mt5/JollaCsvWriter.mqh`, `research/tools/mt5/tests/CsvSerializerAcceptance.mq5` and `research/tools/mt5/tests/verify_csv_serializer_output.py`; they are not wired into the live collector and have not been compiled or run. Next, compile/run the harness in a separate MT5 terminal/profile, parse its actual outputs with Python, and record the binary-versus-legacy benchmark. Then audit every dynamic-string writer call site and prepare production integration only as a separate reviewed change. Keep the live collector untouched. No active-terminal restart, source rewrite, trading authority or production `research.duckdb` is authorized.
+Order: the docs/design contract and original script harness are present. The script harness compiled in MetaEditor with 0 errors and 0 warnings, but execution did not start because the isolated portable terminal has no chart. Add a test-only MQL5 Service variant, compile it, stage it under the isolated terminal's `MQL5/Services`, and start it from Navigator → Services. Then parse its actual output files with Python and record the binary-versus-legacy benchmark. The shared helper, script harness, Service harness and verifier remain test-only and are not wired into the live collector. Then audit every dynamic-string writer call site and prepare production integration only as a separate reviewed change. Keep the live collector untouched. No active-terminal restart, source rewrite, trading authority or production `research.duckdb` is authorized.
