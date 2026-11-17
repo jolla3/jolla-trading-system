@@ -1811,4 +1811,30 @@ The change is not accepted until the MQL5 harness compiles and executes, the Pyt
 5. Keep the two tick-quality windows degraded and finish the separate header-fingerprint metadata repair/test gate.
 6. Continue with typed source-family admission and transactional DuckDB facts only after those gates.
 
+#### Actual isolated MQL5 Service acceptance (2026-11-17)
+
+The script harness and chart-independent Service variant compiled through the installed MetaEditor with **0 errors and 0 warnings**. The portable test terminal was a separate 147 MB runtime copy with no broker Bases, saved Config, Profiles, Tester data or live Common Files path. The test-only Service was run twice at approximately 16:01:53 and 16:02:40 local time, and each instance started and stopped normally without a chart.
+
+The Service wrote only to the isolated terminal's local `MQL5/Files` directory. The second run's outputs were verified using the repository's Python standard-library `csv.reader` oracle:
+
+- Fixtures: PASS, 10 logical records and 5 columns; 394 bytes.
+- Binary serializer: PASS, 20,001 logical records (header + 20,000 data rows), 25 columns.
+- Legacy `FileWrite()` baseline: PASS, 20,001 logical records, 25 columns.
+- Parsed benchmark rows matched exactly between binary and legacy output; the verifier also checked every expected field value, row width, UTF-8 decoding, CRLF termination and absence of NUL bytes.
+- Binary and legacy files were both 4,809,281 bytes.
+- Final verifier result: `CSV_SERIALIZER_ROUNDTRIP=PASS`.
+
+Two measured runs produced:
+
+| Writer | Run 1 | Run 2 | Mean |
+|---|---:|---:|---:|
+| Binary shared serializer | 78,000 μs | 78,734 μs | 78,367 μs |
+| Legacy `FileWrite()` | 40,029 μs | 40,834 μs | 40,431.5 μs |
+
+The binary serializer took about **1.94×** as long in this 20,000-row test, an average additional 37.9 ms per 20,000 rows (about 1.90 μs per row). Output size and parsed values were equal. This is measurable overhead, not a correctness failure; do not claim it is free. There is no arbitrary performance threshold yet. Review this cost against actual collector batch sizes and polling cadence before production integration.
+
+The isolated terminal's Experts log also reported `automated trading is enabled`. The test Service contains no order/trade calls and this log is not evidence that any order was placed. Disable Algo Trading in the isolated test terminal before leaving or reusing it; do not alter the original live terminal's setting.
+
+Acceptance proves the helper and its test harness round-trip for the specified vectors and benchmark schema only. It does **not** prove the production collector has been migrated, that every production schema has a test, or that the current active collector is safe to recompile. The live collector source and runtime remain unchanged.
+
 No active collector/runtime change, terminal restart, source rewrite, trading path or production `research.duckdb` is authorized here.
