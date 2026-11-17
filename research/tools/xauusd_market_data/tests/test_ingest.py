@@ -238,6 +238,89 @@ class IngestTests(unittest.TestCase):
         for path, original in original_files.items():
             self.assertEqual(path.read_bytes(), original, "source files must remain untouched")
 
+    def test_process_run_recovers_existing_chunk_with_verified_header_fingerprint(self) -> None:
+        from archive_catalogue import header_fingerprint
+
+        source_root = self.root / "mt5-common" / "JollaResearch" / "HFM"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "run-recovery"
+        manifest_headers = ["field", "value"]
+        manifest_rows = [
+            ["run_id", "run-recovery"],
+            ["account_mode", "LIVE"],
+            ["server", "HFMarketsKE-Live2"],
+            ["broker_company", "HFM Investments Ltd"],
+            ["account_currency", "KES"],
+            ["collector_version", "1.05"],
+            ["run_status", "STOPPED"],
+        ]
+        self.write_csv(run_dir / "manifest.csv", manifest_headers, manifest_rows)
+        source = run_dir / "manifest.csv"
+        source_bytes = source.read_bytes()
+        digest = ingest.sha256_file(source)
+        size = source.stat().st_size
+
+        archive_root = self.root / "archive"
+        relative = Path("manifest.csv")
+        archive_rel = ingest.relative_archive_path(
+            "LIVE", "HFMarketsKE-Live2", "run-recovery", relative, digest
+        )
+        archive_file = archive_root / archive_rel
+        archive_file.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(archive_file, "wb") as stream:
+            stream.write(source_bytes)
+
+        db = ingest.connect_database(archive_root / "index.sqlite3")
+        run_id = "LIVE|HFMarketsKE-Live2|run-recovery"
+        try:
+            db.execute(
+                """
+                INSERT INTO runs
+                (run_id, source_path, account_mode, server, broker_company,
+                 account_currency, collector_version, run_status,
+                 first_seen_utc, last_ingested_utc)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id, str(run_dir), "LIVE", "HFMarketsKE-Live2",
+                    "HFM Investments Ltd", "KES", "1.05", "STOPPED", "t", "t",
+                ),
+            )
+            db.execute(
+                """
+                INSERT INTO chunks
+                (run_id, relative_path, sha256, original_size, archive_path,
+                 row_count, validation_status, ingested_utc)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id, "manifest.csv", digest, size, str(archive_rel),
+                    len(manifest_rows), "valid", "t",
+                ),
+            )
+            db.commit()
+
+            archived, skipped, issues = ingest.process_run(
+                run_dir, archive_root, db, settle_seconds=0
+            )
+            self.assertEqual(archived, 0)
+            self.assertEqual(skipped, 1)
+            self.assertEqual(issues, 0)
+
+            row = db.execute(
+                "SELECT header_fingerprint FROM source_objects WHERE run_id=? AND relative_path=?",
+                (run_id, "manifest.csv"),
+            ).fetchone()
+            self.assertEqual(row[0], header_fingerprint(manifest_headers))
+            observation_count = db.execute(
+                "SELECT COUNT(*) FROM source_file_observations WHERE run_id=?",
+                (run_id,),
+            ).fetchone()[0]
+            self.assertEqual(observation_count, 1)
+        finally:
+            db.close()
+
+        self.assertEqual(source.read_bytes(), source_bytes)
+
     def test_tick_inspector_flags_unverified_and_partial_error_batches(self) -> None:
         path = self.root / "ticks_XAUUSD_20261116_0800.csv"
         self.write_csv(
