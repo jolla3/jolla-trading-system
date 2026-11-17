@@ -1498,17 +1498,11 @@ CSV schema inspection deliberately records a malformed over-wide row as a qualit
 
 The transaction behavior is important: SQLite metadata for a run is committed as a unit, while immutable gzip objects are published before that SQLite commit. On an exception, the database rolls back but already-published gzip bytes remain. This is an expected crash-recovery boundary, not permission to delete or overwrite those bytes.
 
-### Correction implementation pushed; host acceptance pending
+### First correction host-accepted; second retry defect identified
 
-Implementation is pushed at `569c4a8b202e6a051610cb99d54b0e772cb92a9d`:
+The canonical DictReader-row serialization and retry-recovery correction was host-accepted at `1c99aa1f86d01a2e1c36863565e23b27fcddfc39`: archive catalogue tests 43/43 and full research suite 216/216 passed on Python 3.14.4 / DuckDB 2.0.0, with exit code 0 and a clean worktree.
 
-- `archive_catalogue.py` now provides one canonical DictReader-row JSON helper. For rows without surplus values it preserves the historical JSON representation exactly; overflow cells are retained under a collision-safe named key.
-- All legacy and active symbol-spec/event fingerprints and stable event-occurrence fingerprints use the shared helper.
-- Optional event integers use defensive parsing; `inspect_csv` records invalid optional integer values as explicit issues.
-- Unreferenced-object discovery now runs after selected-run processing so verified matching objects can be adopted on retry before the remaining files are classified.
-- Regression tests cover historical fingerprint compatibility, over-wide event rows, invalid optional integers, complete raw-byte retention and adoption of a matching pre-existing gzip object.
-
-These changes have not yet been host-tested. A static source review does not substitute for the pinned-host focused and full test results.
+The subsequent LIVE-only retry passed the mixed-key fingerprinting path but raised `OverflowError: Python int too large to convert to SQLite INTEGER` while indexing a historical `events.csv` row. The next section records the exact cause and follow-up fix.
 
 ### Recovery and acceptance sequence
 
@@ -1519,5 +1513,38 @@ These changes have not yet been host-tested. A static source review does not sub
 5. Host-accept focused ingestor/catalogue tests and the complete research suite. Do not report host acceptance until the user supplies the pinned-host output.
 6. Re-run the scoped LIVE-only ingestion against the existing archive. Matching valid gzip objects must be adopted and registered; changed source files are separately observed as new immutable revisions.
 7. Verify SQLite integrity, LIVE-only run scope, source object/gzip hashes and quality findings. Only then run `snapshot_reconciliation.py` in default read-only mode against the ten published LIVE snapshots.
+
+## 16.8.13 Second LIVE archive retry failure — strict event integer parsing (2026-11-17)
+
+### Confirmed host evidence
+
+The retry on the host-accepted canonical-row correction failed in `insert_quality_events_from_bytes` with `OverflowError: Python int too large to convert to SQLite INTEGER`. The per-run SQLite transaction rolled back with zero catalogue rows; `PRAGMA integrity_check` remained `ok`, with zero foreign-key violations.
+
+Read-only audit of the partial archive and LIVE source found:
+- 119 gzip objects, all decompressible; zero corrupt objects, temporary files or symlinks.
+- SQLite catalogue tables still had zero runs, chunks, source objects, observations, heads or issue rows. Thus all 119 gzip objects were unregistered.
+- STOPPED run `20261116_125446_93500228`: `events.csv` header width 15, 20 data records, one over-wide record at CSV record/physical line 4 with 16 columns.
+- That over-wide record maps `20261116_125446_93500228` into the `batch_sequence` column. The RUNNING run had 104 records, all matching its 15-column header.
+
+### Root cause
+
+Python's `int()` parser accepts underscores between digit groups. It therefore interprets the run ID `20261116_125446_93500228` as a large integer. Binding that value to a SQLite INTEGER raises `OverflowError` because SQLite INTEGER is signed 64-bit. The CSV inspector used `int(value)` too, and its malformed-row early-continue prevented the malformed record from also receiving an invalid-integer issue.
+
+### Follow-up correction pushed; host acceptance pending
+
+The follow-up is pushed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`:
+- `optional_csv_int` now accepts strict ASCII decimal strings with an optional sign and enforces the SQLite signed 64-bit range. Underscored identifiers and overflow return `None`; no fabricated zero, clamping or truncation.
+- `inspect_csv` uses the same parser before the malformed-row early-continue. It records both the row-width defect and invalid optional integer.
+- Raw CSV bytes and canonical row fingerprints retain the original run ID and overflow cells. Only the optional numeric projection becomes SQL `NULL`.
+- Regression tests cover run-ID-like underscore strings, positive/negative overflow, exact signed-int64 bounds and event ingestion of the malformed pattern.
+
+The previous canonical-row correction is host-accepted; this strict integer follow-up is not yet host-tested. Do not retry ingestion until its focused and full test suites pass on the pinned host.
+
+### Recovery and acceptance sequence
+
+1. Sync `f00a1e4` and run focused archive catalogue and ingestor tests plus the full research suite.
+2. Retry the exact LIVE / HFMarketsKE-Live2 ingestion against the existing partial archive. Never delete/recreate it.
+3. Verify both expected runs, SQLite integrity, issue records, catalogue/source-object counts, and every referenced gzip hash/size. Any unregistered objects remaining must be explained; do not delete them.
+4. Only after the raw archive is reconciled, run snapshot reconciliation in default read-only mode against the ten published LIVE snapshots.
 
 No normalized fact loader or production `research.duckdb` is authorized by this recovery gate. The active MT5 collector/runtime, the Common Files source data and the broader product destination remain unchanged.
