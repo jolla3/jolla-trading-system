@@ -173,7 +173,7 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
                 unchanged.execute(
                     "SELECT COUNT(*) FROM source_objects WHERE header_fingerprint IS NULL"
                 ).fetchone()[0],
-                2,
+                nulls_before,
             )
         finally:
             unchanged.close()
