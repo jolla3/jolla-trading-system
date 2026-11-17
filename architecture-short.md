@@ -335,3 +335,18 @@ Full design and failure contract: architecture.md §16.8.14 and research/xauusd-
 - Do not create production `research.duckdb` until those gates pass. Do not modify the live collector/runtime or add order authority.
 
 Full evidence and recovery contract: PRD.md §17.16, architecture.md §16.8.15 and research/xauusd-market-data-collector-and-qwen-benchmark.md §11.15.
+
+## 18. LIVE XAUUSD tick-quality and collector CSV writer findings (2026-11-17)
+
+This supersedes the older open archive/snapshot statements in §§16–17 for the inspected archive state.
+
+- **Archive:** 271/271 gzip objects hash/size/CRC-verified; 10/10 published snapshots catalogued and verified; SQLite integrity OK, zero FK violations.
+- **Header metadata:** `source_objects.header_fingerprint` is 271 NULL / 0 populated. This is a registration omission; the tick adapter derives the value from archived headers. Implement new-object persistence and verified NULL-only backfill separately.
+- **Tick preflight:** 14/14 tick paths structurally verified as path-level `BASELINE` candidates, 285,797 records, no exceptions. No DuckDB facts or checkpoints were written.
+- **Sequence labels:** STOPPED 4,438/4,438 and RUNNING 281,359/281,359 have contiguous sequence labels with no duplicates. This does not prove upstream tick completeness.
+- **Quality:** STOPPED batch 1 returned/persisted 4,438 but carried CopyTicks 4403 (`ERR_HISTORY_TIMEOUT`) and paused. RUNNING batch 85775 persisted two rows but poll 85776 failed its expected one-occurrence cursor overlap and paused `UNVERIFIED`. Preserve both windows as degraded; do not synthesize or discard observations.
+- **Collector defect:** STOPPED `events.csv` record 4 is 16 fields against 15 headers. A comma in the unescaped event detail was written by `FileWrite()` on a comma-delimited `FILE_CSV` handle, shifting all later columns. The ingestion path quarantines the malformed row and NULLs its optional numeric projections; the raw bytes remain immutable.
+
+**Next:** complete the shared MQL5 CSV serializer contract; add an isolated MQL5 round-trip harness and verify its actual bytes with Python `csv.reader`; audit every dynamic-string `FileWrite()` call site. Only after test acceptance should production collector integration be reviewed. Do not modify/restart the active collector. Do not create production `research.duckdb`.
+
+Full details: PRD.md §17.17, architecture.md §16.8.16 and research/xauusd-market-data-collector-and-qwen-benchmark.md §11.16.
