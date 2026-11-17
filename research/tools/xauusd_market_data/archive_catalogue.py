@@ -23,6 +23,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -221,13 +222,34 @@ def canonical_csv_row_json(row: dict[Any, Any]) -> str:
 
 
 def optional_csv_int(value: Any) -> int | None:
-    """Parse an optional integer CSV field without aborting raw evidence ingestion."""
+    """Parse a strict decimal SQLite INTEGER without coercing identifiers or overflow.
+
+    Python's int() accepts underscore-separated digit groups, so values such as
+    collector run IDs can otherwise become enormous integers and raise
+    OverflowError when bound to SQLite. Preserve the original source text in the
+    immutable CSV/fingerprint and represent invalid optional values as SQL NULL.
+    """
     if value is None or value == "":
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
+
+    if isinstance(value, bool):
         return None
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        text = value.strip()
+        if not re.fullmatch(r"[+-]?[0-9]+", text, flags=re.ASCII):
+            return None
+        try:
+            parsed = int(text, 10)
+        except ValueError:
+            return None
+    else:
+        return None
+
+    if parsed < -(2**63) or parsed > (2**63 - 1):
+        return None
+    return parsed
 
 
 def source_object_id(run_id: str, relative_path: str, sha256: str) -> str:
