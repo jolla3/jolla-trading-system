@@ -1532,7 +1532,7 @@ Python's `int()` parser accepts underscores between digit groups. It therefore i
 
 ### Follow-up correction pushed; host acceptance pending
 
-The strict parser and regression tests were committed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`. A subsequent test-tree review removed a duplicate test method at `97a2381b2644e663b121246f65cbddc95b018212`; that is the latest branch tree. The code/test diff is:
+The strict parser and regression tests were committed at `f00a1e4cb6aee8dfa74e45fdd7be6343e00f7095`. A final semantic hardening at `a35db1aca6afbee8ea788341a27e6135e4916af6` ensures no optional integer fields are projected from any malformed event row. The latest implementation diff is:
 - `optional_csv_int` now accepts strict ASCII decimal strings with an optional sign and enforces the SQLite signed 64-bit range. Underscored identifiers and overflow return `None`; no fabricated zero, clamping or truncation.
 - `inspect_csv` uses the same parser before the malformed-row early-continue. It records both the row-width defect and invalid optional integer.
 - Raw CSV bytes and canonical row fingerprints retain the original run ID and overflow cells. A malformed event row has all three optional numeric projections set to SQL `NULL`; apparently numeric values from a misaligned row must not be reinterpreted. Explicit issue rows preserve the width and invalid-field findings.
