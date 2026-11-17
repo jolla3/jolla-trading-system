@@ -1313,10 +1313,10 @@ The existing serializer and ten-schema Common Files tests prove UTF-8/CRLF escap
 
 **What is overkill:** another string/byte-buffer optimization, reopening on every tick, changing flush cadence, changing any collector state machine, revising schemas, rewriting old files, or testing synthetic 20,000-row batches again. The observed workload and the lifecycle timing do not justify those changes.
 
-**Implementation sequence:** (1) add and test narrow signed-integer/boolean conversion helpers; (2) change only the shared append opener to `FILE_READ|FILE_WRITE|FILE_BIN|FILE_COMMON|FILE_SHARE_READ` and fail closed on a failed seek; (3) convert the ten headers and eleven data-row callsites while retaining explicit source formatting; (4) add the typed all-schema migration acceptance and static source-contract checks; (5) compile the collector copy and run only the isolated acceptance harness; (6) review the complete diff and evidence before any separate decision about production deployment. No active collector file, terminal attachment, restart or live path is part of this sequence.
+**Implementation sequence:** (1) add and test narrow signed-integer/boolean conversion helpers; (2) change only the shared append opener to `FILE_READ|FILE_WRITE|FILE_BIN|FILE_COMMON|FILE_SHARE_READ` and fail closed on a failed seek; (3) convert the ten headers and eleven data-row callsites while retaining explicit source formatting; (4) reuse the now-accepted typed all-schema parity fixture as a regression gate and complete the static source-contract checks; (5) compile the isolated collector copy and run collector-migration acceptance tests that exercise the converted production callsites; (6) review the complete diff and evidence before any separate decision about production deployment. No active collector file, terminal attachment, restart or live path is part of this sequence.
 
 
-#### Typed schema conversion acceptance harness staged (2026-11-17)
+#### Typed schema conversion acceptance (2026-11-17)
 
 Two test-only files have been added: \`research/tools/mt5/tests/CsvTypedSchemaParityAcceptanceService.mq5\` and \`research/tools/mt5/tests/verify_csv_typed_schema_parity_acceptance.py\`. The Service creates a dedicated Common Files test directory named \`jolla_csv_typed_schema_parity_20261117\`; it does not open the collector output path and performs no cleanup or delete operation itself.
 
