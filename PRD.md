@@ -1380,7 +1380,7 @@ All CSV call sites use the shared `OpenAppendCsv()`, which currently opens `FILE
 | `symbols.csv` | `reason`, `symbol`, broker description/path/currencies, enum strings | Broker-provided metadata may contain CSV-special characters |
 | `sessions.csv` | `symbol`, day enum string | Symbol and enum text |
 | `quote_snapshots.csv` | `symbol`, `clock_quality`, status/time strings | Symbol and status text |
-| `ticks_*.csv` | `symbol`, `g_run_id`, `clock_quality`, `boundary_status`, `copy_error` | Per-tick row; highest-volume path |
+| `ticks_*.csv` | `symbol`, `g_run_id`, `clock_quality`, `boundary_status` (`copy_error` is numeric) | Per-tick row; highest-volume path |
 | `bars_*.csv` | `symbol`, timeframe string | Dynamic instrument/timeframe identifiers |
 | `forming_bars.csv` | `symbol`, timeframe string, status | Dynamic identifiers and status |
 
