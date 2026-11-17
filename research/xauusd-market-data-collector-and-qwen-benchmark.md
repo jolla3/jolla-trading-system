@@ -845,7 +845,7 @@ The follow-up implementation and regression tests were committed at `f00a1e4cb6a
 - Shared optional integer parsing accepts strict ASCII decimal strings with optional sign and validates the SQLite signed-64-bit bounds.
 - Run IDs with underscores, non-decimal text and either overflow direction map to SQL `NULL`; never clamp, truncate or substitute zero.
 - `inspect_csv` uses this parser before malformed-row early-continue, so malformed width and invalid mapped numeric field are both explicit `ingest_issues`.
-- The original CSV bytes, excess cells and canonical row fingerprint remain preserved. Only the optional numeric projection is nullable.
+- The original CSV bytes, excess cells and canonical row fingerprint remain preserved. If the row is structurally malformed, all three optional numeric projections are SQL `NULL`; apparently numeric cells from a misaligned row are not reinterpreted.
 - Regression tests cover underscore identifiers, positive/negative overflow, both signed-int64 boundaries and a malformed event row with a run ID in the `batch_sequence` slot.
 
 The new code/test correction and documentation updates are pushed, but this latest correction is not yet host-accepted. Next: sync `f00a1e4`, run focused archive catalogue and ingestor tests and the full suite on the pinned host, then retry against the existing archive. Do not delete or recreate the database or any of the 119 gzip objects. After successful ingestion, verify all referenced objects and exact LIVE-only scope before the read-only snapshot reconciliation gate. No normalized facts or production `research.duckdb` are authorized here.
