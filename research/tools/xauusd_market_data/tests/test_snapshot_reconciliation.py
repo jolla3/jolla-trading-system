@@ -571,7 +571,7 @@ class SnapshotReconciliationTests(unittest.TestCase):
     def test_published_payload_changed_after_audit_is_not_applied(self) -> None:
         original = self.payload()
         path = self.write_published(original)
-        identity, _ = reconciliation._validate_identity(
+        identity = reconciliation._validate_identity(
             original,
             source_kind="published_json",
             source_path=path.name,
@@ -593,7 +593,7 @@ class SnapshotReconciliationTests(unittest.TestCase):
         self.assertEqual(self.row_count(), 0)
 
     def test_identity_metadata_does_not_retain_full_payload_bytes(self) -> None:
-        identity, _ = reconciliation._validate_identity(
+        identity = reconciliation._validate_identity(
             self.payload(),
             source_kind="published_json",
             source_path=f"{SNAPSHOT_ID}.json",
@@ -635,13 +635,12 @@ class SnapshotReconciliationTests(unittest.TestCase):
     def test_apply_reloads_and_revalidates_gzip_orphan_bytes(self) -> None:
         payload = self.payload()
         archive = self.archive_only(payload)
-        identity, error = reconciliation._validate_identity(
+        identity = reconciliation._validate_identity(
             payload,
             source_kind="snapshot_gzip_orphan",
             source_path=archive.relative_to(self.archive_root).as_posix(),
             validate_schema=self.validator,
         )
-        self.assertIsNone(error)
         archive.write_bytes(b"corrupt after audit")
 
         results = reconciliation._apply_identities(
