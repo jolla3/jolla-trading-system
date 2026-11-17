@@ -353,6 +353,6 @@ This supersedes the older open archive/snapshot statements in §§16–17 for th
 
 **Schema append acceptance:** the isolated Service compiled with 0 errors/0 warnings. Python verified all 10 production header schemas, 30 records, exact dynamic string values, close/reopen append, and byte-preservation of a 46-byte legacy CSV prefix before binary append. Final: `CSV_SCHEMA_APPEND_ROUNDTRIP=PASS`; no production collector files changed.
 
-**Next:** benchmark per-row binary, 100-row buffered binary, and legacy `FileWrite()` at 1/10/100/1,000/5,000/20,000 rows. Keep production collector unchanged until the performance and isolated integration gates pass. Do not modify/restart the active collector. Do not create production `research.duckdb`.
+**Benchmark artifacts drafted:** CsvWriterBufferBenchmarkService.mq5 and verify_csv_writer_buffer_benchmark.py compare per-row binary, 100-row chunked binary and legacy FileWrite() at 1/10/100/1,000/5,000/20,000 rows. They are not compiled or run yet. Keep production collector unchanged until the benchmark and isolated integration gates pass. Do not modify/restart the active collector. Do not create production research.duckdb.
 
 Full details: PRD.md §17.17, architecture.md §16.8.16 and research/xauusd-market-data-collector-and-qwen-benchmark.md §11.16.
