@@ -250,17 +250,52 @@ def _stream_gzip_payload(
     digest = hashlib.sha256()
     chunks: list[bytes] = []
     total = 0
+    fd: int | None = None
     try:
-        with gzip.open(archive_path, "rb") as stream:
-            while True:
-                block = stream.read(HASH_BLOCK_SIZE)
-                if not block:
-                    break
-                total += len(block)
-                if total > MAX_SNAPSHOT_BYTES:
-                    return None, f"DECOMPRESSED_SIZE_EXCEEDS_LIMIT:{MAX_SNAPSHOT_BYTES}"
-                digest.update(block)
-                chunks.append(block)
+        before_path = archive_path.stat(follow_symlinks=False)
+        if not stat.S_ISREG(before_path.st_mode):
+            return None, "ARCHIVE_NOT_REGULAR_FILE"
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(archive_path, flags)
+        raw = os.fdopen(fd, "rb")
+        fd = None
+        with raw:
+            before_fd = os.fstat(raw.fileno())
+            initial = (
+                before_path.st_dev, before_path.st_ino,
+                before_path.st_size, before_path.st_mtime_ns,
+            )
+            opened = (
+                before_fd.st_dev, before_fd.st_ino,
+                before_fd.st_size, before_fd.st_mtime_ns,
+            )
+            if initial != opened or not stat.S_ISREG(before_fd.st_mode):
+                return None, "ARCHIVE_CHANGED_BEFORE_READ"
+
+            with gzip.GzipFile(fileobj=raw, mode="rb") as stream:
+                while True:
+                    block = stream.read(HASH_BLOCK_SIZE)
+                    if not block:
+                        break
+                    total += len(block)
+                    if total > MAX_SNAPSHOT_BYTES:
+                        return None, f"DECOMPRESSED_SIZE_EXCEEDS_LIMIT:{MAX_SNAPSHOT_BYTES}"
+                    digest.update(block)
+                    chunks.append(block)
+
+            after_fd = os.fstat(raw.fileno())
+            after_path = archive_path.stat(follow_symlinks=False)
+            finished = (
+                after_fd.st_dev, after_fd.st_ino,
+                after_fd.st_size, after_fd.st_mtime_ns,
+            )
+            final_path = (
+                after_path.st_dev, after_path.st_ino,
+                after_path.st_size, after_path.st_mtime_ns,
+            )
+            if finished != opened or final_path != opened:
+                return None, "ARCHIVE_CHANGED_DURING_READ"
+
     except FileNotFoundError:
         return None, "ARCHIVE_MISSING"
     except PermissionError as exc:
@@ -268,7 +303,14 @@ def _stream_gzip_payload(
     except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
         return None, f"GZIP_CORRUPT:{exc}"
     except OSError as exc:
+        if getattr(exc, "errno", None) in {40,  # ELOOP: O_NOFOLLOW rejected a symlink.
+                                          13,  # EACCES
+                                          1}:  # EPERM
+            return None, f"ARCHIVE_UNAVAILABLE:{exc}"
         return None, f"ARCHIVE_IO_ERROR:{exc}"
+    finally:
+        if fd is not None:
+            os.close(fd)
 
     actual_sha = digest.hexdigest()
     if expected_size is not None and total != expected_size:
@@ -871,6 +913,7 @@ def _audit(
 
 def _apply_identities(
     archive_root: Path,
+    published_dir: Path,
     db_path: Path,
     identities: list[SnapshotIdentity],
 ) -> list[dict[str, Any]]:
@@ -879,6 +922,17 @@ def _apply_identities(
     try:
         for identity in identities:
             try:
+                if identity.source_kind == "published_json":
+                    current_payload = _read_stable_published_file(
+                        published_dir / identity.source_path
+                    )
+                    if (
+                        current_payload != identity.payload
+                        or publisher.sha256_bytes(current_payload) != identity.sha256
+                    ):
+                        raise ReconciliationError(
+                            "published snapshot changed after audit; refusing stale apply"
+                        )
                 connection.execute("BEGIN IMMEDIATE")
                 object_id = catalogue.archive_published_snapshot(
                     connection,
@@ -936,7 +990,9 @@ def reconcile_snapshot_catalogue(
                 return report
 
             report["mode"] = "APPLY"
-            apply_results = _apply_identities(archive_root, db_path, candidates)
+            apply_results = _apply_identities(
+                archive_root, published_dir, db_path, candidates
+            )
             final_report, _ = _audit(archive_root, published_dir, validate_schema)
             final_report["mode"] = "APPLY"
             final_report["apply_results"] = apply_results

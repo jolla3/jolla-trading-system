@@ -31,6 +31,7 @@ class SnapshotReconciliationTests(unittest.TestCase):
         self.db_path = self.archive_root / "index.sqlite3"
         db = catalogue.connect_catalogue(self.db_path)
         db.close()
+        self.validator = publisher.load_schema_validator(publisher.DEFAULT_SCHEMA_PATH)
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -431,6 +432,68 @@ class SnapshotReconciliationTests(unittest.TestCase):
 
         self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
         self.assertEqual(report["published_files"][0]["reason"], "SYMLINK_NOT_ALLOWED")
+        self.assertEqual(self.row_count(), 0)
+
+    def test_catalogue_only_valid_archive_is_schema_and_identity_verified(self) -> None:
+        payload = self.payload()
+        self.register(payload)
+
+        report = self.run_audit()
+
+        self.assertEqual(report["status"], "CLEAR")
+        self.assertEqual(
+            report["catalogued_objects_without_directory_identity"][0]["status"],
+            "CATALOGUED_ARCHIVE_ONLY_VERIFIED",
+        )
+
+    def test_one_blocked_identity_does_not_prevent_another_from_committing(self) -> None:
+        good_id = "XAUUSD_20261116_1200_good"
+        bad_id = "XAUUSD_20261116_1200_bad"
+        good_payload = self.payload(good_id)
+        bad_payload = self.payload(bad_id)
+        self.write_published(good_payload)
+        self.write_published(bad_payload)
+        self.archive_only(bad_payload)
+        bad_archive = self.archive_root / "snapshots" / "real" / "HFMarketsKE-Live2" / (
+            hashlib.sha256(bad_payload).hexdigest() + ".json.gz"
+        )
+        bad_archive.write_bytes(b"corrupt existing archive")
+
+        report = self.run_audit(apply=True)
+
+        self.assertEqual(report["status"], "ATTENTION_REQUIRED")
+        self.assertEqual(report["summary"]["apply_attempts"], 1)
+        self.assertEqual(report["summary"]["apply_succeeded"], 1)
+        self.assertEqual(self.row_count(), 1)
+        self.assertEqual(bad_archive.read_bytes(), b"corrupt existing archive")
+        db = self.connect()
+        try:
+            ids = {row[0] for row in db.execute("SELECT snapshot_id FROM snapshot_objects")}
+        finally:
+            db.close()
+        self.assertEqual(ids, {good_id})
+
+    def test_published_payload_changed_after_audit_is_not_applied(self) -> None:
+        original = self.payload()
+        path = self.write_published(original)
+        identity, _ = reconciliation._validate_identity(
+            original,
+            source_kind="published_json",
+            source_path=path.name,
+            validate_schema=self.validator,
+        )
+        changed = self.payload(bid=4000.02)
+        path.write_bytes(changed)
+
+        applied = reconciliation._apply_identities(
+            self.archive_root,
+            self.published_dir,
+            self.db_path,
+            [identity],
+        )
+
+        self.assertEqual(applied[0]["status"], "APPLY_BLOCKED")
+        self.assertIn("changed after audit", applied[0]["reason"])
         self.assertEqual(self.row_count(), 0)
 
 
