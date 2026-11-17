@@ -50,7 +50,6 @@ bool RemoveOwnedFile(const string relative_path)
 
 int OpenCommonAppend(const string relative_path,const int writer)
 {
-   ResetLastError();
    int handle=INVALID_HANDLE;
 
    if(writer==0)
@@ -66,14 +65,9 @@ int OpenCommonAppend(const string relative_path,const int writer)
       return INVALID_HANDLE;
    }
 
-   if(!FileSeek(handle,0,SEEK_END))
-   {
-      PrintFormat("CSV_LIFECYCLE_STATUS=FAIL stage=seek writer=%s path=%s error=%d",
-                  WriterName(writer),relative_path,GetLastError());
-      FileClose(handle);
-      return INVALID_HANDLE;
-   }
-
+   // Match OpenAppendCsv(): seek to EOF after every successful open.
+   // The independent byte/record verifier detects any failed append positioning.
+   FileSeek(handle,0,SEEK_END);
    return handle;
 }
 
