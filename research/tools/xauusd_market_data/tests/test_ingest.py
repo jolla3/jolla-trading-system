@@ -452,9 +452,12 @@ class IngestTests(unittest.TestCase):
             "--dry-run", "--settle-seconds", "0",
         ]
         output = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), \\
-             mock.patch.object(ingest, "stable_stat", side_effect=lambda path, _: path.stat()), \\
-             contextlib.redirect_stdout(output):
+        with mock.patch.object(sys, "argv", argv):
+            with mock.patch.object(
+                ingest, "stable_stat", side_effect=lambda path, _: path.stat()
+            ):
+                with contextlib.redirect_stdout(output):
+                    result = ingest.main()
             result = ingest.main()
 
         self.assertEqual(result, 0)
@@ -477,8 +480,9 @@ class IngestTests(unittest.TestCase):
         ]
         output = io.StringIO()
         errors = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), \\
-             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        with mock.patch.object(sys, "argv", argv):
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                result = ingest.main()
             result = ingest.main()
 
         self.assertEqual(result, 1)
