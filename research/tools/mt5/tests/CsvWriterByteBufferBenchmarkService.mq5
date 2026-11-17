@@ -8,6 +8,9 @@
 #define BUFFER_64K 65536
 #define BUFFER_256K 262144
 
+ulong g_elapsed_us[6][4][3];
+int g_file_write_calls[6][4][3];
+
 void FillBenchmarkRow(const int index,const int batch_size,string &tick[])
 {
    tick[0]="XAUUSD";
@@ -131,7 +134,7 @@ bool AppendRecordToByteBuffer(const int handle,const string &record,
    return true;
 }
 
-bool RunPerRowBinary(const int row_count,const int trial,const string &header[])
+bool RunPerRowBinary(const int row_count,const int row_index,const int trial,const string &header[])
 {
    string filename=StringFormat("jolla_csv_bytebuf_perf_per_row_%d.csv",row_count);
    if(!PrepareOutput(filename))
@@ -167,12 +170,13 @@ bool RunPerRowBinary(const int row_count,const int trial,const string &header[])
       return false;
    }
 
-   PrintFormat("CSV_BYTEBUF_RESULT rows=%d trial=%d writer=per_row_binary elapsed_us=%I64u bytes=%I64u filewritearray_calls=%d",
-               row_count,trial,elapsed,bytes,row_count);
+   g_elapsed_us[row_index][0][trial-1]=elapsed;
+   g_file_write_calls[row_index][0][trial-1]=row_count;
    return true;
 }
 
-bool RunByteBuffer(const int row_count,const int trial,const string stem,
+bool RunByteBuffer(const int row_count,const int row_index,const int trial,
+                   const int writer_index,const string stem,
                    const int buffer_capacity,const string &header[])
 {
    string filename=StringFormat("jolla_csv_bytebuf_perf_%s_%d.csv",stem,row_count);
@@ -231,12 +235,12 @@ bool RunByteBuffer(const int row_count,const int trial,const string stem,
       return false;
    }
 
-   PrintFormat("CSV_BYTEBUF_RESULT rows=%d trial=%d writer=%s buffer_bytes=%d elapsed_us=%I64u bytes=%I64u filewritearray_calls=%d",
-               row_count,trial,stem,buffer_capacity,elapsed,bytes,write_calls);
+   g_elapsed_us[row_index][writer_index][trial-1]=elapsed;
+   g_file_write_calls[row_index][writer_index][trial-1]=write_calls;
    return true;
 }
 
-bool RunLegacyCsv(const int row_count,const int trial,const string &header[])
+bool RunLegacyCsv(const int row_count,const int row_index,const int trial,const string &header[])
 {
    string filename=StringFormat("jolla_csv_bytebuf_perf_legacy_%d.csv",row_count);
    if(!PrepareOutput(filename))
@@ -273,12 +277,12 @@ bool RunLegacyCsv(const int row_count,const int trial,const string &header[])
       return false;
    }
 
-   PrintFormat("CSV_BYTEBUF_RESULT rows=%d trial=%d writer=legacy_filewrite elapsed_us=%I64u bytes=%I64u filewrite_calls=%d",
-               row_count,trial,elapsed,bytes,row_count);
+   g_elapsed_us[row_index][3][trial-1]=elapsed;
+   g_file_write_calls[row_index][3][trial-1]=row_count;
    return true;
 }
 
-bool RunWriterOrder(const int row_count,const int trial,
+bool RunWriterOrder(const int row_count,const int row_index,const int trial,
                     const string &header[])
 {
    // Rotate the leading writer across the three trials to reduce order bias.
@@ -290,19 +294,50 @@ bool RunWriterOrder(const int row_count,const int trial,
       bool ok=false;
 
       if(writer==0)
-         ok=RunPerRowBinary(row_count,trial,header);
+         ok=RunPerRowBinary(row_count,row_index,trial,header);
       else if(writer==1)
-         ok=RunByteBuffer(row_count,trial,"buffer_64k",BUFFER_64K,header);
+         ok=RunByteBuffer(row_count,row_index,trial,1,"buffer_64k",BUFFER_64K,header);
       else if(writer==2)
-         ok=RunByteBuffer(row_count,trial,"buffer_256k",BUFFER_256K,header);
+         ok=RunByteBuffer(row_count,row_index,trial,2,"buffer_256k",BUFFER_256K,header);
       else
-         ok=RunLegacyCsv(row_count,trial,header);
+         ok=RunLegacyCsv(row_count,row_index,trial,header);
 
       if(!ok)
          return false;
    }
 
    return true;
+}
+
+ulong Median3(const ulong first,const ulong second,const ulong third)
+{
+   ulong a=first;
+   ulong b=second;
+   ulong c=third;
+   ulong temp;
+
+   if(a>b) { temp=a; a=b; b=temp; }
+   if(b>c) { temp=b; b=c; c=temp; }
+   if(a>b) { temp=a; a=b; b=temp; }
+   return b;
+}
+
+void PrintBenchmarkSummary(const int row_count,const int row_index)
+{
+   PrintFormat("CSV_BYTEBUF_RESULT rows=%d trials=3 per_row_us=%I64u/%I64u/%I64u median_us=%I64u calls=%d buffer_64k_us=%I64u/%I64u/%I64u median_us=%I64u calls=%d buffer_256k_us=%I64u/%I64u/%I64u median_us=%I64u calls=%d legacy_us=%I64u/%I64u/%I64u median_us=%I64u calls=%d",
+      row_count,
+      g_elapsed_us[row_index][0][0],g_elapsed_us[row_index][0][1],g_elapsed_us[row_index][0][2],
+      Median3(g_elapsed_us[row_index][0][0],g_elapsed_us[row_index][0][1],g_elapsed_us[row_index][0][2]),
+      g_file_write_calls[row_index][0][2],
+      g_elapsed_us[row_index][1][0],g_elapsed_us[row_index][1][1],g_elapsed_us[row_index][1][2],
+      Median3(g_elapsed_us[row_index][1][0],g_elapsed_us[row_index][1][1],g_elapsed_us[row_index][1][2]),
+      g_file_write_calls[row_index][1][2],
+      g_elapsed_us[row_index][2][0],g_elapsed_us[row_index][2][1],g_elapsed_us[row_index][2][2],
+      Median3(g_elapsed_us[row_index][2][0],g_elapsed_us[row_index][2][1],g_elapsed_us[row_index][2][2]),
+      g_file_write_calls[row_index][2][2],
+      g_elapsed_us[row_index][3][0],g_elapsed_us[row_index][3][1],g_elapsed_us[row_index][3][2],
+      Median3(g_elapsed_us[row_index][3][0],g_elapsed_us[row_index][3][1],g_elapsed_us[row_index][3][2]),
+      g_file_write_calls[row_index][3][2]);
 }
 
 void OnStart()
@@ -327,7 +362,10 @@ void OnStart()
    for(int i=0;i<ArraySize(row_counts) && ok;i++)
    {
       for(int trial=1;trial<=TRIAL_COUNT && ok;trial++)
-         ok=RunWriterOrder(row_counts[i],trial,header);
+         ok=RunWriterOrder(row_counts[i],i,trial,header);
+
+      if(ok)
+         PrintBenchmarkSummary(row_counts[i],i);
    }
 
    if(ok)
