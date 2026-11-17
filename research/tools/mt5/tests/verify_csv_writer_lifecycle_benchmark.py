@@ -92,6 +92,78 @@ def expected_other_names() -> set[str]:
     return names
 
 
+def expected_tick_row(index: int, rows_per_batch: int) -> list[str]:
+    batch_sequence = (index - 1) // rows_per_batch + 1
+    tick_second = (index - 1) // 1000
+    tick_millisecond = (index - 1) % 1000
+    receive_second = tick_second + 1
+    base_tick_msc = 1_794_906_000_000
+    return [
+        "XAUUSD",
+        "CSV_LIFECYCLE_TEST",
+        str(batch_sequence),
+        str(index),
+        f"2026.11.17 12:00:{tick_second:02d}",
+        str(base_tick_msc + index),
+        f"2026.11.17 12:00:{receive_second:02d}",
+        f"2026.11.17 12:00:{receive_second:02d}",
+        f"2026.11.17 09:00:{receive_second:02d}",
+        f"2026.11.17 12:00:{receive_second:02d}",
+        "10800",
+        "0",
+        "calculated_only",
+        str(1000 - tick_millisecond),
+        "1030",
+        "3856.17",
+        "3856.58",
+        "0.00",
+        "0",
+        "0.00000000",
+        "VERIFIED",
+        "0",
+        str(rows_per_batch),
+        str(rows_per_batch),
+        "false",
+    ]
+
+
+def expected_poll_row(index: int) -> list[str]:
+    base_tick_msc = 1_794_906_000_000
+    cursor = base_tick_msc + index
+    monotonic = 1_000_000 + index * 10
+    return [
+        "CSV_LIFECYCLE_TEST",
+        str(index),
+        "XAUUSD",
+        str(index),
+        str(cursor),
+        "20000",
+        "true",
+        str(cursor),
+        "1",
+        "2026.11.17 12:00:05",
+        "2026.11.17 12:00:05",
+        "2026.11.17 09:00:05",
+        "2026.11.17 09:00:05",
+        str(monotonic),
+        str(monotonic + 5),
+        "5",
+        "1",
+        "0",
+        "OK",
+        "VERIFIED",
+        "false",
+        str(cursor + 1),
+        "1",
+        "1",
+        "OK",
+    ]
+
+
+def expected_first_file_row() -> list[str]:
+    return expected_tick_row(1, 1)
+
+
 def validate_tick_file(path: Path, rows_per_batch: int) -> tuple[bytes, int]:
     raw, records = read_csv(path, TICK_HEADER)
     expected_data_rows = BATCH_REPEATS * rows_per_batch
@@ -102,19 +174,7 @@ def validate_tick_file(path: Path, rows_per_batch: int) -> tuple[bytes, int]:
         )
 
     for index, row in enumerate(records[1:], start=1):
-        batch_sequence = (index - 1) // rows_per_batch + 1
-        expected_tick_sequence = index
-        if (
-            row[0] != "XAUUSD"
-            or row[1] != "CSV_LIFECYCLE_TEST"
-            or row[2] != str(batch_sequence)
-            or row[3] != str(expected_tick_sequence)
-            or row[20] != "VERIFIED"
-            or row[21] != "0"
-            or row[22] != str(rows_per_batch)
-            or row[23] != str(rows_per_batch)
-            or row[24] != "false"
-        ):
+        if row != expected_tick_row(index, rows_per_batch):
             fail(f"tick_value_mismatch path={path.name} row={index}")
     return raw, len(records)
 
@@ -125,24 +185,7 @@ def validate_poll_file(path: Path) -> tuple[bytes, int]:
         fail(f"poll_record_count path={path.name} expected={POLL_APPENDS + 1} actual={len(records)}")
 
     for index, row in enumerate(records[1:], start=1):
-        if (
-            row[0] != "CSV_LIFECYCLE_TEST"
-            or row[1] != str(index)
-            or row[2] != "XAUUSD"
-            or row[3] != str(index)
-            or row[6] != "true"
-            or row[7] != row[4]
-            or row[8] != "1"
-            or row[16] != "1"
-            or row[17] != "0"
-            or row[18] != "OK"
-            or row[19] != "VERIFIED"
-            or row[20] != "false"
-            or row[21] != str(int(row[7]) + 1)
-            or row[22] != "1"
-            or row[23] != "1"
-            or row[24] != "OK"
-        ):
+        if row != expected_poll_row(index):
             fail(f"poll_value_mismatch path={path.name} row={index}")
     return raw, len(records)
 
@@ -219,17 +262,7 @@ def main() -> int:
         if binary_raw != legacy_raw:
             fail(f"first_file_byte_parity_mismatch trial={trial}")
         row = binary_records[1]
-        if (
-            row[0] != "XAUUSD"
-            or row[1] != "CSV_LIFECYCLE_TEST"
-            or row[2] != "1"
-            or row[3] != "1"
-            or row[20] != "VERIFIED"
-            or row[21] != "0"
-            or row[22] != "1"
-            or row[23] != "1"
-            or row[24] != "false"
-        ):
+        if row != expected_first_file_row():
             fail(f"first_file_value_mismatch trial={trial}")
         parity_pairs += 1
         logical_records += len(binary_records) + len(legacy_records)
