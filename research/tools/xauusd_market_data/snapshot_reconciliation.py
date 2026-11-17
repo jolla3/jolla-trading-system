@@ -173,7 +173,8 @@ def _open_catalogue_for_apply(db_path: Path) -> sqlite3.Connection:
     connection: sqlite3.Connection | None = None
     try:
         connection = sqlite3.connect(
-            db_path,
+            db_path.as_uri() + "?mode=rw",
+            uri=True,
             timeout=5.0,
             isolation_level=None,
         )
@@ -408,7 +409,7 @@ def _scan_snapshot_gzip_orphans(
         return identities, findings
 
     for path in sorted(directory.iterdir(), key=lambda item: item.name):
-        if not path.name.endswith(".json.gz"):
+        if path.suffix != ".gz":
             continue
         try:
             relative_path = path.relative_to(archive_root).as_posix()
@@ -735,6 +736,15 @@ def _audit(
     for row in rows:
         if row.snapshot_id in candidate_ids:
             continue
+        if len(rows_by_id.get(row.snapshot_id, [])) > 1:
+            catalogued_rows.append({
+                "snapshot_id": row.snapshot_id,
+                "catalogue_object_id": row.snapshot_object_id,
+                "status": "CATALOGUE_IDENTITY_CONFLICT",
+                "reason": "MULTIPLE_CATALOGUE_ROWS_FOR_SNAPSHOT_ID",
+                "catalogue_rows": len(rows_by_id[row.snapshot_id]),
+            })
+            continue
         if row.account_mode != EXPECTED_ACCOUNT_MODE or row.server != EXPECTED_SERVER:
             catalogued_rows.append({
                 "snapshot_id": row.snapshot_id,
@@ -851,7 +861,7 @@ def _audit(
                     (item.broker_server_capture_time for item in all_identities),
                     default=None,
                 ),
-                "validated_snapshot_count": len(all_identities),
+                "validated_snapshot_count": len(identities_by_id),
                 "note": "Observed broker-server timestamp strings; no UTC conversion or coverage-gap claim is implied.",
             },
         },

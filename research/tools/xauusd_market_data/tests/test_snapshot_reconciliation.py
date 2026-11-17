@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 import sqlite3
@@ -32,7 +31,6 @@ class SnapshotReconciliationTests(unittest.TestCase):
         self.db_path = self.archive_root / "index.sqlite3"
         db = catalogue.connect_catalogue(self.db_path)
         db.close()
-        self.validator = publisher.load_schema_validator(publisher.DEFAULT_SCHEMA_PATH)
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -358,6 +356,82 @@ class SnapshotReconciliationTests(unittest.TestCase):
                 self.run_audit()
         finally:
             lock.__exit__(None, None, None)
+
+    def test_catalogue_only_duplicate_snapshot_ids_are_conflicts(self) -> None:
+        first = self.payload(bid=4000.0)
+        second = self.payload(bid=4000.01)
+        first_id = publisher._decode_json(first, "first")["snapshot_id"]
+        first_digest = hashlib.sha256(first).hexdigest()
+        second_digest = hashlib.sha256(second).hexdigest()
+        first_path = Path("snapshots/real/HFMarketsKE-Live2") / f"{first_digest}.json.gz"
+        second_path = Path("snapshots/real/HFMarketsKE-Live2") / f"{second_digest}.json.gz"
+        catalogue.publish_immutable_gzip(
+            self.archive_root, first_path, first, expected_sha256=first_digest
+        )
+        catalogue.publish_immutable_gzip(
+            self.archive_root, second_path, second, expected_sha256=second_digest
+        )
+        db = self.connect()
+        try:
+            for payload, digest, path in (
+                (first, first_digest, first_path),
+                (second, second_digest, second_path),
+            ):
+                db.execute(
+                    """
+                    INSERT INTO snapshot_objects
+                    (snapshot_object_id, snapshot_id, run_id, account_mode, server, sha256,
+                     original_size, archive_path, schema_version, published_utc)
+                    VALUES (?, ?, NULL, 'real', 'HFMarketsKE-Live2', ?, ?, ?, ?, '2026-11-17T00:00:00Z')
+                    """,
+                    (
+                        reconciliation._expected_object_id(first_id, digest),
+                        first_id, digest, len(payload), path.as_posix(), publisher.SCHEMA_VERSION,
+                    ),
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        report = self.run_audit()
+
+        records = report["catalogued_objects_without_directory_identity"]
+        self.assertEqual(len(records), 2)
+        self.assertTrue(all(item["status"] == "CATALOGUE_IDENTITY_CONFLICT" for item in records))
+        self.assertEqual(report["status"], "ATTENTION_REQUIRED")
+
+    def test_apply_never_creates_missing_database(self) -> None:
+        path = self.archive_root / "index.sqlite3"
+        path.unlink()
+
+        with self.assertRaises(reconciliation.ReconciliationError):
+            reconciliation._open_catalogue_for_apply(path)
+
+        self.assertFalse(path.exists())
+
+    def test_symlinked_canonical_archive_directory_requires_attention(self) -> None:
+        outside = self.root / "outside-snapshots"
+        outside.mkdir()
+        canonical_parent = self.archive_root / "snapshots" / "real"
+        canonical_parent.mkdir(parents=True)
+        (canonical_parent / "HFMarketsKE-Live2").symlink_to(outside, target_is_directory=True)
+
+        report = self.run_audit()
+
+        statuses = [item["status"] for item in report["snapshot_gzip_orphans"]]
+        self.assertIn("SNAPSHOT_ARCHIVE_DIRECTORY_UNAVAILABLE", statuses)
+        self.assertEqual(report["status"], "ATTENTION_REQUIRED")
+
+    def test_published_snapshot_symlink_is_never_followed(self) -> None:
+        outside = self.root / "outside.json"
+        outside.write_bytes(self.payload())
+        (self.published_dir / f"{SNAPSHOT_ID}.json").symlink_to(outside)
+
+        report = self.run_audit()
+
+        self.assertEqual(report["published_files"][0]["status"], "INVALID_PUBLISHED_JSON")
+        self.assertEqual(report["published_files"][0]["reason"], "SYMLINK_NOT_ALLOWED")
+        self.assertEqual(self.row_count(), 0)
 
 
 if __name__ == "__main__":
