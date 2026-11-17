@@ -143,6 +143,101 @@ class ArchiveCatalogueTests(unittest.TestCase):
         self.assertEqual(count, 1)
         db.close()
 
+    def test_commit_source_observation_persists_header_fingerprint(self) -> None:
+        db = self._connect()
+        headers = ["field", "value"]
+        fingerprint = ac.header_fingerprint(headers)
+        plan = ac.plan_source_observation(
+            db, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="a" * 64, observed_size=100,
+        )
+        soid = ac.commit_source_observation(
+            db, plan, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="a" * 64, observed_size=100,
+            archive_path="manifest.csv.gz", header_fp=fingerprint,
+        )
+        stored = db.execute(
+            "SELECT header_fingerprint FROM source_objects WHERE source_object_id=?",
+            (soid,),
+        ).fetchone()[0]
+        self.assertEqual(stored, fingerprint)
+        db.close()
+
+    def test_unchanged_observation_backfills_null_without_new_observation(self) -> None:
+        db = self._connect()
+        plan1 = ac.plan_source_observation(
+            db, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="b" * 64, observed_size=100,
+        )
+        soid = ac.commit_source_observation(
+            db, plan1, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="b" * 64, observed_size=100,
+            archive_path="manifest.csv.gz",
+        )
+        before_count = db.execute(
+            "SELECT COUNT(*) FROM source_file_observations"
+        ).fetchone()[0]
+        before_generation = ac.load_head(db, "r1", "manifest.csv")["observation_count"]
+
+        plan2 = ac.plan_source_observation(
+            db, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="b" * 64, observed_size=100,
+        )
+        self.assertEqual(plan2.relationship, ac.RELATIONSHIP_UNCHANGED)
+        fingerprint = ac.header_fingerprint(["field", "value"])
+        same_id = ac.commit_source_observation(
+            db, plan2, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="b" * 64, observed_size=100,
+            archive_path="manifest.csv.gz", header_fp=fingerprint,
+        )
+        self.assertEqual(same_id, soid)
+        self.assertEqual(
+            db.execute(
+                "SELECT header_fingerprint FROM source_objects WHERE source_object_id=?",
+                (soid,),
+            ).fetchone()[0],
+            fingerprint,
+        )
+        self.assertEqual(
+            db.execute("SELECT COUNT(*) FROM source_file_observations").fetchone()[0],
+            before_count,
+        )
+        self.assertEqual(
+            ac.load_head(db, "r1", "manifest.csv")["observation_count"],
+            before_generation,
+        )
+        db.close()
+
+    def test_conflicting_non_null_header_fingerprint_is_not_overwritten(self) -> None:
+        db = self._connect()
+        first = ac.header_fingerprint(["field", "value"])
+        conflict = ac.header_fingerprint(["field", "other"])
+        plan1 = ac.plan_source_observation(
+            db, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="c" * 64, observed_size=100,
+        )
+        soid = ac.commit_source_observation(
+            db, plan1, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="c" * 64, observed_size=100,
+            archive_path="manifest.csv.gz", header_fp=first,
+        )
+        plan2 = ac.plan_source_observation(
+            db, run_id="r1", relative_path="manifest.csv",
+            observed_sha256="c" * 64, observed_size=100,
+        )
+        with self.assertRaises(ac.ArchiveObjectConflict):
+            ac.commit_source_observation(
+                db, plan2, run_id="r1", relative_path="manifest.csv",
+                observed_sha256="c" * 64, observed_size=100,
+                archive_path="manifest.csv.gz", header_fp=conflict,
+            )
+        stored = db.execute(
+            "SELECT header_fingerprint FROM source_objects WHERE source_object_id=?",
+            (soid,),
+        ).fetchone()[0]
+        self.assertEqual(stored, first)
+        db.close()
+
     def test_a_b_a_reversion(self) -> None:
         db = self._connect()
         for sha, size in [("A", 10), ("B", 20), ("A", 10)]:
