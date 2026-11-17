@@ -1239,6 +1239,9 @@ bool WriteCompletedBars(const int bar_index)
    if(copied>=InpBarRecoveryCount && written==InpBarRecoveryCount)
       AppendEvent("BAR_RECOVERY_LIMIT_REACHED",symbol+"_"+TimeframeName(timeframe),
                   "Recovery buffer filled; older missing bars may remain");
+   if(written>0)
+      PrintFormat("BAR_UPDATE symbol=%s timeframe=%s copied=%d newly_written=%d synchronized=true",
+                  symbol,TimeframeName(timeframe),copied,written);
    return true;
 }
 
