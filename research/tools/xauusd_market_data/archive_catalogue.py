@@ -704,6 +704,59 @@ def plan_source_observation(
     )
 
 
+def persist_source_object_header_fingerprint(
+    db: sqlite3.Connection,
+    source_object_id_value: str,
+    fingerprint: str,
+) -> bool:
+    """Populate a NULL header fingerprint or verify an existing value.
+
+    Returns True only when this call changed NULL to the supplied fingerprint.
+    The caller is responsible for deriving the value from exact archived bytes
+    after archive hash/size/CRC verification.
+    """
+    if not re.fullmatch(r"[0-9a-f]{64}", fingerprint, flags=re.ASCII):
+        raise ValueError("header fingerprint must be a lowercase SHA-256 hex digest")
+
+    row = db.execute(
+        "SELECT header_fingerprint FROM source_objects WHERE source_object_id=?",
+        (source_object_id_value,),
+    ).fetchone()
+    if row is None:
+        raise ArchiveObjectConflict(
+            f"source object missing during header fingerprint update: {source_object_id_value}"
+        )
+
+    stored = row[0]
+    if stored is None:
+        cursor = db.execute(
+            """
+            UPDATE source_objects
+            SET header_fingerprint=?
+            WHERE source_object_id=? AND header_fingerprint IS NULL
+            """,
+            (fingerprint, source_object_id_value),
+        )
+        if cursor.rowcount == 1:
+            return True
+        row = db.execute(
+            "SELECT header_fingerprint FROM source_objects WHERE source_object_id=?",
+            (source_object_id_value,),
+        ).fetchone()
+        if row is None:
+            raise ArchiveObjectConflict(
+                f"source object disappeared during header fingerprint update: {source_object_id_value}"
+            )
+        stored = row[0]
+
+    if stored != fingerprint:
+        raise ArchiveObjectConflict(
+            f"header fingerprint conflict for source object {source_object_id_value}: "
+            f"stored={stored!r} computed={fingerprint!r}"
+        )
+    return False
+
+
 def commit_source_observation(
     db: sqlite3.Connection,
     plan: ObservationPlan,
@@ -722,6 +775,10 @@ def commit_source_observation(
     now = utc_now()
     soid = plan.source_object_id or source_object_id(run_id, relative_path, observed_sha256)
     if plan.relationship == RELATIONSHIP_UNCHANGED:
+        # Metadata-only reconciliation is permitted for unchanged bytes. The
+        # caller must derive header_fp from the exact hash/size-verified archive.
+        if header_fp is not None:
+            persist_source_object_header_fingerprint(db, soid, header_fp)
         return soid
 
     db.execute(
@@ -736,6 +793,10 @@ def commit_source_observation(
             content_type, header_fp, record_count, now,
         ),
     )
+    # INSERT OR IGNORE does not fill a NULL metadata field on an existing row.
+    # Enforce NULL-only backfill and refuse a conflicting non-NULL fingerprint.
+    if header_fp is not None:
+        persist_source_object_header_fingerprint(db, soid, header_fp)
     db.execute(
         """
         INSERT INTO source_file_observations
@@ -860,6 +921,72 @@ def verify_archived_gzip(
     if sha256_bytes(data) != expected_sha256:
         findings.append("HASH_MISMATCH")
     return findings
+
+
+def read_verified_archived_csv(
+    archive_root: Path,
+    archive_path: str | Path,
+    expected_sha256: str,
+    expected_size: int,
+) -> tuple[bytes, str]:
+    """Read an immutable CSV gzip and return (bytes, exact-header fingerprint).
+
+    The gzip stream is consumed through EOF, exercising CRC/trailer validation.
+    Only after both decompressed size and SHA-256 match the catalogue identity
+    is the first logical CSV record decoded and fingerprinted.
+    """
+    import csv
+    import io
+
+    try:
+        path = safe_join(archive_root, *Path(archive_path).parts)
+    except ArchivePathError as exc:
+        raise ArchiveObjectConflict(f"archive path rejected: {archive_path}: {exc}") from exc
+    if not path.is_file():
+        raise ArchiveObjectConflict(f"archive object is missing: {archive_path}")
+
+    try:
+        with gzip.open(path, "rb") as stream:
+            data = stream.read()
+    except (OSError, EOFError) as exc:
+        raise ArchiveObjectConflict(f"archive gzip is corrupt: {archive_path}: {exc}") from exc
+
+    actual_size = len(data)
+    actual_sha256 = sha256_bytes(data)
+    if actual_size != expected_size or actual_sha256 != expected_sha256:
+        raise ArchiveObjectConflict(
+            f"archive identity mismatch for {archive_path}: "
+            f"size={actual_size}/{expected_size} sha256={actual_sha256}/{expected_sha256}"
+        )
+
+    try:
+        text = data.decode("utf-8-sig", errors="strict")
+        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+        headers = next(reader, None)
+    except (UnicodeDecodeError, csv.Error) as exc:
+        raise ArchiveObjectConflict(
+            f"archive CSV header is invalid for {archive_path}: {exc}"
+        ) from exc
+
+    if not headers or any(not field for field in headers) or len(headers) != len(set(headers)):
+        raise ArchiveObjectConflict(
+            f"archive CSV header is empty, contains blank fields or duplicate names: {archive_path}"
+        )
+
+    return data, header_fingerprint(headers)
+
+
+def verified_archived_csv_header_fingerprint(
+    archive_root: Path,
+    archive_path: str | Path,
+    expected_sha256: str,
+    expected_size: int,
+) -> str:
+    """Verify one immutable CSV gzip and return its exact header fingerprint."""
+    _data, fingerprint = read_verified_archived_csv(
+        archive_root, archive_path, expected_sha256, expected_size
+    )
+    return fingerprint
 
 
 def insert_event_occurrences_from_bytes(
