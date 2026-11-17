@@ -1082,3 +1082,31 @@ The strict parser and regression tests were committed at `f00a1e4cb6aee8dfa74e45
 #### Scope remains unchanged
 
 This repair is limited to the raw CSV archive and SQLite catalogue. It does not normalize tick facts, create `research.duckdb`, alter source CSVs, stop/reconfigure the MT5 collector, or enable any trading/execution behavior. The longer-term Gold-first research and portfolio-aware AI trading destination remains the product goal; this incident does not replace or narrow that destination.
+
+
+
+### 17.14 LIVE archive progress and normalized-research gate — 2026-11-17
+
+This section supersedes the earlier statements in §§17.12–17.13 that the SQLite catalogue was empty and that 119 gzip objects were unregistered. Those statements remain accurate historical incident records, not the current archive state.
+
+**Current implementation identity:** branch `work/xauusd-snapshot-exporter-20261116`, commit `b50a9e943642a9ff0272dc4852da3de6989e3aec`. The latest code includes strict ASCII-decimal/int64 parsing and fail-closed event projection: when an event row has surplus or missing cells, `batch_sequence`, `interval_start_msc` and `interval_end_msc` are all SQL NULL while the original CSV bytes and row fingerprint remain preserved. Host acceptance of this exact HEAD has not yet been evidenced in the conversation; do not label its tests accepted until the pinned-host result is recorded.
+
+**Latest scoped LIVE ingestion evidence supplied by the operator:** exact selectors LIVE / HFMarketsKE-Live2; two runs selected. The ingestor reported `archived=5`, `skipped_or_unstable=264`, `validation_issues=12`, exit code 1. The five newly archived objects are append-only revisions of H1/H4/M15/M1/M5 bar files in the running run. The skipped count includes already-catalogued unchanged files as well as unstable files; it must not be read as 264 unstable files. The source was changing during inspection, so observed M1 sizes differed between successive read-only checks.
+
+After that attempt, read-only SQLite checks reported `PRAGMA integrity_check=ok`, zero foreign-key violations, 2 run rows, 271 source_objects, 271 source_file_observations, 266 source_path_heads, 12 ingest_issues, 5 run_quality_issues and zero archive_integrity_findings. This confirms a populated, structurally healthy catalogue, not full gzip-object verification or complete source coverage. The 12 ingest issue rows include duplicate representations of underlying event/poll/batch findings; they are not 12 independent market-data failures. The distinct source findings include one malformed over-wide STOPPED-run events row, CopyTicks API error 4403 with a degraded/paused poll, and an UNVERIFIED batch/poll paused in the RUNNING run.
+
+A separate read-only revision classification found 261 catalogued source files unchanged and five APPEND_ONLY bar-file revisions. It also found three previously uncatalogued files: `quote_snapshots.csv` was stable during that check (3,895,640 bytes); `clock_samples.csv` and `forming_bars.csv` were changing during the settle window. This classification was point-in-time only. It does not make the three files admitted or prove later stability.
+
+**What this evidence establishes:** the previous all-or-nothing rollback state is superseded; the catalogue now contains two run identities and 271 immutable source-object records. SQLite integrity and foreign-key checks passed. The latest five bar revisions were observed as append-only in the read-only classification.
+
+**What it does not establish:** host acceptance of the exact latest code; complete SHA-256/decompressed-size/CRC verification of every referenced gzip; complete source-path coverage; snapshot JSON catalogue coverage; admission of any source path into DuckDB; a normalized fact table; or a production `research.duckdb`. No normalized facts have been accepted.
+
+**Next gates, in order:**
+1. Run the focused archive-catalogue tests, focused ingestor tests and full research suite on the pinned host at the exact branch HEAD. Record actual counts, exit code, interpreter/dependency versions and clean-worktree status. Do not infer acceptance from an earlier commit.
+2. Perform one read-only full audit of all 271 referenced gzip objects against catalogue SHA-256 and original byte size, streaming to EOF and checking gzip CRC. Reconcile every failure; preserve all objects. Do not rerun ingestion merely to make counters look tidy.
+3. Reconcile the three uncatalogued source paths against fresh stable observations. Do not archive a changing file. Preserve the current observed facts and record later observations as new evidence.
+4. Run the snapshot reconciliation tool in default read-only mode against the exact published LIVE directory and existing catalogue. Review all findings before any explicit apply.
+5. Close exporter/collector coexistence and source-record-number semantics, including gzip/ordinality cost, before authorizing normalized fact loading.
+6. Only then update the typed normalized-store design and implement a disposable-fixture normalizer. Production database creation remains a separate approval gate.
+
+The active source remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is not research input. XAUUSD247/Gold247 is excluded entirely from this active research path. The active MT5 collector/runtime must not be stopped, restarted, reconfigured or patched as part of these gates.
