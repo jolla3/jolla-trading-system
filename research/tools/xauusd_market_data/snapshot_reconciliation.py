@@ -819,7 +819,7 @@ def _audit(
             archive_status, detail, verified_identity = _verify_catalogue_row_archive(
                 archive_root, row, validate_schema
             )
-            if verified_identity is not None:
+            if archive_status == "ARCHIVE_VERIFIED" and verified_identity is not None:
                 catalogue_only_capture_times.append(
                     verified_identity.broker_server_capture_time
                 )
