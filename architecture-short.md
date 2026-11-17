@@ -290,3 +290,17 @@ The adapter/state boundary remains host-accepted at `8006f6f`. Snapshot reconcil
 ### Raw LIVE archive bootstrap status — 2026-11-17
 
 The exact-scope CLI and dry run are host-accepted: two LIVE / HFMarketsKE-Live2 runs, 266 stable CSVs, 3 unstable CSVs, no selected-scope errors. Two actual archive attempts failed before SQLite catalogue rows committed: first on mixed `None`/string keys from an over-wide event row; second because Python `int()` accepted a run ID containing underscores and SQLite rejected the resulting out-of-range integer. The canonical-row recovery correction passed 43 archive tests and 216 full research tests at `1c99aa1`. A stricter decimal/int64 parser and regression coverage are committed at `f00a1e4`; duplicate test-definition cleanup is at `97a2381`. Latest host tests are pending. Read-only audit found 119 decompressible but unregistered gzip objects, with zero corrupt objects; SQLite integrity is `ok` but the catalogue remains empty. Preserve the partial archive. No normalized DuckDB loader is authorized.
+
+
+
+## 16. Current LIVE archive state (2026-11-17)
+
+This section supersedes the earlier short-document statements that the catalogue is empty and 119 gzip objects are unregistered. Those describe prior failed attempts only.
+
+At branch HEAD `b50a9e943642a9ff0272dc4852da3de6989e3aec`, the strict integer parser and malformed-event fail-closed projection are implemented, but host acceptance of this exact HEAD has not yet been evidenced. The operator's latest exact LIVE / HFMarketsKE-Live2 ingestion selected two runs and reported 5 newly archived bar revisions, 264 skipped-or-unstable files, 12 validation issues and exit code 1. The skip counter includes unchanged files; it is not an unstable count.
+
+Read-only SQLite checks: integrity `ok`, zero FK violations, 2 runs, 271 source objects, 271 source observations, 266 source-path heads, 12 ingest issues, 5 run-quality issues and zero recorded archive-integrity findings. The 12 issue rows include repeated representations; distinct source findings include a malformed event row, CopyTicks error 4403/degraded pause and an UNVERIFIED batch/poll pause. A read-only revision check found 261 unchanged files, five APPEND_ONLY bar revisions and three uncatalogued paths. Of the latter, quote_snapshots.csv was stable in that check; clock_samples.csv and forming_bars.csv were still changing.
+
+**Still not proven:** full verification of every gzip object, complete source/snapshot coverage, normalized admission, DuckDB fact loading or production research.duckdb. Zero archive_integrity_findings is not a substitute for streaming SHA-256/size/CRC verification.
+
+Next: host-test exact HEAD; stream-verify all 271 referenced gzip objects; reconcile the three uncatalogued paths only from stable observations; run the real LIVE snapshot audit read-only; close coexistence and CSV physical-record numbering/gzip suffix semantics; then challenge/update the normalized-store contract before implementation. Do not create production research.duckdb yet. Active scope remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is engineering-only; Gold247/XAUUSD247 is excluded. Never disturb the active collector/runtime.
