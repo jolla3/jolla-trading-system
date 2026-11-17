@@ -2,6 +2,8 @@
 #property version   "1.05"
 #property description "Jolla HFM Gold Research Collector - READ ONLY. No trade or position APIs."
 
+#include "JollaCsvWriter.mqh"
+
 input string InpSymbols                   = "XAUUSD";
 input int    InpTimerMilliseconds          = 500;
 input int    InpInitialTickLookbackMinutes= 15;
@@ -105,25 +107,35 @@ string AccountModeName()
    return "UNKNOWN";
 }
 
+
 int OpenAppendCsv(const string relative_path)
 {
-   // Use explicit UTF-8 so the Python ingestor can read collector output without guessing encoding.
-   int flags=FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON|FILE_SHARE_READ;
-   int handle=FileOpen(relative_path,flags,StringGetCharacter(",",0),CP_UTF8);
+   // Binary mode delegates all CSV quoting, UTF-8 encoding and CRLF to JollaCsvWriter.
+   int flags=FILE_READ|FILE_WRITE|FILE_BIN|FILE_COMMON|FILE_SHARE_READ;
+   ResetLastError();
+   int handle=FileOpen(relative_path,flags);
    if(handle==INVALID_HANDLE)
    {
       PrintFormat("COLLECTOR_FILE_OPEN_ERROR path=%s error=%d",relative_path,GetLastError());
       return INVALID_HANDLE;
    }
-   FileSeek(handle,0,SEEK_END);
+
+   ResetLastError();
+   if(!FileSeek(handle,0,SEEK_END))
+   {
+      int error=GetLastError();
+      FileClose(handle);
+      PrintFormat("COLLECTOR_FILE_SEEK_ERROR path=%s error=%d",relative_path,error);
+      return INVALID_HANDLE;
+   }
    return handle;
 }
-
 bool IsNewFile(const int handle)
 {
    // Treat an empty file or an encoding-only BOM as new (UTF-8: 3 bytes; UTF-16: 2 bytes).
    return (FileSize(handle)<=3);
 }
+
 
 void AppendEventRow(const string code,const string symbol,const string detail,
                     const long batch_sequence,const long interval_start_msc,
@@ -132,11 +144,33 @@ void AppendEventRow(const string code,const string symbol,const string detail,
    string path=g_root_dir+"\\events.csv";
    int h=OpenAppendCsv(path);
    if(h==INVALID_HANDLE) return;
+
    if(IsNewFile(h))
-      FileWrite(h,"capture_server_time_calculated","last_quote_server_time",
-                  "capture_gmt_time","capture_local_time","calculated_server_minus_gmt_seconds",
-                  "last_quote_lag_ms","clock_quality","poll_sequence","code","symbol","detail",
-                  "run_id","batch_sequence","interval_start_msc","interval_end_msc");
+   {
+      string header[15];
+      header[0]="capture_server_time_calculated";
+      header[1]="last_quote_server_time";
+      header[2]="capture_gmt_time";
+      header[3]="capture_local_time";
+      header[4]="calculated_server_minus_gmt_seconds";
+      header[5]="last_quote_lag_ms";
+      header[6]="clock_quality";
+      header[7]="poll_sequence";
+      header[8]="code";
+      header[9]="symbol";
+      header[10]="detail";
+      header[11]="run_id";
+      header[12]="batch_sequence";
+      header[13]="interval_start_msc";
+      header[14]="interval_end_msc";
+      if(!JollaCsvWriteRow(h,header))
+      {
+         PrintFormat("COLLECTOR_EVENT_HEADER_WRITE_FAILED path=%s",path);
+         FileClose(h);
+         return;
+      }
+   }
+
    datetime server_calculated=TimeTradeServer();
    datetime last_quote_server=TimeCurrent();
    datetime capture_gmt=TimeGMT();
@@ -144,15 +178,30 @@ void AppendEventRow(const string code,const string symbol,const string detail,
    long offset_calculated=(long)server_calculated-(long)capture_gmt;
    long quote_lag_ms=((long)server_calculated-(long)last_quote_server)*1000;
    string clock_quality=(MathAbs(quote_lag_ms)<=5000?"fresh_quote_crosscheck":"calculated_only");
-   FileWrite(h,ServerDateTime(server_calculated),ServerDateTime(last_quote_server),
-             ServerDateTime(capture_gmt),ServerDateTime(capture_local),offset_calculated,
-             quote_lag_ms,clock_quality,(long)g_poll_count,code,symbol,detail,
-             g_run_id,batch_sequence,interval_start_msc,interval_end_msc);
+
+   string row[15];
+   row[0]=ServerDateTime(server_calculated);
+   row[1]=ServerDateTime(last_quote_server);
+   row[2]=ServerDateTime(capture_gmt);
+   row[3]=ServerDateTime(capture_local);
+   row[4]=JollaCsvLongText(offset_calculated);
+   row[5]=JollaCsvLongText(quote_lag_ms);
+   row[6]=clock_quality;
+   row[7]=JollaCsvLongText((long)g_poll_count);
+   row[8]=code;
+   row[9]=symbol;
+   row[10]=detail;
+   row[11]=g_run_id;
+   row[12]=JollaCsvLongText(batch_sequence);
+   row[13]=JollaCsvLongText(interval_start_msc);
+   row[14]=JollaCsvLongText(interval_end_msc);
+   if(!JollaCsvWriteRow(h,row))
+      PrintFormat("COLLECTOR_EVENT_ROW_WRITE_FAILED path=%s code=%s symbol=%s",path,code,symbol);
+
    FileFlush(h);
    FileClose(h);
    PrintFormat("COLLECTOR_EVENT code=%s symbol=%s detail=%s",code,symbol,detail);
 }
-
 void AppendEvent(const string code,const string symbol,const string detail)
 {
    AppendEventRow(code,symbol,detail,0,0,0);
@@ -164,6 +213,7 @@ void AppendBatchEvent(const string code,const string symbol,const string detail,
 {
    AppendEventRow(code,symbol,detail,batch_sequence,interval_start_msc,interval_end_msc);
 }
+
 
 void AppendTickPollMetric(const string symbol,const ulong requested_from_msc,
                           const int requested_count,const bool cursor_initialized_before,
@@ -180,35 +230,74 @@ void AppendTickPollMetric(const string symbol,const ulong requested_from_msc,
    string path=g_root_dir+"\\tick_poll_metrics.csv";
    int h=OpenAppendCsv(path);
    if(h==INVALID_HANDLE) return;
+
    if(IsNewFile(h))
    {
-      uint header_bytes=FileWrite(h,"run_id","poll_sequence","symbol","batch_sequence",
-          "requested_from_msc","requested_count","cursor_initialized_before",
-          "cursor_msc_before","cursor_occurrences_before",
-          "call_started_server_time_calculated","call_finished_server_time_calculated",
-          "call_started_gmt_time","call_finished_gmt_time",
-          "started_monotonic_us","finished_monotonic_us","duration_us",
-          "returned_count","copy_error","api_status","boundary_status","batch_capped",
-          "cursor_msc_after","cursor_occurrences_after","rows_persisted","outcome");
-      if(header_bytes==0)
+      string header[25];
+      header[0]="run_id";
+      header[1]="poll_sequence";
+      header[2]="symbol";
+      header[3]="batch_sequence";
+      header[4]="requested_from_msc";
+      header[5]="requested_count";
+      header[6]="cursor_initialized_before";
+      header[7]="cursor_msc_before";
+      header[8]="cursor_occurrences_before";
+      header[9]="call_started_server_time_calculated";
+      header[10]="call_finished_server_time_calculated";
+      header[11]="call_started_gmt_time";
+      header[12]="call_finished_gmt_time";
+      header[13]="started_monotonic_us";
+      header[14]="finished_monotonic_us";
+      header[15]="duration_us";
+      header[16]="returned_count";
+      header[17]="copy_error";
+      header[18]="api_status";
+      header[19]="boundary_status";
+      header[20]="batch_capped";
+      header[21]="cursor_msc_after";
+      header[22]="cursor_occurrences_after";
+      header[23]="rows_persisted";
+      header[24]="outcome";
+      if(!JollaCsvWriteRow(h,header))
       {
          FileClose(h);
          AppendEvent("TICK_POLL_METRIC_HEADER_FAILED",symbol,"Cannot write tick_poll_metrics.csv header");
          return;
       }
    }
+
    long duration_us=(long)(call_finished_us-call_started_us);
-   uint row_bytes=FileWrite(h,g_run_id,(long)g_poll_count,symbol,batch_sequence,
-       (long)requested_from_msc,requested_count,cursor_initialized_before,
-       cursor_msc_before,cursor_occurrences_before,
-       ServerDateTime(call_started_server),ServerDateTime(call_finished_server),
-       ServerDateTime(call_started_gmt),ServerDateTime(call_finished_gmt),
-       (long)call_started_us,(long)call_finished_us,duration_us,
-       returned_count,copy_error,api_status,boundary_status,batch_capped,
-       cursor_msc_after,cursor_occurrences_after,rows_persisted,outcome);
+   string row[25];
+   row[0]=g_run_id;
+   row[1]=JollaCsvLongText((long)g_poll_count);
+   row[2]=symbol;
+   row[3]=JollaCsvLongText((long)batch_sequence);
+   row[4]=JollaCsvLongText((long)requested_from_msc);
+   row[5]=JollaCsvLongText((long)requested_count);
+   row[6]=JollaCsvBoolText(cursor_initialized_before);
+   row[7]=JollaCsvLongText(cursor_msc_before);
+   row[8]=JollaCsvLongText((long)cursor_occurrences_before);
+   row[9]=ServerDateTime(call_started_server);
+   row[10]=ServerDateTime(call_finished_server);
+   row[11]=ServerDateTime(call_started_gmt);
+   row[12]=ServerDateTime(call_finished_gmt);
+   row[13]=JollaCsvLongText((long)call_started_us);
+   row[14]=JollaCsvLongText((long)call_finished_us);
+   row[15]=JollaCsvLongText(duration_us);
+   row[16]=JollaCsvLongText((long)returned_count);
+   row[17]=JollaCsvLongText((long)copy_error);
+   row[18]=api_status;
+   row[19]=boundary_status;
+   row[20]=JollaCsvBoolText(batch_capped);
+   row[21]=JollaCsvLongText(cursor_msc_after);
+   row[22]=JollaCsvLongText((long)cursor_occurrences_after);
+   row[23]=JollaCsvLongText((long)rows_persisted);
+   row[24]=outcome;
+   bool row_ok=JollaCsvWriteRow(h,row);
    FileFlush(h);
    FileClose(h);
-   if(row_bytes==0)
+   if(!row_ok)
       PrintFormat("COLLECTOR_METRIC_WRITE_FAILED symbol=%s poll=%d",symbol,g_poll_count);
 }
 
@@ -217,11 +306,28 @@ void AppendManifest(const string key,const string value)
    string path=g_root_dir+"\\manifest.csv";
    int h=OpenAppendCsv(path);
    if(h==INVALID_HANDLE) return;
+
    if(IsNewFile(h))
-      FileWrite(h,"field","value");
-   FileWrite(h,key,value);
+   {
+      string header[2];
+      header[0]="field";
+      header[1]="value";
+      if(!JollaCsvWriteRow(h,header))
+      {
+         PrintFormat("COLLECTOR_MANIFEST_HEADER_WRITE_FAILED path=%s",path);
+         FileClose(h);
+         return;
+      }
+   }
+
+   string row[2];
+   row[0]=key;
+   row[1]=value;
+   bool row_ok=JollaCsvWriteRow(h,row);
    FileFlush(h);
    FileClose(h);
+   if(!row_ok)
+      PrintFormat("COLLECTOR_MANIFEST_ROW_WRITE_FAILED path=%s key=%s",path,key);
 }
 
 void WriteClockSample()
@@ -238,22 +344,49 @@ void WriteClockSample()
    int h=OpenAppendCsv(path);
    if(h!=INVALID_HANDLE)
    {
+      bool ready=true;
       if(IsNewFile(h))
-         FileWrite(h,"poll_sequence","server_time_calculated","last_quote_server_time",
-                      "gmt_time","local_time","calculated_server_minus_gmt_seconds",
-                      "last_quote_lag_ms","clock_quality",
-                      "terminal_connected","terminal_trade_allowed");
-      FileWrite(h,(long)g_poll_count,ServerDateTime(server_calculated),
-                ServerDateTime(last_quote_server),ServerDateTime(gmt_time),
-                ServerDateTime(local_time),calculated_offset,quote_lag_ms,clock_quality,
-                (bool)TerminalInfoInteger(TERMINAL_CONNECTED),
-                (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED));
+      {
+         string header[10];
+         header[0]="poll_sequence";
+         header[1]="server_time_calculated";
+         header[2]="last_quote_server_time";
+         header[3]="gmt_time";
+         header[4]="local_time";
+         header[5]="calculated_server_minus_gmt_seconds";
+         header[6]="last_quote_lag_ms";
+         header[7]="clock_quality";
+         header[8]="terminal_connected";
+         header[9]="terminal_trade_allowed";
+         if(!JollaCsvWriteRow(h,header))
+         {
+            PrintFormat("COLLECTOR_CLOCK_HEADER_WRITE_FAILED path=%s",path);
+            ready=false;
+         }
+      }
+
+      if(ready)
+      {
+         string row[10];
+         row[0]=JollaCsvLongText((long)g_poll_count);
+         row[1]=ServerDateTime(server_calculated);
+         row[2]=ServerDateTime(last_quote_server);
+         row[3]=ServerDateTime(gmt_time);
+         row[4]=ServerDateTime(local_time);
+         row[5]=JollaCsvLongText(calculated_offset);
+         row[6]=JollaCsvLongText(quote_lag_ms);
+         row[7]=clock_quality;
+         row[8]=JollaCsvBoolText((bool)TerminalInfoInteger(TERMINAL_CONNECTED));
+         row[9]=JollaCsvBoolText((bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED));
+         if(!JollaCsvWriteRow(h,row))
+            PrintFormat("COLLECTOR_CLOCK_ROW_WRITE_FAILED path=%s poll=%d",path,g_poll_count);
+      }
+
       FileFlush(h);
       FileClose(h);
    }
    g_last_clock_sample=local_time;
 }
-
 string Sha256Text(const string value)
 {
    uchar data[];
@@ -303,6 +436,7 @@ string BuildSpecFingerprint(const string symbol)
    return Sha256Text(s);
 }
 
+
 void WriteSymbolSpecification(const string symbol,const string reason)
 {
    string path=g_root_dir+"\\symbols.csv";
@@ -310,52 +444,94 @@ void WriteSymbolSpecification(const string symbol,const string reason)
    if(h==INVALID_HANDLE) return;
 
    if(IsNewFile(h))
-      FileWrite(h,"observed_server_time_calculated","last_quote_server_time","reason","symbol","description","path",
-                   "base_currency","profit_currency","margin_currency",
-                   "digits","point","contract_size","tick_size","tick_value",
-                   "tick_value_profit","tick_value_loss","volume_min","volume_max",
-                   "volume_step","volume_limit","trade_calc_mode","trade_mode",
-                   "execution_mode","filling_mode_flags","order_mode_flags",
-                   "stops_level_points","freeze_level_points","swap_mode",
-                   "swap_long","swap_short","bid","ask","quote_time_server",
-                   "has_tick","spec_fingerprint");
+   {
+      string header[35];
+      header[0]="observed_server_time_calculated";
+      header[1]="last_quote_server_time";
+      header[2]="reason";
+      header[3]="symbol";
+      header[4]="description";
+      header[5]="path";
+      header[6]="base_currency";
+      header[7]="profit_currency";
+      header[8]="margin_currency";
+      header[9]="digits";
+      header[10]="point";
+      header[11]="contract_size";
+      header[12]="tick_size";
+      header[13]="tick_value";
+      header[14]="tick_value_profit";
+      header[15]="tick_value_loss";
+      header[16]="volume_min";
+      header[17]="volume_max";
+      header[18]="volume_step";
+      header[19]="volume_limit";
+      header[20]="trade_calc_mode";
+      header[21]="trade_mode";
+      header[22]="execution_mode";
+      header[23]="filling_mode_flags";
+      header[24]="order_mode_flags";
+      header[25]="stops_level_points";
+      header[26]="freeze_level_points";
+      header[27]="swap_mode";
+      header[28]="swap_long";
+      header[29]="swap_short";
+      header[30]="bid";
+      header[31]="ask";
+      header[32]="quote_time_server";
+      header[33]="has_tick";
+      header[34]="spec_fingerprint";
+      if(!JollaCsvWriteRow(h,header))
+      {
+         PrintFormat("COLLECTOR_SYMBOL_HEADER_WRITE_FAILED path=%s",path);
+         FileClose(h);
+         return;
+      }
+   }
 
    MqlTick tick;
    bool has_tick=SymbolInfoTick(symbol,tick);
-   FileWrite(h,ServerDateTime(TimeTradeServer()),ServerDateTime(TimeCurrent()),reason,symbol,
-             SymbolInfoString(symbol,SYMBOL_DESCRIPTION),
-             SymbolInfoString(symbol,SYMBOL_PATH),
-             SymbolInfoString(symbol,SYMBOL_CURRENCY_BASE),
-             SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT),
-             SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN),
-             (long)SymbolInfoInteger(symbol,SYMBOL_DIGITS),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_POINT),10),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE),10),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE),10),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE),10),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_PROFIT),10),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_LOSS),10),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN),8),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX),8),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP),8),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_LIMIT),8),
-             EnumToString((ENUM_SYMBOL_CALC_MODE)SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE)),
-             EnumToString((ENUM_SYMBOL_TRADE_MODE)SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE)),
-             EnumToString((ENUM_SYMBOL_TRADE_EXECUTION)SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE)),
-             (long)SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE),
-             (long)SymbolInfoInteger(symbol,SYMBOL_ORDER_MODE),
-             (long)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),
-             (long)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL),
-             EnumToString((ENUM_SYMBOL_SWAP_MODE)SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE)),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG),8),
-             DoubleToString(SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT),8),
-             has_tick?DoubleToString(tick.bid,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"",
-             has_tick?DoubleToString(tick.ask,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"",
-             has_tick?ServerDateTime(tick.time):"",
-             has_tick,
-             BuildSpecFingerprint(symbol));
+   string row[35];
+   row[0]=ServerDateTime(TimeTradeServer());
+   row[1]=ServerDateTime(TimeCurrent());
+   row[2]=reason;
+   row[3]=symbol;
+   row[4]=SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
+   row[5]=SymbolInfoString(symbol,SYMBOL_PATH);
+   row[6]=SymbolInfoString(symbol,SYMBOL_CURRENCY_BASE);
+   row[7]=SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT);
+   row[8]=SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN);
+   row[9]=JollaCsvLongText((long)SymbolInfoInteger(symbol,SYMBOL_DIGITS));
+   row[10]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_POINT),10);
+   row[11]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE),10);
+   row[12]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE),10);
+   row[13]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE),10);
+   row[14]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_PROFIT),10);
+   row[15]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_LOSS),10);
+   row[16]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN),8);
+   row[17]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX),8);
+   row[18]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP),8);
+   row[19]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_VOLUME_LIMIT),8);
+   row[20]=EnumToString((ENUM_SYMBOL_CALC_MODE)SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE));
+   row[21]=EnumToString((ENUM_SYMBOL_TRADE_MODE)SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE));
+   row[22]=EnumToString((ENUM_SYMBOL_TRADE_EXECUTION)SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE));
+   row[23]=JollaCsvLongText((long)SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE));
+   row[24]=JollaCsvLongText((long)SymbolInfoInteger(symbol,SYMBOL_ORDER_MODE));
+   row[25]=JollaCsvLongText((long)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL));
+   row[26]=JollaCsvLongText((long)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL));
+   row[27]=EnumToString((ENUM_SYMBOL_SWAP_MODE)SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE));
+   row[28]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG),8);
+   row[29]=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT),8);
+   row[30]=has_tick?DoubleToString(tick.bid,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"";
+   row[31]=has_tick?DoubleToString(tick.ask,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"";
+   row[32]=has_tick?ServerDateTime(tick.time):"";
+   row[33]=JollaCsvBoolText(has_tick);
+   row[34]=BuildSpecFingerprint(symbol);
+   bool row_ok=JollaCsvWriteRow(h,row);
    FileFlush(h);
    FileClose(h);
+   if(!row_ok)
+      PrintFormat("COLLECTOR_SYMBOL_ROW_WRITE_FAILED path=%s symbol=%s",path,symbol);
 }
 
 void WriteSessions(const string symbol)
@@ -363,35 +539,83 @@ void WriteSessions(const string symbol)
    string path=g_root_dir+"\\sessions.csv";
    int h=OpenAppendCsv(path);
    if(h==INVALID_HANDLE) return;
+
    if(IsNewFile(h))
-      FileWrite(h,"symbol","session_type","day","session_index",
-                   "from_seconds_after_midnight","to_seconds_after_midnight",
-                   "from_hhmm","to_hhmm");
-   for(int day=0;day<7;day++)
+   {
+      string header[8];
+      header[0]="symbol";
+      header[1]="session_type";
+      header[2]="day";
+      header[3]="session_index";
+      header[4]="from_seconds_after_midnight";
+      header[5]="to_seconds_after_midnight";
+      header[6]="from_hhmm";
+      header[7]="to_hhmm";
+      if(!JollaCsvWriteRow(h,header))
+      {
+         PrintFormat("COLLECTOR_SESSIONS_HEADER_WRITE_FAILED path=%s",path);
+         FileClose(h);
+         return;
+      }
+   }
+
+   bool write_ok=true;
+   for(int day=0;day<7 && write_ok;day++)
    {
       for(uint idx=0;idx<16;idx++)
       {
          datetime from_time=0,to_time=0;
          if(SymbolInfoSessionQuote(symbol,(ENUM_DAY_OF_WEEK)day,idx,from_time,to_time))
-            FileWrite(h,symbol,"QUOTE",EnumToString((ENUM_DAY_OF_WEEK)day),(long)idx,
-                      (long)from_time,(long)to_time,
-                      TimeToString(from_time,TIME_MINUTES),
-                      TimeToString(to_time,TIME_MINUTES));
+         {
+            string row[8];
+            row[0]=symbol;
+            row[1]="QUOTE";
+            row[2]=EnumToString((ENUM_DAY_OF_WEEK)day);
+            row[3]=JollaCsvLongText((long)idx);
+            row[4]=JollaCsvLongText((long)from_time);
+            row[5]=JollaCsvLongText((long)to_time);
+            row[6]=TimeToString(from_time,TIME_MINUTES);
+            row[7]=TimeToString(to_time,TIME_MINUTES);
+            if(!JollaCsvWriteRow(h,row))
+            {
+               write_ok=false;
+               PrintFormat("COLLECTOR_SESSIONS_ROW_WRITE_FAILED path=%s symbol=%s type=QUOTE day=%d index=%u",
+                           path,symbol,day,idx);
+               break;
+            }
+         }
          else
             break;
       }
+      if(!write_ok) break;
+
       for(uint idx=0;idx<16;idx++)
       {
          datetime from_time=0,to_time=0;
          if(SymbolInfoSessionTrade(symbol,(ENUM_DAY_OF_WEEK)day,idx,from_time,to_time))
-            FileWrite(h,symbol,"TRADE",EnumToString((ENUM_DAY_OF_WEEK)day),(long)idx,
-                      (long)from_time,(long)to_time,
-                      TimeToString(from_time,TIME_MINUTES),
-                      TimeToString(to_time,TIME_MINUTES));
+         {
+            string row[8];
+            row[0]=symbol;
+            row[1]="TRADE";
+            row[2]=EnumToString((ENUM_DAY_OF_WEEK)day);
+            row[3]=JollaCsvLongText((long)idx);
+            row[4]=JollaCsvLongText((long)from_time);
+            row[5]=JollaCsvLongText((long)to_time);
+            row[6]=TimeToString(from_time,TIME_MINUTES);
+            row[7]=TimeToString(to_time,TIME_MINUTES);
+            if(!JollaCsvWriteRow(h,row))
+            {
+               write_ok=false;
+               PrintFormat("COLLECTOR_SESSIONS_ROW_WRITE_FAILED path=%s symbol=%s type=TRADE day=%d index=%u",
+                           path,symbol,day,idx);
+               break;
+            }
+         }
          else
             break;
       }
    }
+
    FileFlush(h);
    FileClose(h);
 }
@@ -421,26 +645,64 @@ void WriteQuoteSnapshot(const int index)
    string path=g_root_dir+"\\quote_snapshots.csv";
    int h=OpenAppendCsv(path);
    if(h==INVALID_HANDLE) return;
+
    if(IsNewFile(h))
-      FileWrite(h,"poll_sequence","symbol","capture_server_time_calculated",
-                   "last_quote_server_time","capture_gmt_time","capture_local_time",
-                   "calculated_server_minus_gmt_seconds","last_quote_lag_ms","clock_quality",
-                   "tick_time_server","tick_time_msc_server","quote_age_calculated_ms",
-                   "bid","ask","spread_price","last","volume","volume_real","tick_flags","status");
-   FileWrite(h,(long)g_poll_count,symbol,ServerDateTime(server_calculated),
-             ServerDateTime(last_quote_server),ServerDateTime(gmt_now),
-             ServerDateTime(local_now),calculated_offset,quote_lag_ms,clock_quality,
-             ok?ServerDateTime(tick.time):"",
-             ok?(long)tick.time_msc:0,age_ms,
-             ok?DoubleToString(tick.bid,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"",
-             ok?DoubleToString(tick.ask,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"",
-             ok?DoubleToString(spread,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"",
-             ok?DoubleToString(tick.last,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"",
-             ok?(long)tick.volume:0,
-             ok?DoubleToString(tick.volume_real,8):"",
-             ok?(long)tick.flags:0,status);
+   {
+      string header[20];
+      header[0]="poll_sequence";
+      header[1]="symbol";
+      header[2]="capture_server_time_calculated";
+      header[3]="last_quote_server_time";
+      header[4]="capture_gmt_time";
+      header[5]="capture_local_time";
+      header[6]="calculated_server_minus_gmt_seconds";
+      header[7]="last_quote_lag_ms";
+      header[8]="clock_quality";
+      header[9]="tick_time_server";
+      header[10]="tick_time_msc_server";
+      header[11]="quote_age_calculated_ms";
+      header[12]="bid";
+      header[13]="ask";
+      header[14]="spread_price";
+      header[15]="last";
+      header[16]="volume";
+      header[17]="volume_real";
+      header[18]="tick_flags";
+      header[19]="status";
+      if(!JollaCsvWriteRow(h,header))
+      {
+         PrintFormat("COLLECTOR_QUOTE_HEADER_WRITE_FAILED path=%s",path);
+         FileClose(h);
+         return;
+      }
+   }
+
+   string row[20];
+   row[0]=JollaCsvLongText((long)g_poll_count);
+   row[1]=symbol;
+   row[2]=ServerDateTime(server_calculated);
+   row[3]=ServerDateTime(last_quote_server);
+   row[4]=ServerDateTime(gmt_now);
+   row[5]=ServerDateTime(local_now);
+   row[6]=JollaCsvLongText(calculated_offset);
+   row[7]=JollaCsvLongText(quote_lag_ms);
+   row[8]=clock_quality;
+   row[9]=ok?ServerDateTime(tick.time):"";
+   row[10]=JollaCsvLongText(ok?(long)tick.time_msc:0);
+   row[11]=JollaCsvLongText(age_ms);
+   row[12]=ok?DoubleToString(tick.bid,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"";
+   row[13]=ok?DoubleToString(tick.ask,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"";
+   row[14]=ok?DoubleToString(spread,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"";
+   row[15]=ok?DoubleToString(tick.last,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS)):"";
+   row[16]=JollaCsvLongText(ok?(long)tick.volume:0);
+   row[17]=ok?DoubleToString(tick.volume_real,8):"";
+   row[18]=JollaCsvLongText(ok?(long)tick.flags:0);
+   row[19]=status;
+   bool row_ok=JollaCsvWriteRow(h,row);
    FileFlush(h);
    FileClose(h);
+   if(!row_ok)
+      PrintFormat("COLLECTOR_QUOTE_ROW_WRITE_FAILED path=%s symbol=%s poll=%d",path,symbol,g_poll_count);
 }
 
 bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
@@ -496,15 +758,33 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
          }
          else if(IsNewFile(handle))
          {
-            uint header_bytes=FileWrite(handle,"symbol","run_id","batch_sequence","tick_sequence",
-                      "tick_time_server","tick_time_msc_server",
-                      "receive_server_time_calculated","last_quote_server_time",
-                      "receive_gmt_time","receive_local_time",
-                      "calculated_server_minus_gmt_seconds","last_quote_lag_ms","clock_quality",
-                      "tick_age_calculated_server_ms","flags","bid","ask","last",
-                      "volume","volume_real","boundary_status","copy_error",
-                      "batch_returned_count","batch_fresh_count","batch_capped");
-            if(header_bytes==0)
+            string header[25];
+            header[0]="symbol";
+            header[1]="run_id";
+            header[2]="batch_sequence";
+            header[3]="tick_sequence";
+            header[4]="tick_time_server";
+            header[5]="tick_time_msc_server";
+            header[6]="receive_server_time_calculated";
+            header[7]="last_quote_server_time";
+            header[8]="receive_gmt_time";
+            header[9]="receive_local_time";
+            header[10]="calculated_server_minus_gmt_seconds";
+            header[11]="last_quote_lag_ms";
+            header[12]="clock_quality";
+            header[13]="tick_age_calculated_server_ms";
+            header[14]="flags";
+            header[15]="bid";
+            header[16]="ask";
+            header[17]="last";
+            header[18]="volume";
+            header[19]="volume_real";
+            header[20]="boundary_status";
+            header[21]="copy_error";
+            header[22]="batch_returned_count";
+            header[23]="batch_fresh_count";
+            header[24]="batch_capped";
+            if(!JollaCsvWriteRow(handle,header))
             {
                write_ok=false;
                AppendBatchEvent("TICK_HEADER_WRITE_FAILED",symbol,
@@ -518,21 +798,37 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
       if(handle==INVALID_HANDLE) continue;
       long age_ms=((long)receive_server_calculated-(long)tick.time)*1000;
       long next_sequence=g_symbols[index].tick_sequence+1;
-      uint row_bytes=FileWrite(handle,symbol,g_run_id,(long)batch_sequence,
-                next_sequence,
-                ServerDateTime(tick_time),(long)tick.time_msc,
-                ServerDateTime(receive_server_calculated),ServerDateTime(last_quote_server),
-                ServerDateTime(receive_gmt),ServerDateTime(receive_local),
-                offset_calculated,quote_lag_ms,clock_quality,age_ms,(long)tick.flags,
-                DoubleToString(tick.bid,digits),DoubleToString(tick.ask,digits),
-                DoubleToString(tick.last,digits),(long)tick.volume,
-                DoubleToString(tick.volume_real,8),boundary_status,copy_error,
-                batch_returned_count,count,batch_capped);
-      if(row_bytes==0)
+      string row[25];
+      row[0]=symbol;
+      row[1]=g_run_id;
+      row[2]=JollaCsvLongText((long)batch_sequence);
+      row[3]=JollaCsvLongText(next_sequence);
+      row[4]=ServerDateTime(tick_time);
+      row[5]=JollaCsvLongText((long)tick.time_msc);
+      row[6]=ServerDateTime(receive_server_calculated);
+      row[7]=ServerDateTime(last_quote_server);
+      row[8]=ServerDateTime(receive_gmt);
+      row[9]=ServerDateTime(receive_local);
+      row[10]=JollaCsvLongText(offset_calculated);
+      row[11]=JollaCsvLongText(quote_lag_ms);
+      row[12]=clock_quality;
+      row[13]=JollaCsvLongText(age_ms);
+      row[14]=JollaCsvLongText((long)tick.flags);
+      row[15]=DoubleToString(tick.bid,digits);
+      row[16]=DoubleToString(tick.ask,digits);
+      row[17]=DoubleToString(tick.last,digits);
+      row[18]=JollaCsvLongText((long)tick.volume);
+      row[19]=DoubleToString(tick.volume_real,8);
+      row[20]=boundary_status;
+      row[21]=JollaCsvLongText((long)copy_error);
+      row[22]=JollaCsvLongText((long)batch_returned_count);
+      row[23]=JollaCsvLongText((long)count);
+      row[24]=JollaCsvBoolText(batch_capped);
+      if(!JollaCsvWriteRow(handle,row))
       {
          write_ok=false;
          AppendBatchEvent("TICK_ROW_WRITE_FAILED",symbol,
-                          "FileWrite failed for tick sequence "+IntegerToString((int)next_sequence),
+                          "CSV serializer/write failed for tick sequence "+IntegerToString((int)next_sequence),
                           batch_sequence,(long)tick.time_msc,(long)tick.time_msc);
          break;
       }
@@ -554,7 +850,6 @@ bool WriteTickBatch(const int index,MqlTick &ticks[],const int count,
                boundary_status,batch_capped?"true":"false",write_ok?"true":"false");
    return (write_ok && written==count);
 }
-
 void CollectTicks(const int index)
 {
    string symbol=g_symbols[index].symbol;
@@ -831,6 +1126,7 @@ string TimeframeName(const ENUM_TIMEFRAMES timeframe)
    return EnumToString(timeframe);
 }
 
+
 bool WriteCompletedBars(const int bar_index)
 {
    string symbol=g_bars[bar_index].symbol;
@@ -884,9 +1180,20 @@ bool WriteCompletedBars(const int bar_index)
       }
       if(IsNewFile(h))
       {
-         uint header_bytes=FileWrite(h,"symbol","timeframe","bar_open_server_time","open","high","low","close",
-                      "tick_volume","real_volume","spread_points","is_completed","is_historical_seed");
-         if(header_bytes==0)
+         string header[12];
+         header[0]="symbol";
+         header[1]="timeframe";
+         header[2]="bar_open_server_time";
+         header[3]="open";
+         header[4]="high";
+         header[5]="low";
+         header[6]="close";
+         header[7]="tick_volume";
+         header[8]="real_volume";
+         header[9]="spread_points";
+         header[10]="is_completed";
+         header[11]="is_historical_seed";
+         if(!JollaCsvWriteRow(h,header))
          {
             FileClose(h);
             AppendEvent("BAR_HEADER_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
@@ -896,14 +1203,23 @@ bool WriteCompletedBars(const int bar_index)
          }
       }
       int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
-      uint row_bytes=FileWrite(h,symbol,TimeframeName(timeframe),ServerDateTime(bar_time),
-                DoubleToString(rates[i].open,digits),DoubleToString(rates[i].high,digits),
-                DoubleToString(rates[i].low,digits),DoubleToString(rates[i].close,digits),
-                (long)rates[i].tick_volume,(long)rates[i].real_volume,
-                (long)rates[i].spread,true,seed);
+      string row[12];
+      row[0]=symbol;
+      row[1]=TimeframeName(timeframe);
+      row[2]=ServerDateTime(bar_time);
+      row[3]=DoubleToString(rates[i].open,digits);
+      row[4]=DoubleToString(rates[i].high,digits);
+      row[5]=DoubleToString(rates[i].low,digits);
+      row[6]=DoubleToString(rates[i].close,digits);
+      row[7]=JollaCsvLongText((long)rates[i].tick_volume);
+      row[8]=JollaCsvLongText((long)rates[i].real_volume);
+      row[9]=JollaCsvLongText((long)rates[i].spread);
+      row[10]=JollaCsvBoolText(true);
+      row[11]=JollaCsvBoolText(seed);
+      bool row_ok=JollaCsvWriteRow(h,row);
       FileFlush(h);
       FileClose(h);
-      if(row_bytes==0)
+      if(!row_ok)
       {
          AppendEvent("BAR_ROW_WRITE_FAILED",symbol+"_"+TimeframeName(timeframe),
                      "Could not persist completed bar: "+ServerDateTime(bar_time)+"; later bars will be retried");
@@ -923,9 +1239,6 @@ bool WriteCompletedBars(const int bar_index)
    if(copied>=InpBarRecoveryCount && written==InpBarRecoveryCount)
       AppendEvent("BAR_RECOVERY_LIMIT_REACHED",symbol+"_"+TimeframeName(timeframe),
                   "Recovery buffer filled; older missing bars may remain");
-   if(written>0)
-      PrintFormat("BAR_UPDATE symbol=%s timeframe=%s copied=%d newly_written=%d synchronized=true",
-                  symbol,TimeframeName(timeframe),copied,written);
    return true;
 }
 
@@ -964,10 +1277,21 @@ void WriteFormingBarSnapshots()
          if(handle==INVALID_HANDLE) break;
          if(IsNewFile(handle))
          {
-            uint header_bytes=FileWrite(handle,"symbol","timeframe","bar_open_server_time",
-                      "sampled_server_time_calculated","last_quote_server_time","open","high","low","close",
-                      "tick_volume","real_volume","spread_points","status");
-            if(header_bytes==0)
+            string header[13];
+            header[0]="symbol";
+            header[1]="timeframe";
+            header[2]="bar_open_server_time";
+            header[3]="sampled_server_time_calculated";
+            header[4]="last_quote_server_time";
+            header[5]="open";
+            header[6]="high";
+            header[7]="low";
+            header[8]="close";
+            header[9]="tick_volume";
+            header[10]="real_volume";
+            header[11]="spread_points";
+            header[12]="status";
+            if(!JollaCsvWriteRow(handle,header))
             {
                FileClose(handle);
                handle=INVALID_HANDLE;
@@ -978,12 +1302,21 @@ void WriteFormingBarSnapshots()
          }
       }
 
-      uint row_bytes=FileWrite(handle,g_bars[i].symbol,TimeframeName(g_bars[i].timeframe),
-                ServerDateTime(bar.time),ServerDateTime(TimeTradeServer()),ServerDateTime(TimeCurrent()),
-                DoubleToString(bar.open,digits),DoubleToString(bar.high,digits),
-                DoubleToString(bar.low,digits),DoubleToString(bar.close,digits),
-                (long)bar.tick_volume,(long)bar.real_volume,(long)bar.spread,"forming_sample");
-      if(row_bytes==0)
+      string row[13];
+      row[0]=g_bars[i].symbol;
+      row[1]=TimeframeName(g_bars[i].timeframe);
+      row[2]=ServerDateTime(bar.time);
+      row[3]=ServerDateTime(TimeTradeServer());
+      row[4]=ServerDateTime(TimeCurrent());
+      row[5]=DoubleToString(bar.open,digits);
+      row[6]=DoubleToString(bar.high,digits);
+      row[7]=DoubleToString(bar.low,digits);
+      row[8]=DoubleToString(bar.close,digits);
+      row[9]=JollaCsvLongText((long)bar.tick_volume);
+      row[10]=JollaCsvLongText((long)bar.real_volume);
+      row[11]=JollaCsvLongText((long)bar.spread);
+      row[12]="forming_sample";
+      if(!JollaCsvWriteRow(handle,row))
       {
          AppendEvent("FORMING_BAR_ROW_WRITE_FAILED",g_bars[i].symbol,
                      "Could not persist forming-bar snapshot");
@@ -997,7 +1330,6 @@ void WriteFormingBarSnapshots()
       FileClose(handle);
    }
 }
-
 void CollectBars()
 {
    uint now_ms=GetTickCount();
