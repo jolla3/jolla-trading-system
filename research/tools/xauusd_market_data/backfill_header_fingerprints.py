@@ -178,6 +178,34 @@ def apply_scan_result(
     updated = already_correct = 0
     try:
         db.execute("BEGIN IMMEDIATE")
+
+        # The candidate set must still be the complete scoped object set at
+        # transaction start. This catches rows added/deleted between preflight
+        # and the write lock, before any fingerprint is changed.
+        scope_rows = db.execute(
+            """
+            SELECT so.source_object_id, r.account_mode, r.server
+            FROM source_objects AS so
+            LEFT JOIN runs AS r ON r.run_id = so.run_id
+            WHERE so.run_id LIKE ?
+            ORDER BY so.source_object_id
+            """,
+            (f"{account_mode}|{server}|%",),
+        ).fetchall()
+        expected_ids = {item.source_object_id for item in scan.objects}
+        current_ids = {row["source_object_id"] for row in scope_rows}
+        if current_ids != expected_ids:
+            raise ArchiveObjectConflict(
+                "scoped source-object set changed between preflight and apply"
+            )
+        if any(
+            row["account_mode"] != account_mode or row["server"] != server
+            for row in scope_rows
+        ):
+            raise ArchiveObjectConflict(
+                "source run scope metadata changed between preflight and apply"
+            )
+
         for planned in scan.objects:
             current = db.execute(
                 """
