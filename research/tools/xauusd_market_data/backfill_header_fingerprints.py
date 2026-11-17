@@ -66,7 +66,11 @@ def _writable_connection(catalogue: Path) -> sqlite3.Connection:
     resolved = catalogue.resolve(strict=True)
     if not resolved.is_file():
         raise ValueError(f"catalogue is not a regular file: {resolved}")
-    db = sqlite3.connect(resolved, timeout=30)
+    # mode=rw is deliberate: sqlite3.connect(path) would silently create
+    # a new empty catalogue if the file disappeared between the preflight
+    # existence check and connection establishment.
+    uri = f"file:{quote(str(resolved), safe='/')}?mode=rw"
+    db = sqlite3.connect(uri, uri=True, timeout=30)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA busy_timeout=30000")
     db.execute("PRAGMA foreign_keys=ON")
