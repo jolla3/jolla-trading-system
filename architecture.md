@@ -1714,7 +1714,7 @@ The separate read-only snapshot reconciliation reported 10/10 published LIVE JSO
 
 ### Header fingerprint metadata defect
 
-The 271 false header-fingerprint comparisons are not evidence of 271 source schema mismatches. `archive_catalogue.header_fingerprint()` computes the hash and `commit_source_observation()` accepts `header_fp`, but both calls from `ingest.process_run()` omit `header_fp`. The catalogue therefore receives no header fingerprint from this ingestion path. A compact read-only NULL/non-NULL count must confirm persisted values before repair.
+The 271 false header-fingerprint comparisons are not evidence of 271 source schema mismatches. `archive_catalogue.header_fingerprint()` computes the hash and `commit_source_observation()` accepts `header_fp`, but both calls from `ingest.process_run()` omit `header_fp`. The operator's read-only SQL count confirmed **271 NULL, 0 non-NULL** values in `source_objects.header_fingerprint`. This is a persisted metadata omission; the tick catalogue adapter currently derives fingerprints from the immutable archived CSV headers.
 
 The fix must:
 - compute the fingerprint from the exact raw header sequence using the shared helper;
@@ -1741,3 +1741,73 @@ The inventory performed structural CSV parsing and record-count comparison; it d
 6. Only then implement typed family adapters and the transactional DuckDB fact writer.
 
 No source archive replay, destructive repair, collector/runtime modification, excluded-instrument ingestion or trading authority is authorized by this verification.
+
+## 16.8.16 LIVE tick quality and MQL5 CSV serialization contract (2026-11-17)
+
+### Evidence and admission boundary
+
+The following operator evidence was collected read-only against host code checkout `2d3885267b69a2b485c69abc539db3180c9f67e8`. The docs branch has advanced independently; these measurements describe the archived state inspected by the operator.
+
+- The tick-source catalogue preflight verified 14/14 current LIVE XAUUSD tick source objects and returned 14 path-level `BASELINE` decisions, with 285,797 complete tick records and zero exceptions. No DuckDB facts/checkpoints were written. `BASELINE` is a pure path-level admission decision, not a committed source epoch or normalized-fact admission.
+- The 271-object archive verification and 10/10 published snapshot reconciliation are complete for that observed state. The separate read-only query confirmed `source_objects.header_fingerprint` has 271 NULL and zero populated values. The tick adapter derives the fingerprint from archived CSV headers, so the NULL field is a catalogue metadata omission rather than 271 header mismatches.
+- Archived sequence labels are contiguous within both inspected runs: STOPPED 4,438 rows, 1–4,438; RUNNING 281,359 rows, 1–281,359. There are no sequence gaps or duplicate sequence labels in those rows. This does not prove completeness of the upstream CopyTicks response.
+
+### Collector-quality findings
+
+**STOPPED run `20261116_125446_93500228`, batch 1:** CopyTicks was asked for 20,000 ticks and returned/persisted 4,438. The batch reported 4,438 returned and fresh rows, was not capped, and carried `copy_error=4403`. The official MQL5 runtime error table names 4403 `ERR_HISTORY_TIMEOUT`, described as an exceeded history request timeout. Poll 1 ended `PARTIAL_API_ERROR_PAUSED`; the collector preserved rows and left its cursor unadvanced. The row timestamps span 2026-11-13 23:45:00–23:59:59 broker-server time, despite the poll being recorded on 2026-11-16. The batch is an initial historical window with uncertain completeness; its count equality cannot clear the API error.
+
+**RUNNING run `20261116_125554_93567973`, batch 85775 / poll 85776:** the prior cursor was `1794873072838` with one occurrence expected. Polls 85765–85774 each returned the one prior overlap tick and persisted zero new rows. Poll 85775 returned zero ticks. Poll 85776 then returned two later ticks (`1794873076698`, `1794873077802`) without returning the expected prior occurrence. The collector emitted `CURSOR_OVERLAP_MISMATCH` (`expected_old_occurrences=1 observed=0`), `TICK_INTERVAL_QUALITY_DEGRADED` and `TICK_CURSOR_PAUSED_UNVERIFIED`. Two rows were preserved; 2/2 returned/fresh/persisted does not verify the boundary. Current evidence cannot distinguish a transient terminal history response from a collector overlap/cursor defect.
+
+The collector's pause behaviour is appropriate for both cases. Retain the raw observations and their source-occurrence identities. Neither run is to be dropped wholesale, and neither affected interval is eligible for metrics requiring verified continuous coverage. Do not synthesize missing ticks.
+
+### Confirmed CSV writer defect
+
+The STOPPED-run `events.csv` record 4 has 16 cells against a 15-field header. It is the `TICK_CURSOR_PAUSED_COPY_ERROR` event. `OpenAppendCsv()` opens a comma-delimited `FILE_CSV` handle, and `AppendEventRow()` passes its free-text `detail` directly to `FileWrite()`. The detail contains a comma:
+
+`Rows were preserved, but CopyTicks reported an error; continuity is unproven so cursor will not advance`
+
+The emitted row does not quote/escape this comma. It splits the detail into two cells and shifts the following values: the run ID appears under `batch_sequence`, numeric values shift to the wrong columns, and one extra cell remains. This is a writer serialization fault, not an invalid batch ID and not archive corruption. The ingestion fail-closed path correctly marks the row malformed and projects all optional event numeric fields to SQL NULL; the immutable source bytes are retained.
+
+MQL5 references:
+- [FileWrite](https://www.mql5.com/en/docs/files/filewrite) documents automatic delimiter insertion and record line termination, but no CSV field-quoting parameter.
+- [FileOpen](https://www.mql5.com/en/docs/files/fileopen) distinguishes `FILE_CSV` (automatic separators) from `FILE_TXT` (no separator handling).
+- [FileWriteString](https://www.mql5.com/en/docs/files/filewritestring) writes a complete string to CSV/TXT; its text-mode line-feed behaviour is documented separately.
+- [CopyTicks](https://www.mql5.com/en/docs/series/copyticks) and [runtime error codes](https://www.mql5.com/en/docs/constants/errorswarnings/errorcodes) define the API request and code 4403.
+
+### Shared serializer design
+
+Implement one small shared MQL5 row serializer and use it for every collector CSV file:
+
+1. Convert typed values to the current canonical field text first. Preserve integer, bool, datetime, price precision, empty values and UTF-8 semantics.
+2. Use one field encoder: quote a field when it contains the comma delimiter, a quote, CR or LF; double every embedded quote within a quoted field. Preserve the underlying value exactly after CSV parsing.
+3. Join encoded fields with commas and append explicit CRLF.
+4. Write the already-serialized row via `FileWriteString()` on a `FILE_TXT|FILE_ANSI` UTF-8 handle. Do not use `FileWrite()` for an already joined record, and do not mix both APIs in a single record.
+5. Centralize header and data-row writes. Audit all existing `FileWrite()` call sites for dynamic strings, especially event details, manifest values, symbol descriptions, symbol paths and specification reasons.
+6. Keep existing source files append-only. Do not repair the historical malformed row in place or change the archive ingestion parser to accept over-wide records.
+
+The CSV contract is comma delimiter, double-quote quote character, doubled embedded quote, CRLF record terminator and UTF-8 encoding. Quoted embedded line breaks are supported as one logical CSV record; physical line positions remain separate diagnostics.
+
+### Offline acceptance design
+
+Before collector integration, add a shared MQL5 helper and a test-only script/harness that calls that exact helper and writes only to a disposable test location in an isolated MT5 terminal/profile. No account, live collector or active Common Files run directory is required.
+
+The harness must cover empty and ordinary fields; commas; quotes; CR, LF and CRLF; UTF-8 non-ASCII; numeric-looking strings with leading zeros; and combinations of special characters. It must exercise headers and data rows, multiple records and each schema's expected field count. Python's standard-library `csv.reader`, using UTF-8 and `newline=""`, must parse the actual MQL5-produced bytes and assert exact field-value round-trip, row widths and record counts. A Python-only clone of the encoder does not prove the MQL5 writer.
+
+The change is not accepted until the MQL5 harness compiles and executes, the Python oracle passes against its output, all dynamic-string writer call sites are audited, and the focused/full research tests remain clean. The active collector is not recompiled/restarted as part of offline acceptance.
+
+### Plan challenge
+
+- **What breaks:** patching only the known event detail; lossy comma substitution; failure to escape quotes or line breaks; changed numeric rendering; a manual serializer combined with automatic `FILE_CSV` delimiters; and tests that exercise a Python clone rather than the MQL5 helper.
+- **What is overkill:** an external CSV dependency, another archive, a service or a storage redesign. A small shared helper plus an isolated real-runtime round-trip harness is enough.
+- **What was missing:** a project-wide collector CSV serialization contract and proof that the exact emitted bytes round-trip through the project's Python parser.
+
+### Required order
+
+1. Finish the docs contract and challenge the shared serializer design before implementation.
+2. Add the isolated MQL5 serializer harness and shared helper; do not integrate it into the active collector yet.
+3. Compile/run the harness in an isolated terminal and verify the output with Python `csv.reader`.
+4. Audit and test every collector CSV writer call site; then review any production integration separately.
+5. Keep the two tick-quality windows degraded and finish the separate header-fingerprint metadata repair/test gate.
+6. Continue with typed source-family admission and transactional DuckDB facts only after those gates.
+
+No active collector/runtime change, terminal restart, source rewrite, trading path or production `research.duckdb` is authorized here.
