@@ -15,6 +15,17 @@ bool JollaCsvFieldNeedsQuotes(const string value)
            StringFind(value,"\n")>=0);
 }
 
+bool JollaCsvFieldContainsNul(const string value)
+{
+   int length=StringLen(value);
+   for(int i=0;i<length;i++)
+   {
+      if(StringGetCharacter(value,i)==0)
+         return true;
+   }
+   return false;
+}
+
 string JollaCsvEncodeField(const string value)
 {
    string encoded=value;
@@ -38,6 +49,14 @@ bool JollaCsvSerializeRow(const string &fields[],string &record)
    record="";
    for(int i=0;i<count;i++)
    {
+      // NUL is not valid in this text CSV contract. Reject rather than emit
+      // a byte that downstream text parsers may truncate or reinterpret.
+      if(JollaCsvFieldContainsNul(fields[i]))
+      {
+         record="";
+         return false;
+      }
+
       if(i>0)
          record+=",";
 
