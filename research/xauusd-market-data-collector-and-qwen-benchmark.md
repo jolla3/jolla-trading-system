@@ -702,9 +702,9 @@ Normalized occurrence identity is `(source_epoch_id, source_record_number)`. Ord
 Snapshot catalogue coverage/reconciliation, exporter/collector coexistence and clean MetaEditor compile, gzip/ordinality cost, and CSV source-record semantics remain independent gates. Do not create production `research.duckdb` yet.
 
 
-### 11.10 Read-only SQLite catalogue snapshot adapter — implementation draft (host acceptance pending, 2026-11-17)
+### 11.10 Read-only SQLite catalogue snapshot adapter — implemented and host-accepted (2026-11-17)
 
-The implementation draft is committed at research/tools/xauusd_market_data/catalogue_snapshot.py. It translates a consistent one-path SQLite catalogue view into the source_admission PathSnapshot contract. It does not read active Common Files, modify ingest.py's raw-preservation behavior, load normalized facts or create research.duckdb. Host execution of the adapter tests remains pending.
+The implementation is committed at research/tools/xauusd_market_data/catalogue_snapshot.py. It translates a consistent one-path SQLite catalogue view into the source_admission PathSnapshot contract. It does not read active Common Files, modify ingest.py's raw-preservation behavior, load normalized facts or create research.duckdb. Host acceptance evidence is recorded at the end of this section.
 
 #### Catalogue facts discovered during source audit
 
@@ -744,4 +744,17 @@ Tests use temporary SQLite catalogue/archive fixtures and temporary DuckDB state
 - **What is overkill:** switching journal mode, a second catalogue, a full database clone, a cross-database transaction or a long-running admission service.
 - **What was missing:** accepted-cursor row identity/count proof, release of the read transaction before archive I/O, streamed verification, typed operational versus integrity failures, and quarantine without fake head metadata.
 
-Implementation files: `xauusd_market_data/catalogue_snapshot.py`, `xauusd_market_data/source_admission.py` and `tests/test_catalogue_snapshot.py`. The adapter fixture suite currently contains 27 tests; the source-admission suite contains 28 tests. These are authored test counts only. Host acceptance is pending. The adapter does not change the authority model: SQLite remains observed raw evidence; DuckDB remains accepted normalized state. It does not authorize facts or production database creation.
+Implementation files: `xauusd_market_data/catalogue_snapshot.py`, `xauusd_market_data/source_admission.py` and their regression tests. SQLite remains observed raw evidence; DuckDB remains accepted normalized state. The adapter is not wired into `ingest.py` and no production fact loader exists.
+
+Host acceptance on 2026-11-17 at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc7`:
+
+- Host environment: Python 3.14.4 and DuckDB 2.0.0.
+- Catalogue adapter suite: **27/27 passed**.
+- Source-admission suite: **28/28 passed**.
+- Full research suite: **172/172 passed**.
+- Command exit code: **0**; final worktree was clean at the exact branch head.
+- Two non-failing `ResourceWarning` diagnostics came from existing archive-catalogue test-fixture writers in `test_archive_catalogue.py`. The tests passed; fixture cleanup remains follow-up work.
+
+This accepts the adapter and admission state contract against disposable SQLite/archive/DuckDB fixtures. It does not prove coverage/reconciliation of every real LIVE snapshot, implement or validate normalized fact loading, create production `research.duckdb`, or authorize changes to the active MT5 collector/runtime.
+
+The adapter does not authorize normalized facts or production database creation.

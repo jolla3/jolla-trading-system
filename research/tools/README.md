@@ -168,7 +168,7 @@ The final hardening implementation was published in commits c88f74bb6b5b61882113
 
 Source: `xauusd_market_data/source_admission.py`; tests: `tests/test_source_admission.py`.
 
-This is a control-state prototype, not the normalizer. It accepts a caller-supplied bounded SQLite observation snapshot and explicit results for immutable-archive and exact-prefix verification. It does not open SQLite, inspect archive gzip files, read Common Files, parse CSV, insert tick facts or import from `ingest.py`. The caller/adapter that supplies those verified inputs does not exist yet.
+This module is the DuckDB control-state component, not the normalizer. It accepts a caller-supplied bounded observation snapshot and explicit results for immutable-archive and exact-prefix verification. It does not itself open SQLite, inspect archive gzip files, read Common Files, parse CSV, insert tick facts or import from `ingest.py`. The separate read-only input provider now exists as `catalogue_snapshot.py`; the two modules are deliberately not wired into `ingest.py`.
 
 The DuckDB tables for source control, epochs, checkpoints and admission events are created only in the connection supplied by the caller. Tests create file-backed databases inside `TemporaryDirectory`, close/reopen them to prove persistence, and remove them on exit. Baseline/append/reconciliation operations require a fact-writer callback that runs in the same transaction as the checkpoint and admission event. The callback is used only with synthetic rows in tests; it is not a production fact schema.
 
@@ -197,9 +197,9 @@ Host acceptance on 2026-11-17 at commit `f136fa09d54e5472e96861d382d31d01b8e7ff0
 - Normalize snapshots only from verified catalogue rows and gzip objects for the exact published JSON bytes.
 
 
-### Read-only SQLite catalogue snapshot adapter — implementation draft
+### Read-only SQLite catalogue snapshot adapter — implemented and host-accepted
 
-Implemented at `xauusd_market_data/catalogue_snapshot.py`; host acceptance is pending. The source adapter deliberately remains separate from `ingest.py`. Its verified details are:
+Implemented at `xauusd_market_data/catalogue_snapshot.py` and host-accepted on 2026-11-17. The source adapter deliberately remains separate from `ingest.py`. Its verified details are:
 
 - source_file_observations.id is global AUTOINCREMENT; source_path_heads.observation_count is per path. IDs may have gaps.
 - source_objects.header_fingerprint is nullable and the current ingestor does not populate it. Derive it from verified archived CSV headers and cross-check any stored value.
@@ -219,7 +219,7 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover -s research/tools/xauusd
 PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover -s research/tools/xauusd_market_data/tests -p 'test_*.py' -v
 ```
 
-The detailed contract and failure matrix are in architecture.md §16.8.9 and PRD.md §17.10. This slice is not host-accepted yet and does not authorize normalized tick facts.
+Host acceptance at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc7`: **27/27** catalogue-adapter tests, **28/28** source-admission tests and **172/172** full research tests passed on Python 3.14.4 / DuckDB 2.0.0; exit code 0 and clean worktree. Two non-failing `ResourceWarning` diagnostics came from existing `test_archive_catalogue.py` fixture writers. This accepts the adapter and state boundary against disposable fixtures only. It does not establish whole-dataset LIVE snapshot coverage, connect a production fact writer, authorize normalized tick facts or create `research.duckdb`. The detailed contract and failure matrix are in architecture.md §16.8.9 and PRD.md §17.10.
 
 ### Snapshot publishing operations
 

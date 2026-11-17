@@ -1285,9 +1285,9 @@ Normalized occurrence identity is `(source_epoch_id, source_record_number)`; the
 Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, clean MetaEditor compile, gzip/ordinality cost and record-number semantics remain open. Do not create production `research.duckdb` yet.
 
 
-## 16.8.9 Read-only SQLite catalogue snapshot adapter — audited implementation contract (2026-11-17)
+## 16.8.9 Read-only SQLite catalogue snapshot adapter — audited implementation and host acceptance (2026-11-17)
 
-This is the next code slice after the isolated DuckDB admission-state prototype. It authorizes a read-only SQLite snapshot provider, archive verification and disposable tests, plus the minimal DuckDB API needed to persist a catalogue-integrity quarantine when no trustworthy head can be constructed. It does not authorize a fact loader, production normalizer, production research.duckdb, or any active MT5 collector/runtime change.
+This completed code slice implements a read-only SQLite snapshot provider, archive verification and disposable tests, plus the minimal DuckDB API needed to persist a catalogue-integrity quarantine when no trustworthy head can be constructed. It does not authorize a fact loader, production normalizer, production research.duckdb, or any active MT5 collector/runtime change.
 
 ### 1. Source audit and implications
 
@@ -1361,4 +1361,17 @@ A later SQLite append after snapshot close is harmless: the admitted checkpoint 
 - **What is overkill:** WAL conversion, a second catalogue database, a full database copy, a distributed lock/service, schema migrations merely to store derived header metadata, or a cross-database transaction.
 - **What was missing:** a path-generation proof independent of global IDs, accepted-cursor identity/count proof, release of the read transaction before archive I/O, streamed gzip verification, explicit transient-versus-integrity failures, and a no-fabrication quarantine operation.
 
-Implementation draft is committed in `research/tools/xauusd_market_data/catalogue_snapshot.py`; isolated tests are in `tests/test_catalogue_snapshot.py`. `source_admission.apply_catalogue_failure` adds the no-fabrication quarantine seam for permanent catalogue-integrity failures without a trustworthy head. The adapter uses a short SQLite `mode=ro` snapshot, closes it before streaming archive verification, checks gzip hash/size/CRC and CSV identity, handles incomplete unterminated tail rows as observed-but-not-complete, and proves accepted byte prefixes. It is deliberately not imported by `ingest.py`. Host execution is pending; the existing 25/25 and 142/142 figures validate only the earlier synthetic state prototype. No normalized facts, production normalizer or `research.duckdb` are implemented or authorized.
+Implemented in `research/tools/xauusd_market_data/catalogue_snapshot.py`; isolated tests are in `tests/test_catalogue_snapshot.py`. `source_admission.apply_catalogue_failure` adds the no-fabrication quarantine seam for permanent catalogue-integrity failures without a trustworthy head. The adapter uses a short SQLite `mode=ro` snapshot, closes it before streaming archive verification, checks gzip hash/size/CRC and CSV identity, handles incomplete unterminated tail rows as observed-but-not-complete, and proves accepted byte prefixes. It is deliberately not imported by `ingest.py`. Host acceptance is recorded below. No normalized facts, production normalizer or `research.duckdb` are implemented or authorized.
+
+### 7. Host acceptance
+
+Host acceptance on 2026-11-17 at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc7`:
+
+- Host environment: Python 3.14.4 and DuckDB 2.0.0.
+- Catalogue adapter suite: **27/27 passed**.
+- Source-admission suite: **28/28 passed**.
+- Full research suite: **172/172 passed**.
+- Command exit code: **0**; final worktree was clean at the exact branch head.
+- Two non-failing `ResourceWarning` diagnostics came from existing archive-catalogue test-fixture writers in `test_archive_catalogue.py`. The tests passed; fixture cleanup remains follow-up work.
+
+This accepts the adapter and admission state contract against disposable SQLite/archive/DuckDB fixtures. It does not prove coverage/reconciliation of every real LIVE snapshot, implement or validate normalized fact loading, create production `research.duckdb`, or authorize changes to the active MT5 collector/runtime.

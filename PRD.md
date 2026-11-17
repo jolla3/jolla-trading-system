@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained; the latest delivery position is recorded in Sections 17.7–17.9. The active milestone remains the read-only HFM LIVE XAUUSD research data foundation. SQLite archive-catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. Source-revision admission/quarantine and snapshot catalogue-coverage/reconciliation still block normalized ingestion. The broader AI trading system and its later authorization stages remain the intended destination.  
+**Status:** Long-term product destination retained; the latest delivery position is recorded in Sections 17.7–17.10. The active milestone remains the read-only HFM LIVE XAUUSD research data foundation. SQLite archive-catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source-revision admission/quarantine and the read-only SQLite catalogue snapshot adapter are implemented and host-verified. Full LIVE snapshot coverage/reconciliation and the remaining collector/normalizer acceptance gates still block normalized ingestion. The broader AI trading system and its later authorization stages remain the intended destination.  
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -848,9 +848,9 @@ Facts, source-object metadata, occurrence quality, admission event and accepted 
 Host acceptance validates only the isolated state-machine contract against synthetic snapshots; it is not implementation evidence for the SQLite adapter, archive verifier or normalized fact loader. Snapshot catalogue coverage/reconciliation, exporter/collector coexistence, MetaEditor compile acceptance, DuckDB gzip/ordinality cost and CSV record-number semantics remain separate gates. Production `research.duckdb` must not be created until the approved implementation and all acceptance gates pass.
 
 
-## 17.10 Read-only SQLite catalogue snapshot adapter — implementation draft (host acceptance pending, 2026-11-17)
+## 17.10 Read-only SQLite catalogue snapshot adapter — implemented and host-accepted (2026-11-17)
 
-This is the next implementation slice. It authorizes a read-only adapter and disposable tests only. It does not authorize normalized tick facts, a production normalizer, a production DuckDB database, or changes to the active MT5 collector/runtime.
+This slice implements the read-only adapter and its disposable regression fixtures. It validates the boundary between immutable SQLite/archive evidence and the DuckDB admission state machine. It does not authorize normalized tick facts, a production normalizer, a production DuckDB database, or changes to the active MT5 collector/runtime.
 
 ### Audited catalogue facts that constrain the adapter
 
@@ -863,7 +863,7 @@ This is the next implementation slice. It authorizes a read-only adapter and dis
 
 ### Read transaction and snapshot boundary
 
-Implemented in research/tools/xauusd_market_data/catalogue_snapshot.py as a read-only provider for the existing source_admission.PathSnapshot contract. Host execution of the adapter tests is pending.
+Implemented and host-accepted in research/tools/xauusd_market_data/catalogue_snapshot.py as a read-only provider for the existing source_admission.PathSnapshot contract. Acceptance evidence and remaining limits are recorded below.
 
 1. Open the existing index.sqlite3 using a SQLite URI with mode=ro. Set query_only, use an explicit short read transaction, and validate the required table/column schema. Do not call connect_catalogue: that function creates directories, applies migrations and configures a writer connection.
 2. In that one SQLite snapshot, read the runs identity, source_path_heads row, ordered source_file_observations for the one logical path, matching source_objects and chunks metadata, and the accepted source-object metadata needed for prefix comparison. Use path-scoped queries; do not scan every run or materialize unrelated rows.
@@ -901,10 +901,23 @@ Tests must prove the SQLite read transaction is closed before slow archive verif
 - **What is overkill:** changing SQLite to WAL, adding a second catalogue, copying index.sqlite3 before every scan, adding a service/daemon, or introducing a cross-database lock/transaction. A short read-only transaction over one path is enough.
 - **What was missing:** explicit per-path generation validation, the accepted-cursor row identity proof, a no-fabrication quarantine path when the head is absent, streamed verification for large gzip files, and a clear boundary between persistent evidence faults and transient I/O faults.
 
-The adapter implementation, isolated catalogue fixtures and minimal apply_catalogue_failure state-machine API are now committed on work/xauusd-snapshot-exporter-20261116. The 25/25 and 142/142 host results at f136fa0 validate only the earlier synthetic DuckDB state-machine prototype. The current adapter/state regression suites have not yet been run on the host. This slice still does not implement normalized tick facts or a production normalizer.
+The adapter implementation, isolated catalogue fixtures and minimal apply_catalogue_failure state-machine API are committed on work/xauusd-snapshot-exporter-20261116. The synthetic state-machine prototype was accepted first; the combined adapter/state regression suites have now also passed on the host. This slice still does not implement normalized tick facts or a production normalizer.
 
 
-### Host acceptance commands for the adapter slice
+### Host acceptance evidence
+
+Host acceptance on 2026-11-17 at commit `8006f6fb2753aa86693cc2802b900f12f5ee2cc7`:
+
+- Host environment: Python 3.14.4 and DuckDB 2.0.0.
+- Catalogue adapter suite: **27/27 passed**.
+- Source-admission suite: **28/28 passed**.
+- Full research suite: **172/172 passed**.
+- Command exit code: **0**; final worktree was clean at the exact branch head.
+- Two non-failing `ResourceWarning` diagnostics came from existing archive-catalogue test-fixture writers in `test_archive_catalogue.py`. The tests passed; fixture cleanup remains follow-up work.
+
+This accepts the adapter and admission state contract against disposable SQLite/archive/DuckDB fixtures. It does not prove coverage/reconciliation of every real LIVE snapshot, implement or validate normalized fact loading, create production `research.duckdb`, or authorize changes to the active MT5 collector/runtime.
+
+### Reproducible host test commands
 
 Run from the repository root after syncing to the adapter commit:
 
@@ -924,4 +937,4 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
   -p 'test_*.py' -v
 ```
 
-Expected authored test modules currently contain 26 catalogue-adapter tests and 28 admission-state tests. Those are test-case counts, not host pass claims. Preserve terminal-only test output and verify the worktree remains clean.
+The committed test modules contain 27 catalogue-adapter tests and 28 admission-state tests. The full research suite contains 172 tests at the accepted commit. Preserve terminal-only test output, disable bytecode/cache artifacts, and verify the worktree remains clean.

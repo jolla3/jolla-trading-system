@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity and A→B→A assessment identity are implemented and host-verified. The isolated DuckDB admission-state prototype passed 25/25 focused tests and 142/142 full research tests on the host at commit `f136fa0`. The read-only SQLite catalogue adapter and 27-test fixture suite are implemented in draft at `5b1b182`; host acceptance is pending. The normalized ingestor is not implemented or implementation-ready. Future execution remains separately gated.  
+**Status:** Target architecture retained; current XAUUSD research milestone and evidence are summarized in Section 14. SQLite archive/catalogue hardening, snapshot retry integrity, A→B→A assessment identity, source admission/quarantine and the read-only SQLite catalogue adapter are implemented and host-verified. At commit `8006f6f`, the host passed 27/27 adapter tests, 28/28 source-admission tests and 172/172 full research tests. The normalized fact loader is not implemented or implementation-ready; snapshot coverage/reconciliation and other upstream gates remain open. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -248,7 +248,7 @@ Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **1
 ### Current limitations that affect normalizer readiness
 
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. `chunks.validation_status='valid'` can describe a structurally valid file whose revision is unsafe to append.
-2. **An isolated DuckDB admission-state prototype now exists; host tests and integration remain open.** It persists quarantine, checkpoints and source epochs and defers append-only byte changes that contain no new complete records. It requires fact writes and checkpoint transitions to share one DuckDB transaction. It consumes pre-verified snapshots; it does not read SQLite/archive files or load normalized facts. The SQLite adapter and production normalizer are not implemented. See `architecture.md` §16.8.8 and detailed research design §11.9.
+2. **Admission and catalogue verification are implemented, but the real fact loader is not.** `source_admission.py` persists quarantine, checkpoints and source epochs; `catalogue_snapshot.py` produces a verified one-path snapshot from SQLite metadata and immutable archives. They remain separate from `ingest.py` and no production fact writer is connected. The tested fact-writer callback proves transaction atomicity only with synthetic rows. See `architecture.md` §16.8.8–§16.8.9 and detailed research design §11.9–§11.10.
 3. **Snapshot catalogue coverage is not proven.** The publisher's `--archive-root` remains optional. Published JSON without catalogue registration and orphan gzip objects require identity-aware reconciliation; orphan scanning does not infer snapshot identity.
 4. **Gzip suffix cost and source-record numbering remain unproven.** DuckDB 2.0.0 may parse/decompress a full gzip object despite logical ordinality filtering; BOM, LF/CRLF, quoted fields, blank lines and terminal-newline semantics still require measured validation.
 
@@ -275,10 +275,12 @@ DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still de
 
 ### Remaining gates
 
-Run the 25-test isolated admission-state suite on the host and fix any defects; then implement a read-only SQLite snapshot adapter with cursor/generation consistency tests; reconcile published JSON without catalogue rows and audit LIVE snapshot coverage; complete exporter/collector coexistence and source-default host verification with clean MetaEditor compile; measure gzip/ordinality processing cost and prove source-record numbering. Only after these gates implement archived LIVE / HFMarketsKE-Live2 / XAUUSD ticks and transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
+1. Reconcile published LIVE JSON snapshots that lack catalogue rows, audit catalogue coverage across the intended LIVE research set, and define explicit handling for orphan/missing/corrupt snapshot objects.
+2. Complete exporter/collector coexistence and source-default host verification using a recorded baseline and exporter-enabled window across multiple M15 boundaries; do not disturb the active collector.
+3. Complete a clean MetaEditor compile for the intended exporter build without installing it over or changing the active collector/runtime.
+4. Measure DuckDB 2.0.0 gzip/ordinality decompression and parsing cost, and prove CSV source-record numbering for BOM, newline, blank-line, quoting and malformed-record cases.
+5. Only after those gates, implement the normalized LIVE / HFMarketsKE-Live2 / XAUUSD fact loader with transactional DuckDB checkpoints and failure-injection coverage. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
 
+### Next XAUUSD research gate: close snapshot-coverage and source-record contracts
 
-
-### Next XAUUSD research gate: host acceptance of the read-only catalogue adapter
-
-The next action is to pull the adapter commit, run the focused adapter and admission tests, then the full suite. The adapter reads one path in a short mode=ro transaction, closes it before streamed gzip/CSV verification, and distinguishes permanent evidence faults from transient SQLite availability errors. It never modifies SQLite or reads active Common Files. No production research.duckdb is authorized.
+The adapter/state boundary is host-accepted at commit `8006f6f`: **27/27** catalogue-adapter tests, **28/28** source-admission tests and **172/172** full research tests passed with exit code 0 and a clean worktree. The next gate is not another adapter rewrite. It is publisher-to-catalogue coverage/reconciliation, exporter/collector coexistence and MetaEditor verification, plus a measured decision on gzip/ordinality and source-record semantics. Only then should normalized facts and a production loader be implemented. No production `research.duckdb` is authorized.
