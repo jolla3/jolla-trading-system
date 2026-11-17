@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained; current research toolkit design and evidence are summarized in Section 16. SQLite archive/catalogue hardening, source admission/quarantine, the read-only tick catalogue adapter and snapshot reconciliation are implemented. The latest malformed-row fail-closed correction is committed but awaits pinned-host acceptance (45 archive, 25 ingestor and 218 full-suite tests expected). The actual LIVE archive verification, ten-snapshot catalogue reconciliation, typed source-family adapters and normalized fact loader remain open. Future execution remains separately gated.  
+**Status:** Target architecture retained; current research toolkit design and evidence are summarized in Section 17. The 271-object LIVE raw archive and ten published LIVE snapshots passed read-only integrity/catalogue verification. A missing header-fingerprint metadata path and exact-HEAD host acceptance remain open, alongside semantic source admission, source-record numbering, typed source-family adapters and the normalized fact loader. Future execution remains separately gated.  
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -322,3 +322,16 @@ Next: host-test exact HEAD; stream-verify all 271 referenced gzip objects; recon
 **Next order:** accept the pending host tests → perform one bounded read-only archive/snapshot verification → prove CSV record ordinals and gzip suffix cost → implement typed source-family adapters and transactional DuckDB fact loading → implement pure quality/measurement functions → publish descriptive LIVE reports only for eligible windows.
 
 Full design and failure contract: architecture.md §16.8.14 and research/xauusd-market-data-collector-and-qwen-benchmark.md §11.14.
+
+
+## 17. Current LIVE XAUUSD raw-data status (2026-11-17)
+
+- Scope: HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. Gold247/XAUUSD247 is excluded.
+- Raw archive: 271/271 gzip objects verified by decompressed SHA-256 and byte count; 271/271 CSV objects parsed; catalogue record counts matched; 379,521 logical records; one malformed-width event row; SQLite integrity OK and zero FK violations.
+- Snapshots: 10/10 published LIVE JSON snapshots are catalogued and verified; no missing rows/archives or gzip orphans.
+- Quality: retain the malformed event occurrence, CopyTicks 4403 degraded poll and UNVERIFIED batch/poll as explicit quality evidence. Do not treat affected intervals as continuous verified tick coverage.
+- Metadata defect: the catalogue header-fingerprint field is not populated because both `process_run()` registration calls omit `header_fp`. The 271 reported comparisons are missing metadata, not proven header mismatches. Confirm NULL counts, then implement NULL-only backfill from verified immutable bytes.
+- Still open: exact-HEAD host test acceptance of the final fail-closed event fix, complete semantic source admission, CSV logical-record ordinal proof, exporter/collector coexistence, typed adapters for all source families, transactional DuckDB fact writer and descriptive analytics.
+- Do not create production `research.duckdb` until those gates pass. Do not modify the live collector/runtime or add order authority.
+
+Full evidence and recovery contract: PRD.md §17.16, architecture.md §16.8.15 and research/xauusd-market-data-collector-and-qwen-benchmark.md §11.15.
