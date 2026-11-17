@@ -152,6 +152,10 @@ ROWS: dict[str, list[str]] = {
     ],
 }
 
+EXTRA_ROWS: dict[str, list[list[str]]] = {
+    "sessions": [["XAUUSD", "TRADE", "WEDNESDAY", "9", "0", "86399", "00:00", "23:59"]],
+}
+
 SPECIAL_EVENT = 'detail comma, quote "CSV"; CR\rLF\nUnicode café — end'
 SPECIAL_MANIFEST = 'value comma, quote "tag"\r\nUnicode café — preserved'
 SPECIAL_DESCRIPTION = 'Gold, "Premium"\r\nSpot café — XAU'
@@ -259,13 +263,14 @@ def main() -> int:
         binary_name = f"typed_{family}_binary.csv"
         legacy_raw = read_regular(test_dir / legacy_name)
         binary_raw = read_regular(test_dir / binary_name)
-        check_rows(legacy_name, legacy_raw, header, [ROWS[family]], allow_bom=True)
-        check_rows(binary_name, binary_raw, header, [ROWS[family]])
+        expected_data = [ROWS[family], *EXTRA_ROWS.get(family, [])]
+        check_rows(legacy_name, legacy_raw, header, expected_data, allow_bom=True)
+        check_rows(binary_name, binary_raw, header, expected_data)
         legacy_payload = legacy_raw[3:] if legacy_raw.startswith(b"\xef\xbb\xbf") else legacy_raw
         if legacy_payload != binary_raw:
             fail(f"typed_payload_byte_parity_mismatch family={family}")
         pair_count += 1
-        logical_records += 4
+        logical_records += 2 * (1 + len(expected_data))
         total_bytes += len(legacy_raw) + len(binary_raw)
 
     if pair_count != 10:
