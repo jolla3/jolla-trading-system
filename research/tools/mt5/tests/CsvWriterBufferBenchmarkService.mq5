@@ -109,7 +109,7 @@ bool RunPerRowBinary(const int row_count,const string &header[])
       return false;
    }
 
-   PrintFormat("CSV_PERF_RESULT rows=%d writer=per_row_binary elapsed_us=%I64u bytes=%I64u chunks=%d",
+   PrintFormat("CSV_PERF_RESULT rows=%d writer=per_row_binary elapsed_us=%I64u bytes=%I64u write_calls=%d",
                row_count,elapsed,bytes,row_count);
    return true;
 }
@@ -210,7 +210,7 @@ bool RunLegacyCsv(const int row_count,const string &header[])
       return false;
    }
 
-   PrintFormat("CSV_PERF_RESULT rows=%d writer=legacy_filewrite elapsed_us=%I64u bytes=%I64u chunks=%d",
+   PrintFormat("CSV_PERF_RESULT rows=%d writer=legacy_filewrite elapsed_us=%I64u bytes=%I64u write_calls=%d",
                row_count,elapsed,bytes,row_count);
    return true;
 }
