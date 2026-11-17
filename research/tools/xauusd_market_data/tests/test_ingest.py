@@ -416,10 +416,15 @@ class IngestTests(unittest.TestCase):
         live_run.mkdir(parents=True)
         demo_run.mkdir(parents=True)
         (live_run / "manifest.csv").write_text(
-            "field,value\\nrun_id,live-run\\naccount_mode,LIVE\\nserver,HFMarketsKE-Live2\\n",
+            "\n".join([
+                "field,value",
+                "run_id,live-run",
+                "account_mode,LIVE",
+                "server,HFMarketsKE-Live2",
+            ]) + "\n",
             encoding="utf-8",
         )
-        (demo_run / "manifest.csv").write_bytes(b"\\xff\\xfe")
+        (demo_run / "manifest.csv").write_bytes(bytes([0xFF, 0xFE]))
 
         discovered = ingest.find_run_directories(source_root)
         selected = ingest.filter_run_directories(
@@ -438,7 +443,7 @@ class IngestTests(unittest.TestCase):
             ["run_status", "STOPPED"],
         ])
         demo_run.mkdir(parents=True)
-        (demo_run / "manifest.csv").write_bytes(b"\\xff\\xfe")
+        (demo_run / "manifest.csv").write_bytes(bytes([0xFF, 0xFE]))
         archive_root = self.root / "archive"
 
         argv = [
@@ -462,7 +467,7 @@ class IngestTests(unittest.TestCase):
         source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
         live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "broken-live-run"
         live_run.mkdir(parents=True)
-        (live_run / "manifest.csv").write_bytes(b"\\xff\\xfe")
+        (live_run / "manifest.csv").write_bytes(bytes([0xFF, 0xFE]))
         archive_root = self.root / "archive"
 
         argv = [
