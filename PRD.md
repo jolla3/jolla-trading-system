@@ -1508,7 +1508,7 @@ The legacy writer's speed does not make it a safe replacement: the benchmark's t
 
 The benchmark uses local `MQL5/Files`, one open handle per output file, and excludes final flush/close from its timed interval. The production collector uses `FILE_COMMON|FILE_SHARE_READ`; its tick writer keeps an append handle through a batch and flushes/closes at chunk transitions or batch completion, while several lower-volume writers open, flush and close for each call. These lifecycle differences mean this experiment is a controlled serializer/write-call comparison, not a production end-to-end throughput measurement.
 
-Before deciding the production writer integration, measure actual LIVE collector tick batch sizes and run a separate test-only benchmark that reproduces the production `FILE_COMMON` flags, seek-to-end append behavior, shared-read flag and writer-specific open/flush/close lifecycle. Keep that test in a unique disposable Common Files directory. Include both write-only and end-to-end timings, and retain the exact byte/parse parity gate. Do not use the active collector directory.
+The actual archived LIVE batch-size profile and strict poll/tick reconciliation are now recorded below. The remaining performance gate is a test-only benchmark that reproduces the production `FILE_COMMON` flags, seek-to-end append behavior, shared-read flag and writer-specific open/flush/close lifecycle. Keep it in a unique disposable Common Files directory, include write-only and full open-to-close timings, and retain exact byte/parse parity. Do not use the active collector directory.
 
 #### Required production migration and remaining gates
 
@@ -1518,6 +1518,35 @@ Before deciding the production writer integration, measure actual LIVE collector
 4. Preserve existing file bytes. The verified close/reopen test used a disposable unique Common Files subdirectory; never run integration against the active collector's Common Files directory.
 5. Compile and exercise an isolated collector copy before a separate production migration review. The current work has not changed, compiled, attached or restarted the live collector.
 
-The original serializer benchmark's two-run average (78,367 μs binary versus 40,431.5 μs legacy), the first writer-comparison run (77,284 μs versus 49,534 μs) and the later three-trial byte-buffer run are separate experiments; do not combine their samples. The remaining performance evidence is the actual LIVE collector batch-size distribution and a production-lifecycle FILE_COMMON comparison with flush/close included.
+The original serializer benchmark's two-run average (78,367 μs binary versus 40,431.5 μs legacy), the first writer-comparison run (77,284 μs versus 49,534 μs) and the later three-trial byte-buffer run are separate experiments; do not combine their samples. The archived LIVE batch-size distribution is now measured. The only remaining writer-performance evidence is the production-lifecycle `FILE_COMMON` comparison with flush/close included.
 
 No active collector/runtime change, terminal restart, source rewrite, trading path or production `research.duckdb` is authorized here.
+
+### Archived LIVE tick-batch profile and strict poll/tick reconciliation (2026-11-17)
+
+### Archived LIVE tick-batch profile and strict poll/tick reconciliation (2026-11-17)
+
+The profile was computed read-only from the verified archived source-path heads for exactly two HFM LIVE / HFMarketsKE-Live2 / XAUUSD runs. The gzip objects were verified before parsing. This is an archived observation of these runs, not a claim about every collector run or the collector's current state.
+
+**STOPPED run — `20261116_125446_93500228`:** one tick file, one persisted batch and 4,438 tick rows. The matching poll returned 4,438 rows but carried CopyTicks error 4403 and outcome `PARTIAL_API_ERROR_PAUSED`; its measured CopyTicks duration was 572,762 μs. This is a degraded API-error sample, not a healthy throughput baseline.
+
+**RUNNING run — `20261116_125554_93567973`:** 13 tick files, 281,359 persisted tick rows, 73,512 persisted batches and 85,776 poll records. Persisted rows per batch had median 3, p95 8, p99 10 and maximum 4,624. The complete bucket counts were:
+
+| Persisted rows per batch | Batches |
+|---:|---:|
+| 1 | 12,729 |
+| 2–10 | 60,288 |
+| 11–100 | 493 |
+| 101–1,000 | 1 |
+| 1,001–5,000 | 1 |
+| 5,001+ | 0 |
+
+There were 9 cross-file batches, no capped batches and one unverified batch. Poll accounting was 85,775 positive returns, one empty poll, zero negative returns and zero API-error polls. The maximum observed CopyTicks call duration was 16,401,280 μs. This is the CopyTicks/API call duration, not CSV serialization or file-write time; it cannot be used as a writer benchmark.
+
+**Strict bidirectional reconciliation:** all 73,512 persisted tick batches matched their positive poll records, with persisted row counts and batch metadata consistent in both directions. Of the 85,775 positive-return polls, 12,263 returned exactly one row and persisted zero fresh rows. All 12,263 passed the targeted check: CopyTicks error 0, API status `OK`, boundary status `VERIFIED`, uncapped, outcome `OK`, initialized cursor, and unchanged millisecond and occurrence cursor values. These are confirmed inclusive-cursor overlap-only polls, not missing tick-file writes. The collector's fresh-row filter leaves the cursor unchanged and `WriteTickBatch` returns without opening a tick file when the fresh count is zero. They represent 14.3% of positive-return polls. Final results: `POLL_TICK_RECONCILIATION=PASS` and `ZERO_FRESH_CHECK=PASS`.
+
+The single unverified batch remains an explicit quality exception; it is not reclassified as verified coverage. The STOPPED 4,438-row API-error batch is kept separate from the RUNNING distribution. No missing persisted batch or unexplained persisted-row mismatch was found in this two-run reconciliation.
+
+**Decision and next performance gate:** the actual workload is strongly concentrated at small batches (median 3, p95 8, p99 10), with one observed 4,624-row maximum in the RUNNING sample. Do not optimize around synthetic 20,000-row workloads or infer write cost from CopyTicks duration. The remaining writer-performance gate is a test-only, production-lifecycle comparison in a unique disposable Common Files subfolder. Compare per-row binary serialization with legacy `FileWrite()` using the production-equivalent access/share flags, `FILE_COMMON`, seek-to-end append, and final `FileFlush()`/`FileClose()`. Measure tick-batch writes at 1, 3, 8, 10, 100 and 4,624 rows, plus the one-row-per-open/flush/close append pattern used by poll metrics; include a separate new-file/header case. Report write-only and full open-to-close timings, use identical plain tick-shaped fixtures for performance parity, and verify exact bytes/CSV parsing independently. Keep special-character correctness covered by the existing schema acceptance. Use no active collector directory and make no live collector changes.
+
+The batch profile completes the previously open workload-measurement gate. Production-lifecycle `FILE_COMMON` timing, isolated collector migration and review remain open.
