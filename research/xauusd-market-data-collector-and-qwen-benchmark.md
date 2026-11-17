@@ -778,3 +778,40 @@ Plan challenge:
 The host run emitted two non-failing `ResourceWarning` diagnostics from existing gzip fixture writers in `test_archive_catalogue.py`; both tests passed. The duplicate-name test-definition defect found during review was corrected before acceptance, and all 34 uniquely named methods were discovered and executed.
 
 This accepts the reconciliation implementation against disposable fixtures only. It does not establish coverage of the actual published LIVE directory or authorize applying real catalogue repairs. The next step is the default read-only audit against the exact real `published_dir` and `archive_root`; review its complete report before any `--apply`. The real-data audit must not be confused with unit-test acceptance.
+
+
+### 11.12 LIVE-only raw archive bootstrap and CLI scope integrity — pre-implementation gate (2026-11-17)
+
+The real published-snapshot reconciliation audit cannot yet run because the documented archive root and `index.sqlite3` are absent. Do not satisfy the reconciler by creating an empty catalogue. The original HFM Common Files source is available and contains two manifest-backed LIVE / HFMarketsKE-Live2 runs. Host inventory found:
+
+- STOPPED run `20261116_125446_93500228`: 126 CSVs, one XAUUSD tick file, 117 XAUUSD bar files, approximately 1.39 MiB.
+- RUNNING run `20261116_125554_93567973`: 143 CSVs, 13 XAUUSD tick files, 122 XAUUSD bar files, approximately 102.50 MiB. Newest file mtime at inventory was 2026-11-17 11:52:05 +03:00.
+- Both manifests specify LIVE / HFMarketsKE-Live2 / XAUUSD, HFM Investments Ltd, KES and collector v1.05. No run-tree symlinks were observed.
+- Home filesystem had 16.79 GiB free at inventory time; source and proposed destination were on the same filesystem device. Recheck exact filesystem type and free space before archival.
+
+A whole-tree dry run also examined DEMO and surfaced an invalid UTF-8 manifest and a malformed manifest CSV. More importantly, `ingest.py` catches per-run dry-run errors but then returns 0 unconditionally. The dry run parses manifests and uses `stable_stat` to count stable CSV files; it does not call `inspect_csv`, hash/copy source bytes or validate tick sequences. Exit code zero was therefore not evidence that every selected source passed.
+
+#### Required design
+
+Implement paired `--account-mode` and `--server` selectors. They must be supplied together. Filter the candidate run paths by the exact three-part relative path mode/server/run before parsing manifests, so malformed excluded DEMO manifests cannot cause an error in a LIVE-only invocation. Then independently cross-check manifest `account_mode` and `server` against the selected tuple. Fail when the selected tuple yields no runs. Retain the unfiltered default for compatibility, but all research archive commands must specify LIVE / HFMarketsKE-Live2.
+
+Dry-run must report selected runs, stable CSV files, unstable CSV files and errors; any selected-run manifest decode or identity failure must return non-zero. Clarify in help/output that the dry run proves only manifest parse/identity and file stability, not CSV schema or tick correctness. It must not create the archive root, SQLite database, bytecode or persistent report.
+
+The RUNNING run remains concurrent source input. Preserve existing per-file settling, hash verification during immutable gzip copy, and the append-only source-observation model. Do not claim a multi-file atomic snapshot. Unstable tick-file sets must be deferred as a unit by the existing ingestion logic; later scans may record subsequent immutable revisions. Source admission remains separate and can reject unsafe revisions.
+
+#### Plan challenge
+
+- **Failure modes:** selector applied after manifest parsing; path/manifest identity mismatch; dry-run false success; a selected empty scope that silently passes; interpreting dry-run stability as CSV validity; or treating the RUNNING directory as static.
+- **Overkill:** another catalogue, separate LIVE staging tree, new database migration, stopping the collector, or background process.
+- **Missing:** exact source-scope selection, manifest cross-check, accurate dry-run error aggregation, no-empty-scope guarantee and tests proving malformed excluded DEMO input is never parsed.
+
+#### Acceptance order
+
+1. Update PRD, long/short architecture, operator README and this design before coding.
+2. Add tests for paired selector validation, pre-parse DEMO exclusion, manifest/path mismatch, empty selected scope, non-zero selected-run dry-run errors, stable/unstable counts and no archive/database creation.
+3. Host-accept focused ingestor tests and the full suite.
+4. Run the exact LIVE-only dry run and review its complete output.
+5. Recheck mount type/free capacity, then execute explicit LIVE-only archive ingestion. This creates immutable gzip source objects and the SQLite raw catalogue only.
+6. Run the snapshot reconciler in default read-only mode against the existing catalogue and the ten LIVE published JSON files. Review all findings before any explicit `--apply`.
+
+No raw archive write has occurred as of this design. No source files were modified. DEMO is excluded from the active research input. No normalized facts or production `research.duckdb` are created by this gate.

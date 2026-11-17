@@ -1439,3 +1439,39 @@ Host acceptance on 2026-11-17 at commit `444cbf1241fb33eae35d05227eb36d21c205885
 
 This accepts the reconciliation implementation against disposable fixtures, including read-only audit behavior, strict packet identity, archive verification/recovery, explicit apply safeguards and per-item failure isolation. It does **not** establish coverage of the actual published LIVE directory, authorize applying repairs to the real catalogue, implement normalized tick facts, or authorize production `research.duckdb`. The active MT5 collector/runtime was not changed.
 
+
+
+## 16.8.11 LIVE-only raw archive bootstrap and ingestor scope hardening
+
+### Host evidence and current blocker
+
+The intended archive path `$HOME/jolla-market-research/archive` is absent and no `index.sqlite3` was found under the searched home or mounted-storage roots. The source remains in the MT5 Common Files tree at `JollaResearch/HFM/LIVE/HFMarketsKE-Live2`; it must not be moved or modified.
+
+Two LIVE / HFMarketsKE-Live2 / XAUUSD collector runs were observed:
+
+- `20261116_125446_93500228`: manifest says STOPPED; 126 CSV files; one XAUUSD tick file; 117 XAUUSD bar files; approximately 1.39 MiB total.
+- `20261116_125554_93567973`: manifest says RUNNING; 143 CSV files; 13 XAUUSD tick files; 122 XAUUSD bar files; approximately 102.50 MiB total. Its newest file mtime was 2026-11-17 11:52:05 +03:00 at inventory time.
+
+Both manifests identify HFM Investments Ltd, KES, collector v1.05 and configured_symbols=XAUUSD. No symlinks were found in either run. The home filesystem reported 16.79 GiB free and the source and proposed destination shared a filesystem device; recheck mount type and free space immediately before writing.
+
+The preceding unfiltered dry run discovered malformed DEMO manifests (invalid UTF-8 in one run and malformed CSV structure in another) but returned exit code 0. The reason is explicit in `ingest.py`: its dry-run branch returns success unconditionally after per-run errors. Dry-run only parses run manifests and counts CSV files passing `stable_stat`; it does not execute `inspect_csv`, hash files, verify tick batches or prove full data validity.
+
+### Required CLI boundary
+
+Add paired `--account-mode` and `--server` selectors. When supplied, filter candidates using the source tree's exact mode/server/run path before parsing manifests. Then require each selected manifest's account mode and server to match the selected tuple. Reject half-specified selectors and selected scopes with no matching runs. Preserve the existing unfiltered default for compatibility, but every LIVE research archive command must select LIVE / HFMarketsKE-Live2 explicitly.
+
+Dry-run must print selected run count, per-run stable and unstable CSV counts, aggregate counts and error count. Manifest decode/identity failures in the selected scope must return non-zero. A malformed non-selected DEMO manifest must never be parsed or reported by a LIVE-only run. State clearly that dry-run does not validate CSV row/schema contents.
+
+The actual ingestor must preserve its source stability checks, immutable SHA-256 gzip objects and append/revision observation history. The RUNNING collector tree is concurrent input: do not treat its whole directory as an atomic snapshot. Stable per-file objects may be preserved; unstable tick sets are deferred; a source changed during copy is not accepted under the previously measured digest. Repeated scans can observe later revisions. Admission remains a separate downstream authority.
+
+### Plan challenge
+
+- **Failure modes:** scope filter applied after manifest parse; manifest identity differing from path; unfiltered DEMO contamination; dry-run error hidden behind exit code zero; empty filtered selection silently succeeding; confusing stable-file inventory with CSV validation; or assuming the running run is frozen.
+- **Overkill:** separate LIVE catalogue, extra staging copy, new migration, stopping the collector, or a background service. Existing path layout and immutable catalogue mechanisms are sufficient.
+- **Missing proof:** CLI scope selection, independent manifest cross-check, dry-run exit semantics, and host tests proving that malformed excluded DEMO manifests remain excluded.
+
+### Required acceptance and order
+
+First implement disposable tests for paired selectors, pre-manifest exclusion, path/manifest mismatch, empty-scope failure, selected-run dry-run errors and no archive/database creation. Preserve unfiltered compatibility. Host-accept focused ingestor tests and the full suite. Then re-run the scoped dry-run, inspect the report, recheck destination mount/free space, and perform explicit LIVE-only raw archive ingestion. Only after the SQLite archive exists should the ten published LIVE snapshots be audited with `snapshot_reconciliation.py` in default read-only mode. No `--apply` until the complete report has been reviewed.
+
+This gate creates only immutable raw archives and the SQLite raw catalogue. It does not create normalized market facts or production `research.duckdb`, and it does not authorize changes to the active MT5 collector/runtime.

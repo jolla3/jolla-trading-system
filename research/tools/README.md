@@ -363,3 +363,14 @@ Run the publisher tests and existing research-tool tests with:
 ```
 
 These tests validate the Python handoff and source-level read-only contract. They do not prove MQL5 compilation, Wine Common Files visibility, runtime history behavior, atomicity of MQL5 writes, or absence of terminal-load impact. Those require the controlled DEMO run.
+
+
+### LIVE-only archive bootstrap — required ingestor hardening
+
+The documented `$HOME/jolla-market-research/archive` and its `index.sqlite3` do not currently exist on the host. The original Common Files source is present, with two LIVE / HFMarketsKE-Live2 / XAUUSD runs: one STOPPED run (126 CSV files, about 1.39 MiB) and one RUNNING run (143 CSV files, about 102.50 MiB). The RUNNING tree is concurrent input; never describe it as a frozen directory snapshot.
+
+A previous unfiltered dry run also encountered invalid UTF-8 and malformed CSV structure in two DEMO manifests, but returned exit code 0. The current CLI dry-run path returns success unconditionally after per-run errors and only parses manifests/counts stable CSV files; it does not validate the CSV contents. This behavior must be fixed before relying on dry-run acceptance.
+
+The required CLI hardening is a paired explicit selection, `--account-mode LIVE --server HFMarketsKE-Live2`, filtered by the source's mode/server/run directory layout before any manifest is parsed. Every selected manifest must independently match the requested mode/server. A selected scope with no runs or any selected-run manifest/identity error must fail non-zero. Dry-run output must report selected runs, stable/unstable CSV counts and errors. Excluded DEMO manifests must not be parsed or reported. Keep existing unfiltered behavior for compatibility, but never use it for this research archive.
+
+After the CLI and tests are host-accepted, run the scoped dry run again. Recheck the target filesystem and free space immediately before the first archive write. Actual ingestion uses per-file stability checks, content hashes and immutable gzip objects; the RUNNING run is not an atomic snapshot and may require repeated scans as source revisions advance. Full CSV/tick validation occurs during actual ingestion, not dry-run. No archive write has yet occurred.

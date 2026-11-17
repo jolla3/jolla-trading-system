@@ -984,3 +984,51 @@ Host acceptance on 2026-11-17 at commit `444cbf1241fb33eae35d05227eb36d21c205885
 
 This accepts the reconciliation implementation against disposable fixtures, including read-only audit behavior, strict packet identity, archive verification/recovery, explicit apply safeguards and per-item failure isolation. It does **not** establish coverage of the actual published LIVE directory, authorize applying repairs to the real catalogue, implement normalized tick facts, or authorize production `research.duckdb`. The active MT5 collector/runtime was not changed.
 
+
+
+## 17.12 LIVE-only raw archive bootstrap and ingestor scope hardening — design before implementation (2026-11-17)
+
+### Observed host state
+
+The documented archive destination `$HOME/jolla-market-research/archive` and its `index.sqlite3` do not exist. Searches under the home directory, mounted storage and the research directory found no existing `index.sqlite3`. Do not create an empty catalogue merely to unblock snapshot reconciliation: the raw source inventory must be established first.
+
+The original MT5 Common Files source exists at `$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files/JollaResearch/HFM`. The exact LIVE server directory is `LIVE/HFMarketsKE-Live2`. Its two manifest-backed runs were inspected without reading CSV contents or changing files:
+
+| Run | Manifest status | Files / CSVs | XAUUSD tick CSVs | XAUUSD bar CSVs | Approx. total CSV size |
+|---|---|---:|---:|---:|---:|
+| `20261116_125446_93500228` | STOPPED | 126 / 126 | 1 | 117 | 1.39 MiB |
+| `20261116_125554_93567973` | RUNNING | 143 / 143 | 13 | 122 | 102.50 MiB |
+
+Both manifests identify LIVE / HFMarketsKE-Live2 / XAUUSD, HFM Investments Ltd, KES, collector v1.05. No symlinks were found under either run. The RUNNING run's newest file mtime was 2026-11-17 11:52:05 +03:00 at inventory time. It must be treated as concurrently changing input, not as a frozen run.
+
+The home filesystem had 16.79 GiB free at inventory time, and the source and proposed archive destination resolve to the same filesystem device. Filesystem type and free space must be rechecked immediately before any archive write. The figures above are inventory observations, not a promise that capacity is unchanged.
+
+A prior unfiltered dry run also discovered two DEMO manifest errors (one invalid UTF-8 manifest and one malformed CSV row) and returned exit code 0 because dry-run mode unconditionally returned success. Those DEMO findings are outside the LIVE research input, but the false-success exit behavior must be corrected. That dry run counted stable files; it did not validate every CSV schema or row.
+
+### Required CLI and selection contract
+
+Before creating the raw archive, harden `ingest.py` as follows:
+
+- Add an explicit paired selection `--account-mode LIVE --server HFMarketsKE-Live2`. Supplying only one selector is an argument error. Existing unfiltered behavior remains backward compatible, but the production research archive command must always specify both selectors.
+- Apply the selector from the expected three-level source layout (mode/server/run) before parsing any run manifest. This excludes DEMO runs, including malformed DEMO manifests, without reading them.
+- For every selected run, independently require the manifest's `account_mode` and `server` to match the selected directory scope. A path/manifest disagreement is an error and the run is not processed.
+- A selected scope that discovers no runs is a non-zero failure; it must not silently report a successful empty archive bootstrap.
+- Make dry-run accounting explicit: selected run count, stable CSV count, unstable CSV count and selected-run errors. A selected-run parse or identity failure must produce a non-zero exit code. The dry run does not inspect CSV schemas, hash/copy bytes, create the archive directory or create SQLite.
+- Keep the dry-run guarantee precise. It tests manifest decoding/identity and the configured stability check only; full CSV/schema/tick validation occurs in actual ingestion.
+- Preserve the per-file stability check, full-source SHA-256, immutable no-replace gzip publication, and source re-observation behavior. For the RUNNING run, unstable tick sets remain deferred; a source file that changes during the hash/copy window must not be admitted as a complete immutable object. Later scans may observe a later source revision. The raw archive preserves revisions; it does not declare them normalized/admissible facts.
+
+### Plan challenge
+
+- **What can break:** filtering after manifest parsing (DEMO errors still leak into LIVE operation); trusting directory names without checking manifest identity; treating a dry-run exit code of zero as full CSV validation; treating the RUNNING run as a static snapshot; selecting no LIVE runs and accidentally creating an empty catalogue; or writing to a filesystem whose free space/mount changed since inventory.
+- **What is overkill:** a second LIVE-only archive, a separate catalogue database, copying Common Files to another staging tree, stopping/restarting the active collector, or changing the SQLite schema for this scope filter.
+- **What was missing:** explicit account/server selection at the CLI boundary, path/manifest cross-checking, non-zero dry-run failure semantics and truthful reporting of what dry-run does and does not validate.
+
+### Delivery sequence
+
+1. Update and test the CLI scope filter and dry-run result semantics using disposable source trees. Preserve unfiltered backward compatibility.
+2. Host-accept focused ingestor tests and the complete research suite with terminal-only output and a clean worktree.
+3. Repeat the LIVE-only dry run; it must list exactly the two expected LIVE runs and must not parse/report DEMO runs. Review selected-run errors and unstable-file counts.
+4. Immediately before actual archival, recheck filesystem type, free capacity and source scope. Archive only to the documented local Linux destination, with explicit LIVE / HFMarketsKE-Live2 selectors. This creates the raw SQLite catalogue and immutable source gzip objects; it does not create normalized facts.
+5. Run the snapshot catalogue reconciler in default read-only mode against the now-existing catalogue and the ten published LIVE snapshots. Review the complete report before any separately authorized `--apply`.
+
+No archive write has occurred yet. No active MT5 collector/runtime change, snapshot repair, normalized tick fact loader or production `research.duckdb` is authorized by this section.
