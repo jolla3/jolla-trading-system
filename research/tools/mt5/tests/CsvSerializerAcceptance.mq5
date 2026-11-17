@@ -93,7 +93,7 @@ void OnStart()
    ok=ok && WriteFixture(fixture,"mixed","comma, quote \" and LF\nplus CR\rend","plain","","trailing,comma,");
 
    FileFlush(fixture);
-   long fixture_bytes=FileSize(fixture);
+   ulong fixture_bytes=FileSize(fixture);
    FileClose(fixture);
    if(!ok)
    {
@@ -129,7 +129,7 @@ void OnStart()
    }
    ulong binary_elapsed_us=GetMicrosecondCount()-binary_started;
    FileFlush(binary);
-   long binary_bytes=FileSize(binary);
+   ulong binary_bytes=FileSize(binary);
    FileClose(binary);
    if(!ok)
    {
@@ -161,7 +161,7 @@ void OnStart()
    }
    ulong legacy_elapsed_us=GetMicrosecondCount()-legacy_started;
    FileFlush(legacy);
-   long legacy_bytes=FileSize(legacy);
+   ulong legacy_bytes=FileSize(legacy);
    FileClose(legacy);
    if(!ok)
    {
@@ -169,8 +169,8 @@ void OnStart()
       return;
    }
 
-   PrintFormat("CSV_SERIALIZER_FIXTURES=WRITTEN data_rows=9 columns=5 bytes=%I64d",fixture_bytes);
-   PrintFormat("CSV_SERIALIZER_BINARY_BENCHMARK=WRITTEN rows=%d elapsed_us=%I64u bytes=%I64d",
+   PrintFormat("CSV_SERIALIZER_FIXTURES=WRITTEN data_rows=9 columns=5 bytes=%I64u",fixture_bytes);
+   PrintFormat("CSV_SERIALIZER_BINARY_BENCHMARK=WRITTEN rows=%d elapsed_us=%I64u bytes=%I64u",
                CSV_BENCHMARK_ROWS,binary_elapsed_us,binary_bytes);
    PrintFormat("CSV_SERIALIZER_LEGACY_BENCHMARK=WRITTEN rows=%d elapsed_us=%I64u bytes=%I64d",
                CSV_BENCHMARK_ROWS,legacy_elapsed_us,legacy_bytes);
