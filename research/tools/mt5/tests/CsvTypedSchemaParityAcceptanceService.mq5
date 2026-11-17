@@ -486,6 +486,24 @@ bool WriteTypedFamilyPair(const string family)
    if(binary_ok)
       binary_ok=JollaCsvWriteRow(binary,fields);
 
+   // sessions.csv has two production data-row branches: QUOTE and TRADE.
+   if(family=="sessions")
+   {
+      string second_session[8]={
+         "XAUUSD","TRADE","WEDNESDAY","9","0","86399","00:00","23:59"
+      };
+      long trade_index=9,trade_from=0,trade_to=86399;
+      uint legacy_second=0;
+      bool binary_second=false;
+      if(legacy_ok)
+         legacy_second=FileWrite(legacy,"XAUUSD","TRADE","WEDNESDAY",
+                                 trade_index,trade_from,trade_to,"00:00","23:59");
+      if(binary_ok)
+         binary_second=JollaCsvWriteRow(binary,second_session);
+      legacy_ok=legacy_ok && (legacy_second>0);
+      binary_ok=binary_ok && binary_second;
+   }
+
    FileFlush(legacy);
    FileFlush(binary);
    ulong legacy_size=FileSize(legacy);
