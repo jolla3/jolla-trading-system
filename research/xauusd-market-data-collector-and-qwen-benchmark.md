@@ -1,10 +1,10 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
-**Status:** Research-only design baseline. No broker execution capability.
+**Status:** Research-only design and implementation record; no broker execution capability. The latest host-verified XAUUSD archive metadata state and next parser/normalization gate are recorded in §11.18. Current active research input is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 missing header fingerprints have since been repaired and independently verified.
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
-**Date:** 2026-11-14
-**Scope:** Historical HFM MT5 Live/Demo collector design and Qwen benchmark preparation. Current active research admission is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; see §§11.14–11.15.
+**Date:** 2026-11-17
+**Scope:** Historical HFM MT5 collector and Qwen benchmark design; the current active research input is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only.
 
 ## 1. Decisions in this document
 
@@ -1361,3 +1361,56 @@ Acceptance tests include new/append/unchanged/recovery paths; matching and confl
 #### Implementation staged for host acceptance
 
 The implementation is committed on the current feature branch. archive_catalogue.py now reads and fingerprints a CSV header only after safe-path, full gzip, decompressed-size and SHA-256 verification, checks complete source-object identity, and supports NULL-only persistence for unchanged observations without changing source observation/head generation. ingest.py supplies the verified fingerprint for new archive objects and existing-chunk recovery; it reconciles NULL-only unchanged objects and checks populated fingerprints against the header from the observed content hash without repeatedly decompressing healthy unchanged archives. backfill_header_fingerprints.py provides exact account-mode/server scoping, default read-only preflight, explicit atomic --apply and read-only --verify-only/post-apply recomputation. The test suite now covers first-seen, unchanged, append-only, existing-chunk recovery, identity/fingerprint conflicts, dry-run, apply/idempotence, corrupt/missing/size/hash/path/encoding/header failures and rollback. **Pinned-host focused and full research test acceptance is pending. The production catalogue and archive have not been modified.**
+
+
+### 11.18 Header-fingerprint backfill complete; next source-record gate (2026-11-17)
+
+This section supersedes the pending host-acceptance and pending real-catalogue write statements in §11.17. Earlier implementation history and failure records remain preserved.
+
+#### Pinned-host acceptance
+
+The implementation was tested at feature-branch code commit `83104134d4494dddd2afd34b0a06c6fa2190c260` on the pinned host (Python 3.14.4 / DuckDB 2.0.0):
+
+- Collector source-contract tests: **6/6 passed**.
+- Header-fingerprint backfill tests: **13/13 passed**.
+- Full research suite: **237/237 passed**.
+- Final worktree: clean.
+
+Non-failing ResourceWarnings from existing test fixtures/database cleanup were emitted; no test failed because of them.
+
+#### Read-only preflight and backup
+
+The exact scope was LIVE / HFMarketsKE-Live2. The read-only preflight reported:
+
+```text
+HEADER_FP_INVENTORY=objects=271 verified=271 errors=0 missing=271 matching=0
+HEADER_FP_DRY_RUN=PASS would_update=271 catalogue_unchanged=true
+```
+
+Before applying, an SQLite online backup was created at:
+
+`$HOME/jolla-market-research/backups/index.sqlite3.before-header-fingerprint-backfill-20261117T165047Z.sqlite3`
+
+The backup passed `PRAGMA integrity_check`; the source and backup both reported 271 source objects and 271 NULL fingerprints.
+
+#### Apply and independent verification
+
+The explicit NULL-only transaction reported:
+
+```text
+HEADER_FP_APPLY=PASS updated=271 already_correct=0
+HEADER_FP_POST_VERIFY=PASS objects=271 all_fingerprints_recomputed=true
+HEADER_FP_VERIFY=PASS objects=271 all_fingerprints_recomputed=true
+```
+
+The post-apply scan and separate read-only verification both re-read the archived objects, validated gzip to EOF/CRC and decompressed size/SHA-256, parsed the logical header and independently recomputed every fingerprint. Final catalogue state for the selected scope: 271/271 correct, zero missing, zero conflicts, zero verification errors.
+
+No original CSV or gzip object was rewritten. Only the missing `source_objects.header_fingerprint` metadata was populated. The active collector/runtime, Common Files, source observations, path heads, chunks and published snapshots were not modified by this repair. No production `research.duckdb` or normalized facts were created.
+
+#### Next gate: logical CSV record identity and DuckDB gzip/ordinality
+
+Use disposable fixtures and the pinned DuckDB 2.0.0 runtime to prove the one-based logical data-record ordinal after the header. Cover UTF-8 BOM, LF/CRLF, blank records, quoted commas, quoted multiline fields, malformed widths and terminal-newline/no-terminal-newline inputs. Preserve physical line start/end only as diagnostics. Measure gzip full-object parse/filter cost and compare safe alternatives; do not assume an ordinal filter avoids full decompression.
+
+After this gate, implement explicit typed contracts for the remaining source families and connect verified candidates to the existing source-admission state machine through a required fact-writer callback. Facts, quality state, admission events and accepted checkpoints must commit in one DuckDB transaction. Production `research.duckdb` remains blocked until these parser, admission, recovery and multi-run tests pass.
+
+The two degraded tick intervals remain explicitly degraded. This work does not authorize a descriptive LIVE report, Qwen shadow runner, model training, collector runtime change or any broker command path. The active source remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD; XAUUSD247/Gold247 remains excluded.
