@@ -7,6 +7,17 @@
 // Rows are converted to UTF-8 bytes explicitly so the platform does not
 // inject delimiters or normalize embedded CR/LF characters.
 
+
+string JollaCsvLongText(const long value)
+{
+   return IntegerToString(value);
+}
+
+string JollaCsvBoolText(const bool value)
+{
+   return (value ? "true" : "false");
+}
+
 bool JollaCsvFieldNeedsQuotes(const string value)
 {
    return (StringFind(value,",")>=0 ||
