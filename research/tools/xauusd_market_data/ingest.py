@@ -38,6 +38,7 @@ from archive_catalogue import (
     recover_unreferenced_archive_objects,
     reconstruct_quality_event_occurrences,
     safe_join,
+    read_verified_archived_csv,
     verify_catalogue_integrity,
     verify_archived_gzip,
 )
@@ -897,25 +898,67 @@ def process_run(
                 observed_path=source,
             )
             if plan.relationship == "UNCHANGED":
+                soid = plan.source_object_id
+                if not soid:
+                    raise ArchiveObjectConflict(
+                        f"unchanged source has no source_object_id: {run_id}/{relative}"
+                    )
+                source_object = db.execute(
+                    """
+                    SELECT archive_path, sha256, original_size
+                    FROM source_objects WHERE source_object_id=?
+                    """,
+                    (soid,),
+                ).fetchone()
+                if source_object is None:
+                    raise ArchiveObjectConflict(
+                        f"unchanged source object is missing from catalogue: {soid}"
+                    )
+                stored_archive_path, stored_sha256, stored_size = source_object
+                if stored_sha256 != digest or stored_size != original_size:
+                    raise ArchiveObjectConflict(
+                        f"unchanged source object metadata conflicts with observed bytes: {soid}"
+                    )
+                archived_data, header_fp = read_verified_archived_csv(
+                    archive_root, stored_archive_path, digest, original_size
+                )
+                soid = commit_source_observation(
+                    db, plan, run_id=run_id, relative_path=str(relative),
+                    observed_sha256=digest, observed_size=original_size,
+                    archive_path=stored_archive_path, record_count=inspection.row_count,
+                    header_fp=header_fp,
+                )
                 if source.name == "events.csv":
                     ensure_event_occurrences_from_verified_archive(
                         db, archive_root,
                         run_id=run_id, relative_path=str(relative),
-                        digest=digest, soid=plan.source_object_id, now=now,
+                        digest=digest, soid=soid, now=now,
                     )
                 skipped += 1
                 continue
 
             existing = db.execute(
-                "SELECT 1 FROM chunks WHERE run_id=? AND relative_path=? AND sha256=?",
+                """
+                SELECT archive_path, original_size FROM chunks
+                WHERE run_id=? AND relative_path=? AND sha256=?
+                """,
                 (run_id, str(relative), digest),
             ).fetchone()
 
             if existing:
+                stored_archive_path, stored_size = existing
+                if stored_size != original_size:
+                    raise ArchiveObjectConflict(
+                        f"existing chunk size conflicts with source: {run_id}/{relative}"
+                    )
+                _archived_data, header_fp = read_verified_archived_csv(
+                    archive_root, stored_archive_path, digest, original_size
+                )
                 soid = commit_source_observation(
                     db, plan, run_id=run_id, relative_path=str(relative),
                     observed_sha256=digest, observed_size=original_size,
-                    archive_path=str(archive_rel), record_count=inspection.row_count,
+                    archive_path=stored_archive_path, record_count=inspection.row_count,
+                    header_fp=header_fp,
                 )
                 if source.name == "events.csv":
                     ensure_event_occurrences_from_verified_archive(
@@ -938,6 +981,12 @@ def process_run(
                     f"existing object preserved at {destination}"
                 )
 
+            # Read the published object back, verify gzip CRC/size/hash, and
+            # derive the schema fingerprint from those exact immutable bytes.
+            archived_data, header_fp = read_verified_archived_csv(
+                archive_root, archive_rel, digest, original_size
+            )
+
             status = "valid" if not issues else "degraded"
             db.execute(
                 """
@@ -955,14 +1004,9 @@ def process_run(
                 db, plan, run_id=run_id, relative_path=str(relative),
                 observed_sha256=digest, observed_size=original_size,
                 archive_path=str(archive_rel), record_count=inspection.row_count,
+                header_fp=header_fp,
             )
             # All content-dependent records from verified archived bytes
-            with gzip.open(destination, "rb") as zf:
-                archived_data = zf.read()
-            if hashlib.sha256(archived_data).hexdigest() != digest:
-                raise ArchiveObjectConflict(
-                    f"archived bytes hash mismatch for {destination}"
-                )
             insert_symbol_specs_from_bytes(db, run_id, source.name, digest, archived_data)
             insert_quality_events_from_bytes(db, run_id, source.name, digest, archived_data)
             if source.name == "events.csv":
