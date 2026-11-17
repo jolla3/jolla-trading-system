@@ -22,10 +22,23 @@ class CollectorSourceContractTests(unittest.TestCase):
         )
         self.assertEqual(defaults, ["XAUUSD"])
 
-    def test_csv_writer_uses_utf8_and_detects_bom_only_new_files(self) -> None:
-        writer = self.source.split("int OpenAppendCsv(", 1)[1].split("bool IsNewFile(", 1)[0]
-        self.assertIn("FILE_ANSI", writer)
-        self.assertIn("CP_UTF8", writer)
+    def test_csv_writer_uses_binary_utf8_and_detects_bom_only_new_files(self) -> None:
+        self.assertIn('#include "JollaCsvWriter.mqh"', self.source)
+
+        opener = self.source.split("int OpenAppendCsv(", 1)[1].split("bool IsNewFile(", 1)[0]
+        self.assertIn("FILE_BIN", opener)
+        self.assertNotIn("FILE_ANSI", opener)
+
+        shared_writer_path = ROOT / "research" / "tools" / "mt5" / "JollaCsvWriter.mqh"
+        shared_writer = shared_writer_path.read_text(encoding="utf-8")
+        self.assertIn(
+            "StringToCharArray(record,utf8_bytes,0,WHOLE_ARRAY,CP_UTF8)",
+            shared_writer,
+        )
+        self.assertIn(
+            "FileWriteArray(file_handle,utf8_bytes,0,payload_bytes)",
+            shared_writer,
+        )
 
         new_file_check = self.source.split("bool IsNewFile(", 1)[1].split("void AppendEventRow(", 1)[0]
         self.assertIn("FileSize(handle)<=3", new_file_check)
