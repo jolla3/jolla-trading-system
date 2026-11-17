@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained; the current delivery position is recorded in Sections 17.7–17.15. The active milestone is the read-only HFM LIVE / HFMarketsKE-Live2 / XAUUSD research foundation and descriptive analysis toolkit design. Archive/catalogue hardening, source admission/quarantine, the read-only tick catalogue adapter and snapshot reconciliation are implemented. The latest malformed-row fail-closed correction awaits pinned-host acceptance; full archive/snapshot verification, source-record semantics, typed source-family adapters and the normalized fact loader remain open. The broader AI trading system and its later authorization stages remain the intended destination.  
+**Status:** Long-term product destination retained; the current delivery position is recorded in Sections 17.7–17.16. The active milestone is the HFM LIVE / HFMarketsKE-Live2 / XAUUSD research foundation and descriptive analysis toolkit. The 271-object raw archive and ten published LIVE snapshots have now passed read-only integrity/catalogue verification. A source-object header-fingerprint metadata omission and exact-HEAD host acceptance remain open; semantic source admission, source-record semantics, typed source-family adapters and the normalized fact loader are not yet complete. The broader AI trading system and its later authorization stages remain the intended destination.  
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -1209,3 +1209,46 @@ This does not establish that every gzip object has now passed a full hash/size v
 7. Produce reproducible descriptive reports and frozen datasets. Only after sufficient validated observations exist should market-regime/predictive research begin.
 
 No code, collector/runtime change, trading capability, strategy, ML training or AI decision runner is authorized by this design section.
+
+
+## 17.16. LIVE raw archive verification and catalogue metadata gap (2026-11-17)
+
+This section supersedes the earlier statements in §17.14 that full archive verification and real snapshot catalogue reconciliation were still open.
+
+### Operator-verified evidence
+
+At repository HEAD `2d3885267b69a2b485c69abc539db3180c9f67e8`, the operator ran a read-only inventory against the existing archive and SQLite catalogue:
+
+- 2 scoped runs: LIVE / HFMarketsKE-Live2.
+- 271 catalogued source objects; all 271 gzip objects were read to EOF and their decompressed byte counts and SHA-256 hashes matched the catalogue.
+- All 271 objects parsed as UTF-8-SIG CSV; all catalogue record counts matched parsed logical data-record counts.
+- 379,521 logical data records in total: 285,797 tick rows, 85,777 poll-metric rows, 7,656 bar rows and 291 supporting records (events, manifests, sessions, symbol specifications, clocks, forming bars and quote snapshots).
+- No empty CSV records, one width-anomalous row, and no archive or CSV parse failures.
+- SQLite `integrity_check=ok`; zero foreign-key violations.
+- The single width anomaly is the previously identified STOPPED-run `events.csv` record 4: 16 fields against a 15-field header. Raw bytes and occurrence evidence remain preserved.
+- A separate read-only snapshot reconciliation on the same archive/catalogue state reported all 10 published LIVE JSON snapshots as CATALOGUED_AND_VERIFIED, with zero missing catalogue rows, missing archives, recoverable gzip orphans or unidentifiable gzip orphans.
+
+The archive-object integrity gate and the ten-snapshot catalogue reconciliation are therefore closed for the observed state. This does not establish that every parsed market record is semantically valid or eligible for a continuous market-data metric.
+
+### Header-fingerprint result is a metadata omission, not 271 schema failures
+
+The inventory reported 271 header-fingerprint comparisons as false. Source inspection explains this result: `archive_catalogue.py` defines `header_fingerprint()` and `commit_source_observation()` accepts `header_fp`, but neither source-object registration call in `ingest.py::process_run()` supplies that argument. The inventory therefore compared a correctly computed CSV-header hash with an unpopulated catalogue field. This is not evidence of 271 malformed or mismatched CSV headers.
+
+A direct read-only SQL count of NULL/non-NULL `source_objects.header_fingerprint` values should confirm the persisted state before repair. A code fix must handle both new observations and already-catalogued UNCHANGED objects: `commit_source_observation()` currently returns early for UNCHANGED, so merely adding `header_fp` to the two existing call sites will not backfill existing rows. Backfill only missing metadata derived from the exact hash-verified immutable object; do not overwrite a non-NULL conflicting value silently and do not rewrite gzip bytes.
+
+### Quality and admission boundary
+
+The earlier 12 `ingest_issues` and five `run_quality_issues` remain quality findings, not 17 independent defects. The distinct issues include the malformed event occurrence, CopyTicks error 4403 with a degraded/paused poll in the STOPPED run, and an UNVERIFIED batch/poll pause in the RUNNING run. Preserve all source records. Affected intervals must remain distinguishable from verified continuous coverage.
+
+The inventory verifies gzip integrity, CSV readability, row counts and broad field shapes. It does not run every family-specific semantic validator, prove source-record ordinals against all CSV edge cases, close the collector/exporter coexistence gate, or admit records into DuckDB. The observed tick and bar rows are not yet normalized research facts.
+
+### Next work order
+
+1. Confirm the catalogue fingerprint NULL/non-NULL counts with one compact read-only query.
+2. Update the source-object metadata path and safe NULL-only backfill, with focused tests for new, unchanged, missing and conflicting metadata.
+3. Run focused archive/ingestor tests and the complete research suite on the pinned host. The final malformed-row fail-closed change still needs exact-HEAD host acceptance.
+4. Build the source-family admission matrix from concise SQL summaries and existing quality evidence; do not repeat the 271-object verbose inventory.
+5. Prove logical CSV record numbering and DuckDB gzip/ordinality cost before selecting the append strategy.
+6. Only after those gates, implement typed source-family adapters and the transactional DuckDB fact writer. Production `research.duckdb` remains uncreated.
+
+The active source boundary remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO remains engineering-only; Gold247/XAUUSD247 remains excluded. Do not modify or restart the active MT5 collector/runtime, and do not add a trading command path.
