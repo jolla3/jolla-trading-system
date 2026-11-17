@@ -156,6 +156,28 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
             after.close()
         self.assertEqual(nulls_after, nulls_before)
 
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = backfill.main([
+                "--catalogue", str(self.catalogue),
+                "--archive", str(self.archive),
+                "--account-mode", "LIVE",
+                "--server", "HFMarketsKE-Live2",
+            ])
+        self.assertEqual(result, 0)
+        self.assertIn("HEADER_FP_DRY_RUN=PASS would_update=2", output.getvalue())
+
+        unchanged = self._connect()
+        try:
+            self.assertEqual(
+                unchanged.execute(
+                    "SELECT COUNT(*) FROM source_objects WHERE header_fingerprint IS NULL"
+                ).fetchone()[0],
+                2,
+            )
+        finally:
+            unchanged.close()
+
     def test_apply_updates_only_nulls_and_is_idempotent(self) -> None:
         data_a = self._csv_bytes(["field", "value"], [["run_id", "r1"]])
         data_b = self._csv_bytes(["symbol", "bid", "ask"], [["XAUUSD", "4000", "4000.1"]])
