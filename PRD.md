@@ -1416,7 +1416,7 @@ Add one compatibility fixture created with the current legacy `FILE_CSV|FILE_ANS
 
 The schema fixture values should put special characters in the production fields that can genuinely carry variable text, notably event detail, manifest value, and symbol description/path/reason. Keep numeric and boolean fields as the canonical strings emitted by current collector code. For controlled status/enum fields, retain realistic current labels and verify their exact spelling. The generic serializer fixture continues to carry the complete CR/LF/CRLF/Unicode/leading-zero matrix.
 
-The current per-row binary writer benchmark is approximately 1.94x slower than the legacy writer on 20,000 rows, with equal output size. Preserve this measured fact. Before considering optimization, add measurements at representative row counts (at minimum 1, 10, 100, 1,000, 5,000 and 20,000) and compare a bounded buffered/chunked binary-write candidate against per-row binary and legacy output. Buffering may not change field values, record boundaries, partial-write handling, or flush/close durability. Do not add an arbitrary speed threshold before measuring.
+The initial 20,000-row per-row binary run measured approximately 1.94× the legacy writer time. Subsequent three-trial comparisons tested both 100-row string concatenation and bounded 64 KiB/256 KiB byte buffers. Both candidates preserve exact output for the tick-shaped fixture, but neither is selected: string concatenation regressed at large sizes, while byte-buffer gains over per-row binary were small and inconsistent. The completed results, limitations and decision are recorded below. Do not trade away the established CSV escaping contract for the legacy writer's synthetic speed advantage.
 
 Acceptance from this gate means test evidence for schema serialization and append mechanics only. It is still not production integration. All ten collector schemas remain unchanged until a separate, reviewed migration converts every header and row callsite, preserves canonical value rendering, and is tested on an isolated copy.
 
@@ -1479,19 +1479,36 @@ These are single observed timings from this run, not stable latency guarantees. 
 
 The legacy writer remains the fastest path in this simple tick-shaped fixture, but that does not solve the CSV correctness defect: the fixture contains no arbitrary comma/quote/newline text. The separate serializer and ten-schema append tests establish the escaping contract. Do not trade that correctness requirement away based on this benchmark.
 
-#### Next bounded byte-buffer experiment (design only)
+#### Bounded byte-buffer benchmark: correctness accepted, optimization not selected (2026-11-17)
 
-The next candidate must avoid repeated string concatenation:
+The chart-independent `CsvWriterByteBufferBenchmarkService.mq5` compiled with **0 errors and 0 warnings** and ran in the isolated portable terminal. The host confirmed the installed source and shared helper matched the repository versions and that the compiled `.ex5` was present. The Service wrote only to its reserved local `MQL5/Files` outputs.
 
-1. Serialize each row once with `JollaCsvSerializeRow()`.
-2. Convert that row to UTF-8 into a reusable `uchar[]` scratch array using `StringToCharArray(..., WHOLE_ARRAY, CP_UTF8)`. Exclude only the terminal NUL that the function copies with `WHOLE_ARRAY`.
-3. Copy the payload bytes into a reusable fixed-size byte buffer using `ArrayCopy()`, at the current byte offset. Test 64 KiB and 256 KiB capacities.
-4. When the next row will not fit, write the current complete-record buffer with `FileWriteArray()`, then append the row. If a single row is larger than the buffer, flush pending complete records and write that row directly. Never split a CSV record across separate append operations.
-5. Check every `FileWriteArray()` return count against the requested byte count, write the final remainder, and retain the same final `FileFlush()` placement used by the comparison writers.
+The independent Python verifier accepted all 24 expected files across six row counts and four writers. It checked exact expected values and 25-column widths, strict UTF-8 decoding, CRLF termination, no BOM/NUL, and byte-for-byte equality against the legacy output for every row count.
 
-This design keeps the accumulation buffer bounded; the one-row serialization/scratch storage scales only with the current record. It avoids MQL5 string `+=` on the batch and avoids resizing the accumulation buffer in the row loop. Official API contracts: [`StringToCharArray`](https://www.mql5.com/en/docs/convert/stringtochararray) documents the copied terminal NUL; [`ArrayCopy`](https://www.mql5.com/en/docs/array/arraycopy) documents copying into a destination offset.
+Final result: `CSV_BYTEBUF_VERIFY=PASS sizes=6 writers=4 byte_parity_checks=18 records=104468 bytes=25051736`.
 
-The follow-up remains a test-only local-files benchmark. It will compare per-row binary, 64 KiB byte-buffer, 256 KiB byte-buffer and legacy `FileWrite()` at 1, 10, 100, 1,000, 5,000 and 20,000 rows, with three timing trials and rotated writer order. An independent Python verifier must prove exact parsed values and byte parity for every output. These are candidate measurements only; no speed threshold is presumed and no production writer is selected until the evidence is reviewed.
+Three timing trials were run per row count, with the leading writer rotated between trials. The following are the measured medians in microseconds from this isolated Wine/MT5 run:
+
+| Data rows | Per-row binary | 64 KiB byte buffer | 256 KiB byte buffer | Legacy `FileWrite()` |
+|---:|---:|---:|---:|---:|
+| 1 | 5 | 6 | 5 | 2 |
+| 10 | 36 | 34 | 33 | 28 |
+| 100 | 339 | 336 | 324 | 156 |
+| 1,000 | 3,385 | 3,210 | 3,561 | 1,597 |
+| 5,000 | 17,869 | 21,809 | 17,034 | 8,784 |
+| 20,000 | 77,618 | 73,920 | 74,275 | 41,751 |
+
+These values are not stable latency guarantees. The timed interval starts after file open and header write and ends before the final terminal-level `FileFlush()` and `FileClose()`. It includes per-row serialization and write calls, including the final byte-buffer remainder write, but does not measure flush/close latency or full production append lifecycle.
+
+At 20,000 rows, the 64 KiB and 256 KiB buffers improve on per-row binary by only about 4.8% and 4.3%, respectively. At 5,000 rows, the 64 KiB buffer is about 22% slower; the 256 KiB buffer is about 4.7% faster. Results at 1,000 rows also split, with 64 KiB slightly faster and 256 KiB slightly slower. The legacy writer is about 1.86× faster than per-row binary at 20,000 rows in this fixture.
+
+**Decision:** do not adopt either byte-buffer size as a production optimization. The small, inconsistent improvement at the largest synthetic batch does not justify another writer path, fixed memory allocation and buffer-flush failure handling. The earlier 100-row string-concatenation candidate remains rejected as slower at 5,000 and 20,000 rows.
+
+The legacy writer's speed does not make it a safe replacement: the benchmark's tick-shaped fixture does not contain arbitrary comma/quote/newline values, while the archived malformed `events.csv` row proves that the current collector's legacy CSV path can shift columns when dynamic text contains a comma. Preserve the escaping correctness requirement; do not revert to legacy `FileWrite()` merely for this synthetic speed result.
+
+The benchmark uses local `MQL5/Files`, one open handle per output file, and excludes final flush/close from its timed interval. The production collector uses `FILE_COMMON|FILE_SHARE_READ`; its tick writer keeps an append handle through a batch and flushes/closes at chunk transitions or batch completion, while several lower-volume writers open, flush and close for each call. These lifecycle differences mean this experiment is a controlled serializer/write-call comparison, not a production end-to-end throughput measurement.
+
+Before deciding the production writer integration, measure actual LIVE collector tick batch sizes and run a separate test-only benchmark that reproduces the production `FILE_COMMON` flags, seek-to-end append behavior, shared-read flag and writer-specific open/flush/close lifecycle. Keep that test in a unique disposable Common Files directory. Include both write-only and end-to-end timings, and retain the exact byte/parse parity gate. Do not use the active collector directory.
 
 #### Required production migration and remaining gates
 
@@ -1501,6 +1518,6 @@ The follow-up remains a test-only local-files benchmark. It will compare per-row
 4. Preserve existing file bytes. The verified close/reopen test used a disposable unique Common Files subdirectory; never run integration against the active collector's Common Files directory.
 5. Compile and exercise an isolated collector copy before a separate production migration review. The current work has not changed, compiled, attached or restarted the live collector.
 
-The original serializer benchmark's two-run average (78,367 μs binary versus 40,431.5 μs legacy) remains recorded above as a separate run. The later writer comparison measured 77,284 μs versus 49,534 μs in one run; do not combine these samples into one ratio. Actual collector batch-size distribution and timer impact still need measurement before any integration decision.
+The original serializer benchmark's two-run average (78,367 μs binary versus 40,431.5 μs legacy), the first writer-comparison run (77,284 μs versus 49,534 μs) and the later three-trial byte-buffer run are separate experiments; do not combine their samples. The remaining performance evidence is the actual LIVE collector batch-size distribution and a production-lifecycle FILE_COMMON comparison with flush/close included.
 
 No active collector/runtime change, terminal restart, source rewrite, trading path or production `research.duckdb` is authorized here.
