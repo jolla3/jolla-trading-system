@@ -93,6 +93,9 @@ void OnStart()
    string company=AccountInfoString(ACCOUNT_COMPANY);
    string company_upper=company;
    StringToUpper(company_upper);
+   StringReplace(company_upper," ","");
+   StringReplace(company_upper,"-","");
+   StringReplace(company_upper,"_","");
    ENUM_ACCOUNT_TRADE_MODE account_mode=
       (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
 

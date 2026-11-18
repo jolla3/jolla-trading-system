@@ -6,7 +6,7 @@ These tools are for **Research authorization only**. They collect and archive ma
 
 Source: \`mt5/JollaGoldReadOnlyCollector.mq5\` (EA version 1.06).
 
-Copy it into the active terminal's \`MQL5/Experts/\` directory, not \`MQL5/Scripts/\`, because it uses EA event handlers \`OnInit\`, \`OnTimer\` and \`OnDeinit\`. Compile the copied source in that terminal's MetaEditor.
+Copy both `mt5/JollaGoldReadOnlyCollector.mq5` and its required include `mt5/JollaCsvWriter.mqh` into the active terminal's `MQL5/Experts/` directory, keeping the two files side by side. Do not put the EA in `MQL5/Scripts/`: it uses EA event handlers `OnInit`, `OnTimer` and `OnDeinit`. Compile the copied source in that terminal's MetaEditor.
 
 Collector source input default in the repository is now `XAUUSD` only (source patch commit `51af6d130e05bbc2e48752adba3ba0d4fdf8338a`). A static source-contract test guards this default; run the full host test suite and compile a future copy in MetaEditor before deployment. The inspected 2026-11-16 LIVE run manifest also recorded `configured_symbols=XAUUSD`. This repository edit does not alter the already-running terminal instance. `XAUUSD247` remains separate historical evidence.
 

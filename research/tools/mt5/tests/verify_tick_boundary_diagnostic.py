@@ -29,6 +29,7 @@ def main() -> int:
         "TerminalInfoInteger(TERMINAL_CONNECTED)", "TickSignature(ticks[i])",
         "BOUNDARY_DIAGNOSTIC_TICK", "BOUNDARY_DIAGNOSTIC_RESULT",
         "InpExpectedServer", "SYMBOL_SELECT",
+        'StringReplace(company_upper," ","");',
     ]
     missing = [item for item in required if item not in source]
     if missing:
