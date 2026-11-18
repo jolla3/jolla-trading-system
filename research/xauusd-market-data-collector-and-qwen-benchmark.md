@@ -1414,3 +1414,77 @@ Use disposable fixtures and the pinned DuckDB 2.0.0 runtime to prove the one-bas
 After this gate, implement explicit typed contracts for the remaining source families and connect verified candidates to the existing source-admission state machine through a required fact-writer callback. Facts, quality state, admission events and accepted checkpoints must commit in one DuckDB transaction. Production `research.duckdb` remains blocked until these parser, admission, recovery and multi-run tests pass.
 
 The two degraded tick intervals remain explicitly degraded. This work does not authorize a descriptive LIVE report, Qwen shadow runner, model training, collector runtime change or any broker command path. The active source remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD; XAUUSD247/Gold247 remains excluded.
+
+
+### 11.19 Parallel analysis-toolkit and data-quality milestone (2026-11-18)
+
+This update clarifies the immediate development roadmap. It preserves the HFM LIVE XAUUSD source boundary, the long-term local-first AI-trader objective and all historical evidence. It does not authorize a LIVE report from unadmitted records, a collector runtime change, model training or broker execution.
+
+#### Verified research-tool acceptance
+
+At feature-branch commit `05d0a3546a339a858eef6c39047324e4284b708c`, the operator ran the complete pinned-host research suite:
+
+```text
+Ran 257 tests in 24.637s
+OK
+```
+
+All 12 modules under `research/tools/xauusd_market_data/tests` were discovered. The earlier two ResourceWarning diagnostics from gzip fixture creation are no longer emitted after the fixture file handles were explicitly closed.
+
+The exact closed benchmark fixture was audited read-only:
+
+```text
+PINNED_FIXTURE_AUDIT=PASS files=8 source_rows=183273 eligible_rows=183272
+```
+
+All eight source-file hashes matched. Logical source sequence 1–183,273 is retained; only 1–183,272 is the eligible benchmark prefix because the final record belongs to a batch crossing the hourly boundary. The excluded final record is not deleted or rewritten. This proves the pinned fixture, not all historical LIVE coverage or production normalized ingestion.
+
+#### Dataset separation for engineering and research
+
+The production standard-XAUUSD research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The normalized LIVE store, coverage denominators and any standard-XAUUSD descriptive report must reject all other environment/server/symbol identities.
+
+The completed Gold247 / XAUUSD247 run is a separate engineering dataset that may be used now to develop and test archive/ingestion, idempotent replay, integrity validation, tick/spread/quote-gap/bar/clock calculations and report generation. Retain its own broker, account environment, server, symbol, run ID, capture period and time-valid contract specifications. Keep it in a separate engineering namespace or disposable database. It must never be merged into the HFM LIVE XAUUSD normalized store or represented as standard-XAUUSD behaviour. The roadmap's instrument-difference question is an independent comparative research track, not a combined price series; it requires independent quality/provenance acceptance and session/contract-aware denominators for each side.
+
+Synthetic fixtures remain necessary for parser edge cases, failure injection and deterministic calculations. They complement the completed engineering dataset rather than replacing it.
+
+#### Initial tool and integrity scope
+
+The first read-only analysis tools are tick frequency, spread distribution, quote-gap/inter-arrival, volatility/range, session, bar integrity and clock consistency. Every calculation records version, units, time basis, exact source revisions, valid/excluded sample counts and coverage denominator.
+
+The historical quality engine is built beside these tools. It checks raw-record preservation, strict logical CSV identity, tick ordering and bid/ask validity, duplicate candles, candle time ordering, missing intervals with session-closure awareness, OHLC consistency, server/UTC/Africa-Nairobi clock consistency, archive hashes/CRC, and replay idempotency. Quality findings are preserved rather than silently repaired. A report must show degraded intervals and cannot claim verified continuity through them.
+
+The storage model remains three-part:
+1. Immutable content-addressed raw archive.
+2. Typed normalized research database, with source occurrence identity, source epochs, quality state, checkpoints and atomic append/replay.
+3. Versioned research datasets/features reproducible from archived observations.
+
+The current DuckDB source-admission foundation is not the production fact loader. Production database creation remains blocked until a fact-writer callback commits facts, quality occurrences, admission events and checkpoints in one transaction and append/reversion/quarantine/crash-recovery/multi-run tests pass.
+
+#### Parallel four-week plan
+
+| Dates | Main work |
+|---|---|
+| 2026-11-16–20 | Architecture review; audit the separate Gold247 engineering run; first tick-frequency/spread tools; immutable archive/replay checks; continue HFM LIVE collection unchanged. |
+| 2026-11-23–27 | First HFM LIVE XAUUSD descriptive report if source admission, data quality, time mapping and coverage support it; session/spread/volatility/gap analysis. |
+| 2026-11-30–2026-12-04 | Price-action, volatility/range and transparent market-regime measurements with frozen test sets. |
+| 2026-12-07–11 | Review roughly four weeks of source coverage, freeze a reproducible initial baseline, document uncertainty and missing evidence. |
+
+The four-week interval is a review target, not a claim of representativeness. Development of tools and pure analysis functions starts now; LIVE collection continues in parallel.
+
+#### Collector operations
+
+The Gold247 handoff reports 29,371 polling calls, 4,510 persisted ticks, two significant slow polling operations, zero reported CopyTicks errors and successful final integrity reconciliation. The HFM LIVE collector is reported to remain operational. The exporter is reported compiled/installed, with nine snapshots validated including M1/M5/M15 OHLC aggregation. These are operator-reported progress figures in this document and should be independently checked against source files/manifests before being cited as audited measurements.
+
+Do not randomly patch the v1.05 collector. Investigate the slow CopyTicks calls from existing timings/batch/cursor evidence before proposing a change. Trace the meaning of `terminal_trade_allowed=true` to its exact source/API semantics and compare terminal-level permission, account permission and the Algo Trading switch independently. No live runtime change is included in this milestone.
+
+#### Immediate work order and challenge
+
+1. Inventory and validate Gold247's provenance, schema, tick ordering, quote validity, bars and timestamps in its isolated engineering dataset.
+2. Implement reusable quality primitives and the first tick-frequency/spread tools, initially using the isolated completed run and synthetic edge fixtures.
+3. In parallel, complete the HFM LIVE logical CSV ordinal and pinned DuckDB 2.0.0 gzip/ordinality experiment. This parser gate controls safe LIVE ingestion, not development of independent analysis functions.
+4. Complete typed adapters for every source family and the one-transaction normalized fact writer; test replaying the same run twice, append, changed prefix, reversion, durable quarantine, failure recovery and multiple runs.
+5. Produce the first LIVE XAUUSD report only after the exact LIVE input passes admission and the report discloses its coverage and quality limits.
+
+The architecture should remain local-first and measured: streaming reads, bounded batches, one serialized DuckDB writer, explicit locks/transactions and the current initial host resource limits. Kafka, distributed workers, multiple database writers or a permanent Parquet mirror are not justified before evidence shows the local design cannot handle the target record volume.
+
+The long-term AI-trader destination remains intact. This milestone builds trustworthy evidence and descriptive measurements; it does not authorize predictive claims, Qwen decision authority, Demo/Live execution or broker commands.

@@ -326,7 +326,7 @@ Full design and failure contract: architecture.md §16.8.14 and research/xauusd-
 
 ## 17. Current LIVE XAUUSD raw-data status (2026-11-17)
 
-- Scope: HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. Gold247/XAUUSD247 is excluded.
+- Standard LIVE research scope: HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD only. Gold247/XAUUSD247 is excluded from that store/baseline, but its completed run may be used in a separate engineering/test namespace for parser, ingestion, integrity and analysis-tool validation.
 - Raw archive: 271/271 gzip objects verified by decompressed SHA-256 and byte count; 271/271 CSV objects parsed; catalogue record counts matched; 379,521 logical records; one malformed-width event row; SQLite integrity OK and zero FK violations.
 - Snapshots: 10/10 published LIVE JSON snapshots are catalogued and verified; no missing rows/archives or gzip orphans.
 - Quality: retain the malformed event occurrence, CopyTicks 4403 degraded poll and UNVERIFIED batch/poll as explicit quality evidence. Do not treat affected intervals as continuous verified tick coverage.
@@ -390,7 +390,7 @@ Full details: PRD.md §17.17, architecture.md §16.8.16 and research/xauusd-mark
 
 ### Current data-quality boundary
 
-The raw archive preserves the STOPPED-run CopyTicks error 4403 interval and the RUNNING-run UNVERIFIED cursor-boundary interval. Both remain degraded evidence and cannot be represented as verified continuous tick coverage. The malformed historical event record also remains unchanged. XAUUSD247/Gold247 is excluded from the active research input.
+The raw archive preserves the STOPPED-run CopyTicks error 4403 interval and the RUNNING-run UNVERIFIED cursor-boundary interval. Both remain degraded evidence and cannot be represented as verified continuous tick coverage. The malformed historical event record also remains unchanged. XAUUSD247/Gold247 is excluded from the HFM LIVE XAUUSD store/baseline; its separate engineering/test use is defined in §20.
 
 ### Next gate
 
@@ -407,3 +407,57 @@ After that, complete typed source-family adapters and integrate them with the Du
 - No active MT5 collector runtime change.
 
 The enduring product remains one local-first, account-scoped, portfolio-aware AI trader with separate entry and position-management decisions, one pinned model authority, a deterministic account supervisor and one execution coordinator. The data toolkit is its evidence foundation, not a replacement product.
+
+
+## 20. Parallel market-data engineering and research milestone (2026-11-18)
+
+### Product destination
+
+The long-term target remains one local-first, account-scoped, portfolio-aware AI trader, with controlled model authority, deterministic account/risk supervision and a single execution coordinator. The market-data system is its evidence foundation. Collection, data engineering/analysis and later market intelligence are separate responsibilities.
+
+### Current evidence
+
+- **Complete research tests:** 257/257 passed on the pinned host at branch commit `05d0a3546a339a858eef6c39047324e4284b708c`; 12 test modules; 24.637 seconds. The previously reported gzip-fixture ResourceWarnings no longer appeared.
+- **Pinned HFM LIVE fixture:** read-only audit passed all eight file hashes; 183,273 source rows, 183,272 eligible benchmark-prefix rows. The final crossing-batch row remains preserved but outside the eligible prefix.
+- **MT5 progress supplied by the operator:** v1.05 Gold247 run reports 29,371 polls, 4,510 persisted ticks, two slow polls, zero CopyTicks errors and successful final reconciliation. HFM LIVE collection remains running; exporter is reported compiled/installed and nine snapshots passed including M1/M5/M15 OHLC aggregation. Treat those as operator-reported until independently re-audited.
+- **Still missing:** production normalized DuckDB fact loader, production research database, historical quality engine, analytical tools, admitted LIVE fact dataset and LIVE descriptive report.
+
+### Dataset boundaries
+
+- **LIVE baseline:** HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD only. All standard-XAUUSD reports and distributions use admitted records from this tuple.
+- **Gold247 engineering lane:** the completed XAUUSD247 run may be used separately to develop and test archive/ingestion/replay, integrity checks, analysis calculations and report generation. Keep its own broker/environment/server/symbol/run/contract metadata and separate storage/namespace. Never pool it with HFM LIVE, use it as LIVE coverage or describe it as standard-XAUUSD behaviour.
+- A possible XAUUSD-versus-XAUUSD247 comparison is a distinct, separately labelled research question requiring independent quality/provenance and contract/session-aware analysis.
+- DEMO and synthetic fixtures remain explicitly labelled engineering inputs.
+
+### Three data responsibilities
+
+1. Immutable raw archive with hashes and complete run/source identity.
+2. Typed normalized research database with quality findings, stable source-occurrence identity, append checkpoints and atomic replay/admission state.
+3. Versioned derived research datasets with formula versions, units, source revisions, denominators and reproducible parameters.
+
+### First analysis toolkit
+
+Tick frequency; spread distributions; quote-gap/inter-arrival; volatility/range; session behaviour; bar integrity; clock consistency. Quality validation runs alongside each tool. No fabricated ticks/candles, no invalid-to-zero coercion, no blind UTC offset, and no chart/report metric without formula and denominator.
+
+### Roadmap
+
+| Dates | Outcome |
+|---|---|
+| Nov 16–20 | Docs/architecture audit; audit Gold247 as a separate engineering fixture; first tick-frequency and spread tools; immutable archive/replay verification; continue HFM LIVE collection untouched. |
+| Nov 23–27 | First HFM LIVE descriptive report only if admitted coverage supports it; session, spread, volatility and gap analysis. |
+| Nov 30–Dec 4 | Price-action, volatility/range and transparent regime features with validation. |
+| Dec 7–11 | Review approximately four weeks of collection, freeze reproducible baseline datasets, record uncertainty and gaps. |
+
+Four weeks is a review horizon, not an automatic sufficiency threshold. Tool development starts now and does not wait for LIVE history to accumulate.
+
+### Immediate next work
+
+1. Audit the completed Gold247 run's provenance and historical tick/bar/quote integrity in its isolated engineering namespace.
+2. Develop the quality primitives and first tick-frequency/spread tools; use exact source identity, versioned formulas, units and coverage denominators.
+3. In parallel, prove HFM LIVE logical CSV record numbering and DuckDB 2.0.0 gzip/ordinality behaviour with disposable fixtures.
+4. Finish typed source-family adapters and the transactional DuckDB fact writer, then prove idempotent replay, append, quarantine, crash recovery and multi-run behaviour.
+5. Produce LIVE reports only from admitted HFM LIVE XAUUSD facts.
+
+### Operational boundaries
+
+Do not patch/restart/reconfigure the functioning v1.05 collector for opportunistic optimization. Investigate slow CopyTicks operations from existing metrics first. Audit `terminal_trade_allowed=true` by tracing the exact API/source meaning and comparing terminal permission, account permission and Algo Trading switch independently. No active collector runtime test, model training, Qwen decision authority or broker execution is authorized.

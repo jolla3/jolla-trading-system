@@ -1109,11 +1109,11 @@ A separate read-only revision classification found 261 catalogued source files u
 5. Close exporter/collector coexistence and source-record-number semantics, including gzip/ordinality cost, before authorizing normalized fact loading.
 6. Only then update the typed normalized-store design and implement a disposable-fixture normalizer. Production database creation remains a separate approval gate.
 
-The active source remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is not research input. XAUUSD247/Gold247 is excluded entirely from this active research path. The active MT5 collector/runtime must not be stopped, restarted, reconfigured or patched as part of these gates.
+The HFM LIVE / HFMarketsKE-Live2 / XAUUSD tuple remains the only input to the standard-XAUUSD LIVE research store and reports. DEMO is not LIVE research input. Gold247/XAUUSD247 is permitted only in its separate engineering/test dataset and in any explicitly isolated, source-labelled comparison; it is never mixed into the HFM LIVE baseline. The active MT5 collector/runtime must not be stopped, restarted, reconfigured or patched as part of these gates.
 
 ## 17.15 XAUUSD research toolkit and data-quality engine design (2026-11-17)
 
-**Status:** Architecture/design only. No analytical module or normalized fact loader is implemented by this section. The product destination in Sections 1–11 remains unchanged. The active research dataset is exactly **HFM LIVE / HFMarketsKE-Live2 / XAUUSD**. No other instrument's observations, files, fixtures or metrics may enter this workstream. Disposable synthetic fixtures are permitted for engineering tests only.
+**Status:** Architecture/design only. No analytical module or normalized fact loader is implemented by this section. The product destination in Sections 1–11 remains unchanged. The authoritative standard-XAUUSD market-research input and LIVE baseline is exactly **HFM / LIVE / HFMarketsKE-Live2 / XAUUSD**. Its normalized LIVE store and all standard-XAUUSD behavioural reports must reject other account modes, servers and symbols. The separately completed Gold247 / XAUUSD247 run may be used in a clearly isolated engineering dataset to develop and test archive handling, ingestion/replay, integrity checks, analytical calculations and report generation. It must retain its own broker, symbol, environment, server, run and contract-specification identity; it must never be silently admitted to the HFM LIVE XAUUSD store, pooled into its denominators, or treated as representative standard-XAUUSD behaviour. Any explicit XAUUSD-versus-XAUUSD247 comparison is a separate, labelled research question, not a merged baseline. Synthetic fixtures remain permitted for deterministic edge-case tests.
 
 ### Product objective
 
@@ -1251,7 +1251,7 @@ The inventory verifies gzip integrity, CSV readability, row counts and broad fie
 5. Prove logical CSV record numbering and DuckDB gzip/ordinality cost before selecting the append strategy.
 6. Only after those gates, implement typed source-family adapters and the transactional DuckDB fact writer. Production `research.duckdb` remains uncreated.
 
-The active source boundary remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO remains engineering-only; Gold247/XAUUSD247 remains excluded. Do not modify or restart the active MT5 collector/runtime, and do not add a trading command path.
+The standard LIVE research source remains HFM / LIVE / HFMarketsKE-Live2 / XAUUSD only. DEMO is engineering-only. Gold247/XAUUSD247 remains outside this LIVE store and baseline but may be used in a separate, explicitly identified engineering/test dataset as defined in §17.20. Do not modify or restart the active MT5 collector/runtime, and do not add a trading command path.
 
 ## 17.17 LIVE tick-quality findings and collector CSV serialization defect (2026-11-17)
 
@@ -1697,4 +1697,112 @@ The existing quality exceptions remain part of the evidence: the STOPPED-run Cop
 
 The next gate is the **logical CSV record-identity and pinned DuckDB gzip/ordinality experiment**, using disposable fixtures and DuckDB 2.0.0. Prove source-record ordinals for UTF-8 BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths, and final-newline/no-final-newline cases. Measure full gzip parse/filter cost versus safe alternatives; do not assume a logical suffix filter avoids full decompression.
 
-After that gate, complete explicit typed validators/adapters for each source family, then finalize the transactional DuckDB fact writer and failure/replay tests. Production `research.duckdb` remains uncreated until those gates pass. The active scope remains HFM LIVE / HFMarketsKE-Live2 / XAUUSD only; XAUUSD247/Gold247 remains excluded. No active collector/runtime mutation, strategy change, AI decision runner or trading authority is authorized by this update.
+After that gate, complete explicit typed validators/adapters for each source family, then finalize the transactional DuckDB fact writer and failure/replay tests. Production `research.duckdb` remains uncreated until those gates pass. The active LIVE XAUUSD scope remains HFM / LIVE / HFMarketsKE-Live2 / XAUUSD only. Gold247/XAUUSD247 is excluded from that LIVE store and baseline, but its separate engineering/test role is defined in §17.20. No active collector/runtime mutation, strategy change, AI decision runner or trading authority is authorized by this update.
+
+
+## 17.20 Parallel market-data engineering and research roadmap (2026-11-18)
+
+This dated milestone updates the immediate work sequence without deleting the product destination, prior decisions or historical evidence. The long-term product remains a local-first, account-scoped, portfolio-aware AI trader. Reliable collection and research data are its evidence foundation; the analytical toolkit is not a replacement product and does not gain trading authority.
+
+### 17.20.1 Accepted evidence as of 2026-11-18
+
+At branch commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host reported the complete research suite:
+
+```text
+Ran 257 tests in 24.637s
+OK
+```
+
+All 12 test modules under `research/tools/xauusd_market_data/tests` were discovered. The prior two gzip-fixture ResourceWarnings were absent after the explicit fixture-handle correction.
+
+The exact closed HFM LIVE benchmark fixture was then audited read-only:
+
+```text
+PINNED_FIXTURE_AUDIT=PASS files=8 source_rows=183273 eligible_rows=183272
+```
+
+All eight pinned file hashes matched. Source sequence 1–183,273 is preserved; the benchmark-eligible prefix is 1–183,272. Sequence 183,273 remains in the raw source but is outside the eligible benchmark prefix because its batch crosses the hourly-file boundary. This establishes the exact pinned fixture and the current test suite. It does not establish production normalized ingestion, full-history coverage, an implemented analysis toolkit or a LIVE market report.
+
+The MT5 progress figures supplied for this roadmap are operator-reported unless a later section records an independent audit. The completed Gold247 run is reported as 4,510 persisted ticks from 29,371 polling calls, with two significant slow polling operations, zero reported CopyTicks errors and successful final integrity reconciliation. The HFM LIVE collector is reported as continuing to produce source records. The snapshot exporter is reported compiled/installed, with nine snapshots validated including exact M1/M5/M15 OHLC aggregation. Observed coexistence samples showed no degradation; this is useful evidence, not proof of zero impact under every workload. Do not upgrade these operator-reported summaries into independently verified claims without checking the underlying immutable files, manifests and logs.
+
+### 17.20.2 Dataset lanes and non-negotiable separation
+
+**Standard-XAUUSD LIVE lane:** the only active market-research baseline is HFM / LIVE / HFMarketsKE-Live2 / exact symbol XAUUSD. LIVE descriptive reports and standard-XAUUSD distributions must be built solely from independently admitted records carrying this identity.
+
+**Separate Gold247 engineering lane:** the completed Gold247 / XAUUSD247 run may be used immediately as a separate, source-labelled development and validation dataset. Permitted uses include exercising archive publication, ingestion, idempotent replay, data-quality checks, tick/spread/quote-gap calculations, bar integrity checks, clock calculations and report-generation code. It may be used to expose engineering defects before those tools are run against the growing HFM LIVE archive. It must retain its own broker, symbol, account environment, server, run ID and time-valid contract specifications. It must live in a separate fixture/engineering namespace or disposable database and may not be admitted into the HFM LIVE XAUUSD normalized store, pooled with LIVE measurements, or presented as a standard-XAUUSD behavioural baseline.
+
+The initial research question about differences between standard XAUUSD and XAUUSD247 remains a **separate comparative question**. It requires independent provenance and quality gates for each instrument, distinct contract/session/time semantics, comparable observation windows where the question requires them, and separately reported denominators. It must not be answered by concatenating the two series or treating a small completed run as representative. Historical wording that excludes XAUUSD247 from the active LIVE XAUUSD input remains correct; it must not be interpreted as prohibiting the isolated engineering use defined here.
+
+DEMO data and synthetic fixtures remain separately labelled engineering inputs. No source's records may silently cross dataset boundaries.
+
+### 17.20.3 Product purpose and initial analytical questions
+
+Build a reproducible, read-only market-data analysis toolkit that answers what the feed recorded, how complete and trustworthy those observations are, and what descriptive measurements can be derived without inventing missing market activity. Initial questions:
+
+1. **Market microstructure:** how do bid/ask quotes, spread and quote availability behave over time?
+2. **Volatility:** how does observed movement and range vary over defined intervals?
+3. **Session behaviour:** how do Asian, London and New York periods differ, with session definitions tied to verified broker-time/UTC conversion?
+4. **Price movement:** how do tick observations relate to completed candle structures?
+5. **Market regimes:** can transparent, versioned descriptive rules distinguish quiet, trending and volatile conditions?
+6. **Instrument comparison:** how do separately verified standard XAUUSD and XAUUSD247 observations differ, without merging their histories or contract assumptions?
+
+The first tools are:
+
+| Tool | Required output |
+|---|---|
+| Tick-frequency analyser | Counts/rates over explicit windows, sample coverage and eligible-record denominator |
+| Spread analyser | Bid/ask validity, spread distribution, quantiles and time/session breakdown |
+| Quote-gap analyser | Inter-quote intervals, long gaps and feed-availability coverage |
+| Volatility analyser | Versioned price-change/range measures over explicit horizons |
+| Session analyser | Activity and distributions by verified session boundaries |
+| Bar-integrity analyser | Ordering, duplicate identity, missing expected intervals, OHLC consistency and closure-aware gaps |
+| Clock analyser | Raw server/GMT/local observations, offsets, drift and uncertainty; no blind fixed-offset conversion |
+
+The illustrative report values in earlier planning material (including example ticks/second, spread, active-session share and quote interval) are **format placeholders, not measured results**. They must never be copied into an actual report as observations.
+
+### 17.20.4 Historical data-quality engine
+
+The quality engine is built alongside the analytical tools, not as a later cleanup task. It must examine:
+
+- source schema, strict CSV decoding/parsing, logical record identity and raw-record preservation;
+- tick ordering, sequence continuity, timestamps, bid/ask validity and duplicate identity;
+- quote/poll cadence, gaps, overlap and cursor-boundary semantics;
+- candle timestamps, ordering, duplicates, missing intervals with verified scheduled closures, and OHLC consistency (`low <= min(open, close) <= max(open, close) <= high`);
+- broker-server wall time versus UTC/GMT and Africa/Nairobi local display time, using contemporaneous clock evidence rather than a single hard-coded offset;
+- instrument specifications and effective times, so price, tick-size, contract, volume, margin and session assumptions are not treated as permanent constants;
+- replay behaviour: ingesting an identical completed source run twice must be idempotent and must not duplicate observations.
+
+A quality finding is first-class data. Missing records are not synthesized, invalid values do not become zero, uncertain timestamps are not silently normalized, and degraded intervals remain visible in every downstream coverage denominator.
+
+### 17.20.5 Three persistent data responsibilities
+
+1. **Raw archive:** original collector outputs and snapshot payloads, preserved byte-for-byte with content hashes, source identity and run IDs. Never edit the archived source to fix a parser or feature bug.
+2. **Normalized research database:** structured, typed observations for ticks, quotes, poll metrics, clock samples, completed bars, forming-bar sightings, sessions/specifications and collector events. Standard LIVE and separate engineering inputs retain their distinct source identities and admission boundaries.
+3. **Research datasets:** versioned, reproducible measurements and features derived from admitted normalized observations. Each dataset records source revisions, formulas, units, quality status, sample/coverage denominators and generation parameters. A derived dataset must be rebuildable from immutable archived observations.
+
+The raw archive and SQLite catalogue remain separate from DuckDB facts. DuckDB ingestion is append-aware and replayable; facts, occurrence-quality state, admission events and accepted checkpoints commit in one transaction. Production `research.duckdb` remains blocked until parser identity, source-family validation, archive admission, crash recovery, append/reversion/quarantine and multi-run replay tests pass. A separate disposable engineering store may be used to validate tooling without weakening the LIVE admission gate.
+
+### 17.20.6 Collector operations and safety
+
+The current v1.05 collector is treated as a working data source. Do not patch, reconfigure, detach, restart or redeploy it to investigate an interesting metric. Investigate the two reported slow CopyTicks operations by tracing existing poll-duration/batch evidence first. Separately audit the meaning and source code for `terminal_trade_allowed=true` against terminal-level permissions, account-level permissions and the actual Algo Trading switch; those are distinct states and must not be conflated. Any future source modification requires a separate reviewed change and isolated acceptance path.
+
+### 17.20.7 Four-week parallel roadmap
+
+| Dates (2026) | Main deliverables |
+|---|---|
+| **Nov 16–20: Foundation** | Audit PRD/architecture and source schemas; inventory and verify the separate completed Gold247 engineering run; complete its historical integrity checks; build the first tick-frequency and spread tools; prove immutable archive and replay behaviour; continue HFM LIVE collection unchanged. |
+| **Nov 23–27: Market research** | If LIVE coverage and admission quality support it, produce the first HFM LIVE XAUUSD descriptive report; analyse sessions, spread, volatility and missing-data periods with explicit denominators. |
+| **Nov 30–Dec 4: Research features** | Develop price-action, volatility/range and transparent market-regime measurements; test calculations against frozen, traceable datasets and synthetic edge cases. |
+| **Dec 7–11: Initial research baseline** | Review the available collection coverage (targeting four weeks from the collection start, not assuming duration proves sufficiency); compare sessions/weeks; validate derived datasets; document evidence, uncertainty and additional data requirements. |
+
+The dates are planning targets, conditional on collector health, admitted data and session availability. LIVE collection proceeds in parallel; research-tool development does not wait for four weeks of history. A LIVE report is still blocked until its inputs meet the admission and quality requirements.
+
+### 17.20.8 Challenge of the plan and implementation order
+
+The main risks are (a) silently mixing instrument or environment identities, (b) treating physical CSV lines as logical records when quoted multiline values exist, (c) counting overlapping snapshots as new candles, (d) treating market closures as missing feed data, (e) deriving UTC with a static offset, (f) holding millions of rows in Python memory, (g) allowing an idempotency key to collapse legitimate same-timestamp ticks, and (h) confusing a data-quality result with a trading signal.
+
+Avoid overengineering a distributed pipeline. The current target is a local-first pipeline on the existing host: streaming/iterative reads, bounded batches, immutable compressed archives, one serialized DuckDB writer, explicit transactions and measured memory/thread limits. Do not add a server, Kafka, permanent Parquet mirror or multi-writer architecture without measured evidence that the local design cannot meet the workload.
+
+After the document review, work in parallel on two bounded tracks: (1) isolated engineering data/tool development and the historical quality engine; (2) the HFM LIVE logical-record/DuckDB gzip-ordinality and source-admission gates. The analysis functions should be designed around typed, provenance-bearing observations and can be exercised using the separate engineering dataset and synthetic fixtures. Do not wait for the entire normalized LIVE loader to exist before developing pure analytical calculations; equally, do not label those test outputs as LIVE research.
+
+The next code milestone is the first usable read-only tick-frequency and spread analysis slice, backed by integrity checks and repeatable fixture tests. The DuckDB 2.0.0 gzip/ordinality experiment remains mandatory for selecting the safe LIVE append strategy, but it is not a reason to stall independent analytical-function development. Production LIVE fact loading and LIVE reporting retain their separate admission gates.
