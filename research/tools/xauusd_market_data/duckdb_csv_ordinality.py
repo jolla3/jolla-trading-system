@@ -603,8 +603,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         duckdb = require_duckdb()
         print(f"DUCKDB_VERSION={duckdb.__version__}")
+        parity_pass = True
         if args.self_test:
-            valid, reject = fixtures()
+            valid, _ = fixtures()
             results = run_fixture_matrix()
             parity_pass = print_fixture_results(results)
             # The CRC probe is diagnostic. Python archive verification remains
@@ -630,7 +631,7 @@ def main(argv: list[str] | None = None) -> int:
                 prefix_rows=prefix,
                 repetitions=args.repetitions,
             )
-        return 0
+        return 0 if parity_pass else 3
     except ExperimentError as exc:
         print(f"ORDINALITY_EXPERIMENT_ABORTED: {exc}", file=sys.stderr)
         return 2
