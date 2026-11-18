@@ -1,0 +1,312 @@
+from __future__ import annotations
+
+import csv
+import gzip
+import hashlib
+import io
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL_ROOT = Path(__file__).resolve().parents[1]
+if str(TOOL_ROOT) not in sys.path:
+    sys.path.insert(0, str(TOOL_ROOT))
+
+from archive_catalogue import (  # noqa: E402
+    commit_source_observation,
+    connect_catalogue,
+    header_fingerprint,
+    plan_source_observation,
+)
+from audit_collector_cadence import (  # noqa: E402
+    audit_collector_cadence,
+)
+
+
+RUN_SHORT = "test_run_001"
+RUN_ID = f"LIVE|HFMarketsKE-Live2|{RUN_SHORT}"
+MANIFEST_HEADER = ["field", "value"]
+METRIC_HEADER = [
+    "run_id", "poll_sequence", "symbol", "batch_sequence",
+    "requested_from_msc", "requested_count", "cursor_initialized_before",
+    "cursor_msc_before", "cursor_occurrences_before",
+    "call_started_server_time_calculated", "call_finished_server_time_calculated",
+    "call_started_gmt_time", "call_finished_gmt_time",
+    "started_monotonic_us", "finished_monotonic_us", "duration_us",
+    "returned_count", "copy_error", "api_status", "boundary_status",
+    "batch_capped", "cursor_msc_after", "cursor_occurrences_after",
+    "rows_persisted", "outcome",
+]
+TICK_HEADER = [
+    "symbol", "run_id", "batch_sequence", "tick_sequence",
+    "tick_time_server", "tick_time_msc_server",
+    "receive_server_time_calculated", "last_quote_server_time",
+    "receive_gmt_time", "receive_local_time",
+    "calculated_server_minus_gmt_seconds", "last_quote_lag_ms",
+    "clock_quality", "tick_age_calculated_server_ms", "flags",
+    "bid", "ask", "last", "volume", "volume_real",
+    "boundary_status", "copy_error", "batch_returned_count",
+    "batch_fresh_count", "batch_capped",
+]
+
+
+def csv_bytes(headers: list[str], rows: list[list[str]]) -> bytes:
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream, lineterminator="\r\n")
+    writer.writerow(headers)
+    writer.writerows(rows)
+    return stream.getvalue().encode("utf-8")
+
+
+def manifest_bytes(status: str = "STOPPED", poll_count: int = 2) -> bytes:
+    fields = [
+        ("collector_name", "JollaGoldReadOnlyCollector"),
+        ("collector_version", "1.05"),
+        ("run_id", RUN_SHORT),
+        ("account_mode", "LIVE"),
+        ("broker_company", "HFM"),
+        ("server", "HFMarketsKE-Live2"),
+        ("configured_symbols", "XAUUSD"),
+        ("timer_milliseconds", "500"),
+        ("max_ticks_per_poll", "20000"),
+        ("initial_tick_lookback_minutes", "15"),
+        ("run_status", "STARTING"),
+        ("run_status", "RUNNING"),
+        ("run_status", status),
+    ]
+    if status == "STOPPED":
+        fields.extend([
+            ("poll_count", str(poll_count)),
+            ("stop_server_time_calculated", "2026.11.16 12:00:01"),
+        ])
+    fields.append(("start_server_time_calculated", "2026.11.16 11:00:00"))
+    return csv_bytes(MANIFEST_HEADER, [[key, value] for key, value in fields])
+
+
+def metric_row(
+    sequence: int,
+    started: int,
+    *,
+    initialized: bool,
+    persisted: int,
+    returned: int | None = None,
+    outcome: str = "OK",
+    boundary: str | None = None,
+) -> list[str]:
+    returned_count = persisted if returned is None else returned
+    duration = 20_000
+    status = "OK" if returned_count > 0 else "EMPTY"
+    boundary_status = boundary or ("VERIFIED" if initialized else "INITIAL_WINDOW")
+    capped = returned_count >= 20_000
+    return [
+        RUN_SHORT, str(sequence), "XAUUSD", str(sequence),
+        "1794830000000", "20000", str(initialized).lower(),
+        "1794830000000", "0",
+        "2026.11.16 11:00:00", "2026.11.16 11:00:00",
+        "2026.11.16 09:00:00", "2026.11.16 09:00:00",
+        str(started), str(started + duration), str(duration),
+        str(returned_count), "0", status, boundary_status,
+        str(capped).lower(), "1794830000000", "1",
+        str(persisted), outcome,
+    ]
+
+
+def tick_row(sequence: int, timestamp: int) -> list[str]:
+    return [
+        "XAUUSD", RUN_SHORT, str(sequence), str(sequence),
+        "2026.11.16 11:00:00", str(timestamp),
+        "2026.11.16 11:00:00", "2026.11.16 11:00:00",
+        "2026.11.16 09:00:00", "2026.11.16 12:00:00",
+        "7200", "0", "fresh_quote_crosscheck", "0",
+        "6", "2000.00", "2000.10", "2000.05", "0", "0.0",
+        "VERIFIED", "0", "1", "1", "false",
+    ]
+
+
+class CadenceAuditTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.archive = self.root / "archive"
+        self.archive.mkdir()
+        self.catalogue = self.archive / "index.sqlite3"
+        self.db = connect_catalogue(self.catalogue)
+        self.db.execute(
+            """
+            INSERT INTO runs
+            (run_id, source_path, account_mode, server, broker_company,
+             account_currency, collector_version, run_status, first_seen_utc, last_ingested_utc)
+            VALUES (?, ?, 'LIVE', 'HFMarketsKE-Live2', 'HFM', 'USD', '1.05',
+                    'STOPPED', '2026-11-16T00:00:00Z', '2026-11-16T00:00:00Z')
+            """,
+            (RUN_ID, "/fixture/run"),
+        )
+        self.previous: dict[str, bytes] = {}
+        self.add_source("manifest.csv", manifest_bytes())
+        metrics = csv_bytes(METRIC_HEADER, [
+            metric_row(1, 1_000_000, initialized=False, persisted=1),
+            metric_row(2, 1_500_000, initialized=True, persisted=1),
+        ])
+        self.add_source("tick_poll_metrics.csv", metrics)
+        self.add_source(
+            "ticks_XAUUSD_20261116_11.csv",
+            csv_bytes(TICK_HEADER, [
+                tick_row(1, 1_794_830_000_000),
+                tick_row(2, 1_794_830_000_500),
+            ]),
+        )
+        self.db.commit()
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self.temporary.cleanup()
+
+    def add_source(self, relative_path: str, data: bytes) -> None:
+        digest = hashlib.sha256(data).hexdigest()
+        archive_relative = (
+            Path("runs") / "LIVE" / "HFMarketsKE-Live2" / RUN_SHORT
+            / f"{Path(relative_path).name}.{digest[:16]}.gz"
+        )
+        destination = self.archive / archive_relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(gzip.compress(data, mtime=0))
+        from csv_records import read_csv_records
+
+        headers, records = read_csv_records(io.StringIO(data.decode("utf-8-sig"), newline=""))
+        record_count = sum(1 for _ in records)
+        plan = plan_source_observation(
+            self.db,
+            run_id=RUN_ID,
+            relative_path=relative_path,
+            observed_sha256=digest,
+            observed_size=len(data),
+            previous_bytes=self.previous.get(relative_path),
+            observed_bytes=data,
+        )
+        commit_source_observation(
+            self.db,
+            plan,
+            run_id=RUN_ID,
+            relative_path=relative_path,
+            observed_sha256=digest,
+            observed_size=len(data),
+            archive_path=str(archive_relative),
+            record_count=record_count,
+            header_fp=header_fingerprint(headers),
+        )
+        self.previous[relative_path] = data
+
+    def test_complete_stopped_run_reports_measured_intervals_and_reconciles_rows(self) -> None:
+        before = hashlib.sha256(self.catalogue.read_bytes()).hexdigest()
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        after = hashlib.sha256(self.catalogue.read_bytes()).hexdigest()
+
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_COMPLETE")
+        self.assertEqual(before, after)
+        self.assertEqual(len(report["runs"]), 1)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_CAPTURE_COMPLETE")
+        self.assertTrue(run["slo_evidence_eligible"])
+        self.assertEqual(run["poll_metrics"]["record_count"], 2)
+        self.assertEqual(run["poll_metrics"]["adjacent_start_to_start_interval_ms"]["p50"], 500.0)
+        self.assertEqual(run["poll_metrics"]["startup_rows_persisted"], 1)
+        self.assertEqual(run["poll_metrics"]["steady_state_rows_persisted"], 1)
+        self.assertEqual(run["row_reconciliation"]["status"], "MATCH")
+        self.assertEqual(run["tick_sources"]["logical_record_count"], 2)
+        self.assertFalse(report["read_only_guarantees"]["production_research_duckdb_created"])
+
+    def test_append_only_metric_revision_is_verified_as_a_byte_prefix(self) -> None:
+        extra = metric_row(3, 2_000_000, initialized=True, persisted=1)
+        original = self.previous["tick_poll_metrics.csv"]
+        appended = original + csv_bytes([], []) if False else original
+        stream = io.StringIO(newline="")
+        stream.write(original.decode("utf-8"))
+        writer = csv.writer(stream, lineterminator="\r\n")
+        writer.writerow(extra)
+        appended = stream.getvalue().encode("utf-8")
+        self.add_source("tick_poll_metrics.csv", appended)
+        # Extend the tick object and manifest to keep this stopped capture complete.
+        self.add_source(
+            "ticks_XAUUSD_20261116_11.csv",
+            csv_bytes(TICK_HEADER, [
+                tick_row(1, 1_794_830_000_000),
+                tick_row(2, 1_794_830_000_500),
+                tick_row(3, 1_794_830_001_000),
+            ]),
+        )
+        self.add_source("manifest.csv", manifest_bytes(poll_count=3))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_CAPTURE_COMPLETE")
+        self.assertEqual(run["verified_source_object_count"], 6)
+        self.assertEqual(run["poll_metrics"]["record_count"], 3)
+
+    def test_poll_sequence_gap_and_final_poll_count_mismatch_are_not_hidden(self) -> None:
+        metrics = csv_bytes(METRIC_HEADER, [
+            metric_row(1, 1_000_000, initialized=False, persisted=1),
+            metric_row(3, 2_000_000, initialized=True, persisted=1),
+        ])
+        self.add_source("tick_poll_metrics.csv", metrics)
+        self.add_source("manifest.csv", manifest_bytes(poll_count=4))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_METRIC_TRACE_INCOMPLETE")
+        self.assertFalse(run["slo_evidence_eligible"])
+        self.assertEqual(run["poll_metrics"]["missing_poll_sequence_count"], 1)
+        self.assertEqual(run["poll_metrics"]["unmeasured_timer_callbacks_after_last_metric"], 1)
+
+    def test_terminal_pause_is_reported_as_capture_not_steady_state_success(self) -> None:
+        metrics = csv_bytes(METRIC_HEADER, [
+            metric_row(1, 1_000_000, initialized=False, persisted=1),
+            metric_row(
+                2, 1_500_000, initialized=True, persisted=1,
+                outcome="UNVERIFIED_PAUSED", boundary="UNVERIFIED",
+            ),
+        ])
+        self.add_source("tick_poll_metrics.csv", metrics)
+        self.add_source("manifest.csv", manifest_bytes(poll_count=4))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_AFTER_TICK_CAPTURE_PAUSE")
+        self.assertTrue(run["poll_metrics"]["terminal_pause"])
+        self.assertFalse(run["slo_evidence_eligible"])
+
+    def test_running_capture_is_explicitly_partial(self) -> None:
+        self.add_source("manifest.csv", manifest_bytes(status="RUNNING", poll_count=2))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "RUNNING_PARTIAL")
+        self.assertFalse(run["slo_evidence_eligible"])
+        self.assertEqual(run["poll_metrics"]["unmeasured_timer_callbacks_after_last_metric"], None)
+
+    def test_corrupt_archive_object_blocks_run(self) -> None:
+        head = self.db.execute(
+            "SELECT archive_path FROM source_objects WHERE run_id=? AND relative_path=?",
+            (RUN_ID, "tick_poll_metrics.csv"),
+        ).fetchone()
+        path = self.archive / head[0]
+        path.write_bytes(b"not a gzip archive")
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
+        self.assertEqual(len(report["blocked_runs"]), 1)
+
+    def test_event_time_burst_windows_use_tick_event_timestamps(self) -> None:
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        burst = report["runs"][0]["tick_sources"]["observed_event_time_burst_windows"]
+        self.assertEqual(burst["1s"]["maximum_tick_count_in_any_window"], 2)
+        self.assertEqual(burst["1s"]["observed_rate_ticks_per_second"], 2.0)
+
+if __name__ == "__main__":
+    unittest.main()

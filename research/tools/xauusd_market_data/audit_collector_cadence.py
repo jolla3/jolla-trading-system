@@ -1,0 +1,1037 @@
+#!/usr/bin/env python3
+"""Read-only audit of archived HFM LIVE XAUUSD collector cadence and tick load.
+
+The tool opens the SQLite archive catalogue in read-only/query-only mode,
+verifies immutable source histories and gzip identities, and prints JSON to
+stdout. It does not read active MT5 Common Files or create any output files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import math
+import sqlite3
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from archive_catalogue import (
+    header_fingerprint,
+    read_verified_archived_csv,
+    source_object_id,
+)
+from csv_records import read_csv_records
+
+
+ACCOUNT_MODE = "LIVE"
+SERVER = "HFMarketsKE-Live2"
+SYMBOL = "XAUUSD"
+COLLECTOR_NAME = "JollaGoldReadOnlyCollector"
+SUPPORTED_COLLECTOR_VERSION = "1.05"
+
+METRIC_HEADERS = {
+    "run_id",
+    "poll_sequence",
+    "symbol",
+    "batch_sequence",
+    "requested_from_msc",
+    "requested_count",
+    "cursor_initialized_before",
+    "cursor_msc_before",
+    "cursor_occurrences_before",
+    "call_started_server_time_calculated",
+    "call_finished_server_time_calculated",
+    "call_started_gmt_time",
+    "call_finished_gmt_time",
+    "started_monotonic_us",
+    "finished_monotonic_us",
+    "duration_us",
+    "returned_count",
+    "copy_error",
+    "api_status",
+    "boundary_status",
+    "batch_capped",
+    "cursor_msc_after",
+    "cursor_occurrences_after",
+    "rows_persisted",
+    "outcome",
+}
+TICK_HEADERS = {
+    "symbol",
+    "run_id",
+    "batch_sequence",
+    "tick_sequence",
+    "tick_time_msc_server",
+    "boundary_status",
+    "copy_error",
+    "batch_returned_count",
+    "batch_fresh_count",
+    "batch_capped",
+}
+METRIC_API_STATUSES = {"OK", "PARTIAL_ERROR", "ERROR", "EMPTY", "EMPTY_ERROR"}
+METRIC_BOUNDARY_STATUSES = {"NOT_APPLICABLE", "INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"}
+METRIC_OUTCOMES = {
+    "API_ERROR",
+    "NO_NEW_TICKS",
+    "EMPTY_WITH_ERROR",
+    "CAP_CONTINUE",
+    "CAP_NO_PROGRESS_PAUSED",
+    "PERSISTENCE_FAILED",
+    "PARTIAL_API_ERROR_PAUSED",
+    "UNVERIFIED_PAUSED",
+    "OK",
+}
+PAUSE_OUTCOMES = {
+    "CAP_NO_PROGRESS_PAUSED",
+    "PERSISTENCE_FAILED",
+    "PARTIAL_API_ERROR_PAUSED",
+    "UNVERIFIED_PAUSED",
+}
+TICK_PATH_RE = __import__("re").compile(r"ticks_XAUUSD_[0-9]{8}_[0-9]{2}\.csv\Z", __import__("re").ASCII)
+
+
+class CadenceAuditError(RuntimeError):
+    """The requested cadence evidence is incomplete or cannot be trusted."""
+
+
+@dataclass(frozen=True)
+class SourceObject:
+    source_object_id: str
+    run_id: str
+    relative_path: str
+    sha256: str
+    original_size: int
+    archive_path: str
+    header_fingerprint: str | None
+    record_count: int | None
+
+
+@dataclass(frozen=True)
+class SourceObservation:
+    observation_id: int
+    sha256: str
+    size: int
+    relationship: str
+    previous_sha256: str | None
+    source_object_id: str | None
+    object: SourceObject | None
+
+
+@dataclass(frozen=True)
+class SourceHistory:
+    relative_path: str
+    head_sha256: str
+    head_size: int
+    head_source_object_id: str
+    observation_count: int
+    observations: tuple[SourceObservation, ...]
+
+
+@dataclass(frozen=True)
+class RunSnapshot:
+    run_id: str
+    account_mode: str
+    server: str
+    broker_company: str
+    collector_version: str
+    catalogue_run_status: str
+    histories: dict[str, SourceHistory]
+
+
+def _open_readonly_catalogue(path: Path) -> sqlite3.Connection:
+    path = path.expanduser()
+    if path.is_symlink() or not path.is_file():
+        raise CadenceAuditError("catalogue must be an existing regular non-symlink file")
+    uri = path.resolve(strict=True).as_uri() + "?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=2.0)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA query_only=ON")
+    connection.execute("BEGIN")
+    return connection
+
+
+def _required_schema(connection: sqlite3.Connection) -> None:
+    required = {
+        "runs": {
+            "run_id", "account_mode", "server", "broker_company",
+            "collector_version", "run_status",
+        },
+        "source_path_heads": {
+            "run_id", "relative_path", "head_sha256", "head_source_object_id",
+            "head_size", "observation_count",
+        },
+        "source_file_observations": {
+            "id", "run_id", "relative_path", "observed_sha256", "observed_size",
+            "relationship", "previous_sha256", "source_object_id",
+        },
+        "source_objects": {
+            "source_object_id", "run_id", "relative_path", "sha256",
+            "original_size", "archive_path", "header_fingerprint", "record_count",
+        },
+    }
+    for table, columns in required.items():
+        rows = connection.execute(f"PRAGMA table_info({table})").fetchall()
+        actual = {row["name"] for row in rows}
+        if not rows or not columns.issubset(actual):
+            missing = sorted(columns - actual)
+            raise CadenceAuditError(f"catalogue schema missing {table} columns: {missing}")
+
+
+def _snapshot_catalogue(path: Path) -> list[RunSnapshot]:
+    connection = _open_readonly_catalogue(path)
+    snapshots: list[RunSnapshot] = []
+    try:
+        _required_schema(connection)
+        runs = connection.execute(
+            """
+            SELECT run_id, account_mode, server, broker_company,
+                   collector_version, run_status
+            FROM runs
+            WHERE account_mode=? AND server=?
+            ORDER BY run_id
+            """,
+            (ACCOUNT_MODE, SERVER),
+        ).fetchall()
+
+        for run in runs:
+            run_id = str(run["run_id"])
+            heads = connection.execute(
+                """
+                SELECT relative_path, head_sha256, head_source_object_id,
+                       head_size, observation_count
+                FROM source_path_heads
+                WHERE run_id=?
+                ORDER BY relative_path
+                """,
+                (run_id,),
+            ).fetchall()
+            histories: dict[str, SourceHistory] = {}
+            for head in heads:
+                relative_path = str(head["relative_path"])
+                rows = connection.execute(
+                    """
+                    SELECT
+                        o.id AS observation_id,
+                        o.observed_sha256 AS sha256,
+                        o.observed_size AS size,
+                        o.relationship AS relationship,
+                        o.previous_sha256 AS previous_sha256,
+                        o.source_object_id AS source_object_id,
+                        s.source_object_id AS soid,
+                        s.run_id AS object_run_id,
+                        s.relative_path AS object_relative_path,
+                        s.sha256 AS object_sha256,
+                        s.original_size AS object_original_size,
+                        s.archive_path AS archive_path,
+                        s.header_fingerprint AS header_fingerprint,
+                        s.record_count AS record_count
+                    FROM source_file_observations AS o
+                    LEFT JOIN source_objects AS s
+                      ON s.source_object_id=o.source_object_id
+                    WHERE o.run_id=? AND o.relative_path=?
+                    ORDER BY o.id
+                    """,
+                    (run_id, relative_path),
+                ).fetchall()
+                observations: list[SourceObservation] = []
+                for row in rows:
+                    obj = None
+                    if row["soid"] is not None:
+                        obj = SourceObject(
+                            source_object_id=str(row["soid"]),
+                            run_id=str(row["object_run_id"]),
+                            relative_path=str(row["object_relative_path"]),
+                            sha256=str(row["object_sha256"]),
+                            original_size=int(row["object_original_size"]),
+                            archive_path=str(row["archive_path"]),
+                            header_fingerprint=(
+                                None if row["header_fingerprint"] is None
+                                else str(row["header_fingerprint"])
+                            ),
+                            record_count=(
+                                None if row["record_count"] is None
+                                else int(row["record_count"])
+                            ),
+                        )
+                    observations.append(
+                        SourceObservation(
+                            observation_id=int(row["observation_id"]),
+                            sha256=str(row["sha256"]),
+                            size=int(row["size"]),
+                            relationship=str(row["relationship"]),
+                            previous_sha256=(
+                                None if row["previous_sha256"] is None
+                                else str(row["previous_sha256"])
+                            ),
+                            source_object_id=(
+                                None if row["source_object_id"] is None
+                                else str(row["source_object_id"])
+                            ),
+                            object=obj,
+                        )
+                    )
+                histories[relative_path] = SourceHistory(
+                    relative_path=relative_path,
+                    head_sha256=str(head["head_sha256"]),
+                    head_size=int(head["head_size"]),
+                    head_source_object_id=(
+                        "" if head["head_source_object_id"] is None
+                        else str(head["head_source_object_id"])
+                    ),
+                    observation_count=int(head["observation_count"]),
+                    observations=tuple(observations),
+                )
+            snapshots.append(
+                RunSnapshot(
+                    run_id=run_id,
+                    account_mode=str(run["account_mode"]),
+                    server=str(run["server"]),
+                    broker_company=str(run["broker_company"] or ""),
+                    collector_version=str(run["collector_version"] or ""),
+                    catalogue_run_status=str(run["run_status"] or ""),
+                    histories=histories,
+                )
+            )
+        connection.commit()
+    finally:
+        connection.close()
+    return snapshots
+
+
+def _parse_csv_bytes(data: bytes, label: str) -> tuple[list[str], list[dict[str, str]]]:
+    try:
+        decoded = data.decode("utf-8-sig", errors="strict")
+        headers, iterator = read_csv_records(io.StringIO(decoded, newline=""))
+        records = list(iterator)
+    except (UnicodeDecodeError, ValueError, csv_error_types()) as exc:  # type: ignore[misc]
+        raise CadenceAuditError(f"{label}: strict UTF-8/CSV parse failed: {exc}") from exc
+
+    if not headers:
+        raise CadenceAuditError(f"{label}: missing CSV header")
+    if len(headers) != len(set(headers)):
+        raise CadenceAuditError(f"{label}: duplicate CSV header names")
+    result: list[dict[str, str]] = []
+    for record in records:
+        if not record.is_well_formed:
+            raise CadenceAuditError(
+                f"{label}: malformed logical record {record.data_record_ordinal}"
+            )
+        result.append({str(key): str(value) for key, value in record.items()})
+    return list(headers), result
+
+
+def csv_error_types() -> type[BaseException]:
+    # Kept as a function so this module does not expose csv.reader as an API.
+    import csv
+    return csv.Error
+
+
+def _verify_history(
+    history: SourceHistory | None,
+    *,
+    run_id: str,
+    relative_path: str,
+    archive_root: Path,
+) -> tuple[bytes, str, int]:
+    if history is None:
+        raise CadenceAuditError(f"{run_id}/{relative_path}: source path head is missing")
+    if not history.head_source_object_id:
+        raise CadenceAuditError(f"{run_id}/{relative_path}: head source-object ID is missing")
+    if history.observation_count != len(history.observations) or not history.observations:
+        raise CadenceAuditError(
+            f"{run_id}/{relative_path}: observation count/history mismatch "
+            f"({history.observation_count}/{len(history.observations)})"
+        )
+
+    previous_data: bytes | None = None
+    previous_sha: str | None = None
+    verified_objects = 0
+    final_data = b""
+    final_header = ""
+
+    for index, observation in enumerate(history.observations):
+        obj = observation.object
+        if obj is None:
+            raise CadenceAuditError(
+                f"{run_id}/{relative_path}: observation {observation.observation_id} "
+                "has no source_objects row"
+            )
+        if (
+            obj.source_object_id != observation.source_object_id
+            or obj.run_id != run_id
+            or obj.relative_path != relative_path
+            or obj.sha256 != observation.sha256
+            or obj.original_size != observation.size
+            or obj.source_object_id != source_object_id(run_id, relative_path, observation.sha256)
+        ):
+            raise CadenceAuditError(
+                f"{run_id}/{relative_path}: source-object identity mismatch at "
+                f"observation {observation.observation_id}"
+            )
+
+        if index == 0:
+            if observation.relationship != "FIRST_SEEN" or observation.previous_sha256 is not None:
+                raise CadenceAuditError(
+                    f"{run_id}/{relative_path}: history does not begin with FIRST_SEEN"
+                )
+        else:
+            if observation.relationship != "APPEND_ONLY":
+                raise CadenceAuditError(
+                    f"{run_id}/{relative_path}: unsupported history transition "
+                    f"{observation.relationship}"
+                )
+            if observation.previous_sha256 != previous_sha:
+                raise CadenceAuditError(
+                    f"{run_id}/{relative_path}: previous_sha256 chain mismatch"
+                )
+            if previous_data is None or observation.size <= len(previous_data):
+                raise CadenceAuditError(
+                    f"{run_id}/{relative_path}: append revision did not grow"
+                )
+
+        try:
+            data, computed_header = read_verified_archived_csv(
+                archive_root,
+                obj.archive_path,
+                obj.sha256,
+                obj.original_size,
+            )
+        except Exception as exc:
+            raise CadenceAuditError(
+                f"{run_id}/{relative_path}: archive verification failed for "
+                f"{obj.archive_path}: {exc}"
+            ) from exc
+
+        if obj.header_fingerprint is not None and obj.header_fingerprint != computed_header:
+            raise CadenceAuditError(
+                f"{run_id}/{relative_path}: stored header fingerprint mismatch"
+            )
+        if obj.record_count is not None:
+            _headers, parsed = _parse_csv_bytes(data, f"{run_id}/{relative_path}")
+            if len(parsed) != obj.record_count:
+                raise CadenceAuditError(
+                    f"{run_id}/{relative_path}: record_count mismatch "
+                    f"({len(parsed)}/{obj.record_count})"
+                )
+        if previous_data is not None and not data.startswith(previous_data):
+            raise CadenceAuditError(
+                f"{run_id}/{relative_path}: APPEND_ONLY bytes are not an exact prefix extension"
+            )
+
+        previous_data = data
+        previous_sha = observation.sha256
+        final_data = data
+        final_header = computed_header
+        verified_objects += 1
+
+    last = history.observations[-1]
+    if (
+        last.sha256 != history.head_sha256
+        or last.size != history.head_size
+        or last.source_object_id != history.head_source_object_id
+    ):
+        raise CadenceAuditError(f"{run_id}/{relative_path}: source_path_heads disagrees with history")
+    return final_data, final_header, verified_objects
+
+
+def _parse_manifest(
+    data: bytes,
+    *,
+    snapshot: RunSnapshot,
+) -> dict[str, str]:
+    headers, rows = _parse_csv_bytes(data, f"{snapshot.run_id}/manifest.csv")
+    if not {"field", "value"}.issubset(headers):
+        raise CadenceAuditError(f"{snapshot.run_id}: manifest.csv schema mismatch")
+    values: dict[str, str] = {}
+    for row in rows:
+        key = row["field"]
+        value = row["value"]
+        if not key:
+            raise CadenceAuditError(f"{snapshot.run_id}: manifest has empty field name")
+        if key in values and key != "run_status" and values[key] != value:
+            raise CadenceAuditError(f"{snapshot.run_id}: conflicting duplicate manifest field {key}")
+        values[key] = value
+
+    expected_short_id = snapshot.run_id.split("|", 2)[-1]
+    if values.get("run_id") != expected_short_id:
+        raise CadenceAuditError(f"{snapshot.run_id}: manifest run_id mismatch")
+    if values.get("account_mode") != ACCOUNT_MODE or values.get("server") != SERVER:
+        raise CadenceAuditError(f"{snapshot.run_id}: manifest account/server scope mismatch")
+    company = values.get("broker_company", "")
+    if "HFM" not in company.upper() or "HFM" not in snapshot.broker_company.upper():
+        raise CadenceAuditError(f"{snapshot.run_id}: HFM company identity is not verified")
+    symbols = [part.strip() for part in values.get("configured_symbols", "").split(",") if part.strip()]
+    if symbols != [SYMBOL]:
+        raise CadenceAuditError(
+            f"{snapshot.run_id}: configured_symbols is not exactly {SYMBOL}: {symbols}"
+        )
+    if values.get("collector_name") != COLLECTOR_NAME:
+        raise CadenceAuditError(f"{snapshot.run_id}: unexpected collector identity")
+    if values.get("collector_version") != SUPPORTED_COLLECTOR_VERSION:
+        raise CadenceAuditError(
+            f"{snapshot.run_id}: unsupported collector version "
+            f"{values.get('collector_version')!r}"
+        )
+    if snapshot.collector_version and snapshot.collector_version != values["collector_version"]:
+        raise CadenceAuditError(f"{snapshot.run_id}: catalogue/manifest collector version mismatch")
+
+    for key in ("timer_milliseconds", "max_ticks_per_poll", "initial_tick_lookback_minutes"):
+        try:
+            parsed = int(values[key])
+        except (KeyError, ValueError) as exc:
+            raise CadenceAuditError(f"{snapshot.run_id}: invalid manifest field {key}") from exc
+        if parsed <= 0:
+            raise CadenceAuditError(f"{snapshot.run_id}: non-positive manifest field {key}")
+        values[key] = str(parsed)
+    if not 100 <= int(values["timer_milliseconds"]) <= 10000:
+        raise CadenceAuditError(f"{snapshot.run_id}: timer input outside collector contract")
+    if not 100 <= int(values["max_ticks_per_poll"]) <= 100000:
+        raise CadenceAuditError(f"{snapshot.run_id}: tick cap outside collector contract")
+    if not 1 <= int(values["initial_tick_lookback_minutes"]) <= 240:
+        raise CadenceAuditError(f"{snapshot.run_id}: initial lookback outside collector contract")
+    if values.get("run_status") not in {"RUNNING", "STOPPED", "STARTING"}:
+        raise CadenceAuditError(
+            f"{snapshot.run_id}: unsupported manifest run status {values.get('run_status')!r}"
+        )
+    return values
+
+
+def _int_field(row: dict[str, str], field: str, label: str) -> int:
+    try:
+        return int(row[field])
+    except (KeyError, ValueError) as exc:
+        raise CadenceAuditError(f"{label}: invalid integer field {field}") from exc
+
+
+def _bool_field(row: dict[str, str], field: str, label: str) -> bool:
+    value = row.get(field, "").lower()
+    if value not in {"true", "false"}:
+        raise CadenceAuditError(f"{label}: invalid boolean field {field}")
+    return value == "true"
+
+
+def _quantiles(values: list[float]) -> dict[str, float | int | None]:
+    if not values:
+        return {"count": 0, "min": None, "p50": None, "p90": None, "p95": None, "p99": None, "max": None}
+    ordered = sorted(values)
+
+    def q(p: float) -> float:
+        index = max(0, math.ceil(p * len(ordered)) - 1)
+        return float(ordered[index])
+
+    return {
+        "count": len(ordered),
+        "min": float(ordered[0]),
+        "p50": q(0.50),
+        "p90": q(0.90),
+        "p95": q(0.95),
+        "p99": q(0.99),
+        "max": float(ordered[-1]),
+    }
+
+
+def _parse_poll_metrics(
+    data: bytes,
+    *,
+    run_id: str,
+    manifest_run_id: str,
+    requested_count: int,
+    configured_period_ms: int,
+) -> dict[str, Any]:
+    headers, rows = _parse_csv_bytes(data, f"{run_id}/tick_poll_metrics.csv")
+    missing = sorted(METRIC_HEADERS - set(headers))
+    if missing:
+        raise CadenceAuditError(f"{run_id}: tick_poll_metrics.csv missing columns {missing}")
+
+    parsed: list[dict[str, Any]] = []
+    previous_sequence = 0
+    previous_started = -1
+    gaps: list[dict[str, int]] = []
+    intervals_ms: list[float] = []
+    durations_ms: list[float] = []
+    persisted_counts: list[int] = []
+    outcomes: Counter[str] = Counter()
+    api_statuses: Counter[str] = Counter()
+    boundary_statuses: Counter[str] = Counter()
+    startup_rows = steady_rows = returned_rows = 0
+    cap_hits = 0
+    error_polls = 0
+    pause_count = 0
+
+    for index, row in enumerate(rows, start=1):
+        label = f"{run_id}/tick_poll_metrics.csv logical record {index}"
+        if row["run_id"] != manifest_run_id or row["symbol"] != SYMBOL:
+            raise CadenceAuditError(f"{label}: run_id/symbol identity mismatch")
+
+        poll_sequence = _int_field(row, "poll_sequence", label)
+        batch_sequence = _int_field(row, "batch_sequence", label)
+        requested_from = _int_field(row, "requested_from_msc", label)
+        requested = _int_field(row, "requested_count", label)
+        started = _int_field(row, "started_monotonic_us", label)
+        finished = _int_field(row, "finished_monotonic_us", label)
+        duration = _int_field(row, "duration_us", label)
+        returned = _int_field(row, "returned_count", label)
+        copy_error = _int_field(row, "copy_error", label)
+        rows_persisted = _int_field(row, "rows_persisted", label)
+        cursor_before = _int_field(row, "cursor_msc_before", label)
+        occurrences_before = _int_field(row, "cursor_occurrences_before", label)
+        cursor_after = _int_field(row, "cursor_msc_after", label)
+        occurrences_after = _int_field(row, "cursor_occurrences_after", label)
+        cursor_initialized = _bool_field(row, "cursor_initialized_before", label)
+        capped = _bool_field(row, "batch_capped", label)
+
+        if poll_sequence <= previous_sequence:
+            raise CadenceAuditError(f"{label}: poll_sequence is not strictly increasing")
+        if previous_sequence:
+            delta_sequence = poll_sequence - previous_sequence
+            if delta_sequence > 1:
+                gaps.append({
+                    "after_poll_sequence": previous_sequence,
+                    "before_poll_sequence": poll_sequence,
+                    "missing_count": delta_sequence - 1,
+                })
+                # Do not use this span as a normal adjacent-poll interval.
+            else:
+                intervals_ms.append((started - previous_started) / 1000.0)
+        if started < 0 or finished < started or duration != finished - started:
+            raise CadenceAuditError(f"{label}: invalid monotonic duration")
+        if started <= previous_started:
+            if previous_started >= 0:
+                raise CadenceAuditError(f"{label}: monotonic start time did not increase")
+        if requested != requested_count:
+            raise CadenceAuditError(f"{label}: requested_count differs from manifest cap")
+        if requested_from < 0 or batch_sequence < 0 or rows_persisted < 0:
+            raise CadenceAuditError(f"{label}: negative cursor/batch/persisted value")
+        if returned < -1 or rows_persisted > max(returned, 0):
+            raise CadenceAuditError(f"{label}: returned/persisted row accounting is invalid")
+        if duration < 0:
+            raise CadenceAuditError(f"{label}: negative CopyTicks duration")
+        if row["api_status"] not in METRIC_API_STATUSES:
+            raise CadenceAuditError(f"{label}: unknown api_status {row['api_status']!r}")
+        if row["boundary_status"] not in METRIC_BOUNDARY_STATUSES:
+            raise CadenceAuditError(f"{label}: unknown boundary_status {row['boundary_status']!r}")
+        if row["outcome"] not in METRIC_OUTCOMES:
+            raise CadenceAuditError(f"{label}: unknown outcome {row['outcome']!r}")
+        if returned >= 0 and capped != (returned >= requested):
+            raise CadenceAuditError(f"{label}: batch_capped disagrees with returned/requested count")
+
+        previous_sequence = poll_sequence
+        previous_started = started
+        outcomes[row["outcome"]] += 1
+        api_statuses[row["api_status"]] += 1
+        boundary_statuses[row["boundary_status"]] += 1
+        durations_ms.append(duration / 1000.0)
+        persisted_counts.append(rows_persisted)
+        returned_rows += max(returned, 0)
+        if cursor_initialized:
+            steady_rows += rows_persisted
+        else:
+            startup_rows += rows_persisted
+        cap_hits += int(capped)
+        error_polls += int(copy_error != 0)
+        pause_count += int(row["outcome"] in PAUSE_OUTCOMES)
+        parsed.append({
+            "poll_sequence": poll_sequence,
+            "batch_sequence": batch_sequence,
+            "started_monotonic_us": started,
+            "finished_monotonic_us": finished,
+            "duration_us": duration,
+            "returned_count": returned,
+            "rows_persisted": rows_persisted,
+            "cursor_initialized_before": cursor_initialized,
+            "batch_capped": capped,
+            "copy_error": copy_error,
+            "boundary_status": row["boundary_status"],
+            "outcome": row["outcome"],
+            "cursor_msc_before": cursor_before,
+            "cursor_occurrences_before": occurrences_before,
+            "cursor_msc_after": cursor_after,
+            "cursor_occurrences_after": occurrences_after,
+        })
+
+    if not parsed:
+        raise CadenceAuditError(f"{run_id}: tick_poll_metrics.csv has no data records")
+
+    total_span_seconds = (
+        parsed[-1]["finished_monotonic_us"] - parsed[0]["started_monotonic_us"]
+    ) / 1_000_000.0
+    configured_excess_count = sum(value > configured_period_ms for value in intervals_ms)
+    terminal_pause = parsed[-1]["outcome"] in PAUSE_OUTCOMES
+
+    return {
+        "record_count": len(parsed),
+        "first_poll_sequence": parsed[0]["poll_sequence"],
+        "last_poll_sequence": parsed[-1]["poll_sequence"],
+        "poll_sequence_gaps": gaps,
+        "missing_poll_sequence_count": sum(gap["missing_count"] for gap in gaps),
+        "adjacent_start_to_start_interval_ms": _quantiles(intervals_ms),
+        "intervals_above_configured_period_count": configured_excess_count,
+        "configured_period_ms": configured_period_ms,
+        "copyticks_duration_ms": _quantiles(durations_ms),
+        "rows_persisted_per_poll": _quantiles([float(value) for value in persisted_counts]),
+        "returned_count_total_including_cursor_overlap": returned_rows,
+        "rows_persisted_total": startup_rows + steady_rows,
+        "startup_rows_persisted": startup_rows,
+        "steady_state_rows_persisted": steady_rows,
+        "cap_hit_count": cap_hits,
+        "api_error_poll_count": error_polls,
+        "terminal_pause_outcome_count": pause_count,
+        "outcome_counts": dict(sorted(outcomes.items())),
+        "api_status_counts": dict(sorted(api_statuses.items())),
+        "boundary_status_counts": dict(sorted(boundary_statuses.items())),
+        "measured_start_to_final_finish_seconds": total_span_seconds,
+        "terminal_pause": terminal_pause,
+        "last_outcome": parsed[-1]["outcome"],
+        "first_started_monotonic_us": parsed[0]["started_monotonic_us"],
+        "last_finished_monotonic_us": parsed[-1]["finished_monotonic_us"],
+        "last_metric_poll_sequence": parsed[-1]["poll_sequence"],
+    }
+
+
+def _max_count_in_window(sorted_times: list[int], window_ms: int) -> int:
+    left = 0
+    maximum = 0
+    for right, timestamp in enumerate(sorted_times):
+        while timestamp - sorted_times[left] >= window_ms:
+            left += 1
+        maximum = max(maximum, right - left + 1)
+    return maximum
+
+
+def _parse_tick_sources(
+    snapshots: RunSnapshot,
+    manifest_run_id: str,
+    archive_root: Path,
+) -> dict[str, Any]:
+    tick_paths = sorted(
+        path for path in snapshots.histories
+        if path.startswith("ticks_") and path.endswith(".csv")
+    )
+    unexpected = [path for path in tick_paths if not TICK_PATH_RE.fullmatch(path)]
+    if unexpected:
+        raise CadenceAuditError(
+            f"{snapshots.run_id}: unexpected tick source paths {unexpected[:5]}"
+        )
+    if not tick_paths:
+        raise CadenceAuditError(f"{snapshots.run_id}: no archived XAUUSD tick paths")
+
+    tick_times: list[int] = []
+    tick_sequences: list[int] = []
+    path_summaries: list[dict[str, Any]] = []
+    boundary_counts: Counter[str] = Counter()
+    copy_error_rows = capped_rows = 0
+    verified_object_count = 0
+
+    for relative_path in tick_paths:
+        data, _fingerprint, object_count = _verify_history(
+            snapshots.histories[relative_path],
+            run_id=snapshots.run_id,
+            relative_path=relative_path,
+            archive_root=archive_root,
+        )
+        verified_object_count += object_count
+        headers, rows = _parse_csv_bytes(data, f"{snapshots.run_id}/{relative_path}")
+        missing = sorted(TICK_HEADERS - set(headers))
+        if missing:
+            raise CadenceAuditError(f"{snapshots.run_id}/{relative_path}: missing columns {missing}")
+        path_times: list[int] = []
+        path_sequences: list[int] = []
+        path_boundary: Counter[str] = Counter()
+        for index, row in enumerate(rows, start=1):
+            label = f"{snapshots.run_id}/{relative_path} logical record {index}"
+            if row["run_id"] != manifest_run_id or row["symbol"] != SYMBOL:
+                raise CadenceAuditError(f"{label}: run_id/symbol identity mismatch")
+            timestamp = _int_field(row, "tick_time_msc_server", label)
+            sequence = _int_field(row, "tick_sequence", label)
+            copy_error = _int_field(row, "copy_error", label)
+            capped = _bool_field(row, "batch_capped", label)
+            if timestamp <= 0 or sequence <= 0:
+                raise CadenceAuditError(f"{label}: non-positive tick timestamp/sequence")
+            if row["boundary_status"] not in {"INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"}:
+                raise CadenceAuditError(f"{label}: invalid boundary_status")
+            if row["boundary_status"] == "UNVERIFIED":
+                path_boundary["UNVERIFIED"] += 1
+            else:
+                path_boundary[row["boundary_status"]] += 1
+            copy_error_rows += int(copy_error != 0)
+            capped_rows += int(capped)
+            path_times.append(timestamp)
+            path_sequences.append(sequence)
+        tick_times.extend(path_times)
+        tick_sequences.extend(path_sequences)
+        boundary_counts.update(path_boundary)
+        path_summaries.append({
+            "relative_path": relative_path,
+            "logical_records": len(rows),
+            "minimum_tick_time_msc": min(path_times) if path_times else None,
+            "maximum_tick_time_msc": max(path_times) if path_times else None,
+            "minimum_tick_sequence": min(path_sequences) if path_sequences else None,
+            "maximum_tick_sequence": max(path_sequences) if path_sequences else None,
+            "boundary_status_counts": dict(sorted(path_boundary.items())),
+        })
+
+    ordered = sorted(zip(tick_sequences, tick_times), key=lambda pair: pair[0])
+    sequence_gaps: list[dict[str, int]] = []
+    previous_sequence = 0
+    previous_time = -1
+    for sequence, timestamp in ordered:
+        if sequence <= previous_sequence:
+            raise CadenceAuditError(f"{snapshots.run_id}: duplicate/non-increasing tick_sequence")
+        if previous_sequence and sequence > previous_sequence + 1:
+            sequence_gaps.append({
+                "after_tick_sequence": previous_sequence,
+                "before_tick_sequence": sequence,
+                "missing_count": sequence - previous_sequence - 1,
+            })
+        if timestamp < previous_time:
+            raise CadenceAuditError(f"{snapshots.run_id}: tick event time moved backwards by sequence")
+        previous_sequence = sequence
+        previous_time = timestamp
+
+    sorted_times = sorted(tick_times)
+    windows = {}
+    for label, width_ms in (
+        ("1s", 1000),
+        ("1m", 60_000),
+        ("5m", 300_000),
+        ("15m", 900_000),
+        ("60m", 3_600_000),
+    ):
+        maximum_count = _max_count_in_window(sorted_times, width_ms)
+        windows[label] = {
+            "maximum_tick_count_in_any_window": maximum_count,
+            "window_seconds": width_ms / 1000.0,
+            "observed_rate_ticks_per_second": maximum_count / (width_ms / 1000.0),
+        }
+
+    return {
+        "path_count": len(tick_paths),
+        "logical_record_count": len(tick_times),
+        "path_summaries": path_summaries,
+        "tick_sequence_gaps": sequence_gaps,
+        "tick_boundary_status_counts": dict(sorted(boundary_counts.items())),
+        "tick_rows_with_copy_error": copy_error_rows,
+        "tick_rows_marked_batch_capped": capped_rows,
+        "event_time_minimum_msc": min(sorted_times) if sorted_times else None,
+        "event_time_maximum_msc": max(sorted_times) if sorted_times else None,
+        "event_time_span_seconds": (
+            (max(sorted_times) - min(sorted_times)) / 1000.0
+            if len(sorted_times) > 1 else 0.0
+        ),
+        "observed_event_time_burst_windows": windows,
+        "verified_source_objects": verified_object_count,
+    }
+
+
+def _audit_one_run(
+    snapshot: RunSnapshot,
+    archive_root: Path,
+) -> dict[str, Any]:
+    histories = snapshot.histories
+    manifest_bytes, _manifest_fp, manifest_objects = _verify_history(
+        histories.get("manifest.csv"),
+        run_id=snapshot.run_id,
+        relative_path="manifest.csv",
+        archive_root=archive_root,
+    )
+    manifest = _parse_manifest(manifest_bytes, snapshot=snapshot)
+    manifest_run_id = manifest["run_id"]
+    metrics_history = histories.get("tick_poll_metrics.csv")
+    if metrics_history is None:
+        raise CadenceAuditError(f"{snapshot.run_id}: tick_poll_metrics.csv head is missing")
+    metrics_bytes, _metric_fp, metrics_objects = _verify_history(
+        metrics_history,
+        run_id=snapshot.run_id,
+        relative_path="tick_poll_metrics.csv",
+        archive_root=archive_root,
+    )
+    metrics = _parse_poll_metrics(
+        metrics_bytes,
+        run_id=snapshot.run_id,
+        manifest_run_id=manifest_run_id,
+        requested_count=int(manifest["max_ticks_per_poll"]),
+        configured_period_ms=int(manifest["timer_milliseconds"]),
+    )
+    ticks = _parse_tick_sources(snapshot, manifest_run_id, archive_root)
+    verified_objects = manifest_objects + metrics_objects + ticks["verified_source_objects"]
+
+    run_status = manifest["run_status"]
+    poll_count: int | None = None
+    if run_status == "STOPPED":
+        poll_count = _int_field(manifest, "poll_count", snapshot.run_id)
+        if poll_count < metrics["last_metric_poll_sequence"]:
+            raise CadenceAuditError(f"{snapshot.run_id}: manifest poll_count precedes last metric row")
+        tail_missing = poll_count - metrics["last_metric_poll_sequence"]
+        metric_sequence_complete = (
+            metrics["missing_poll_sequence_count"] == 0 and tail_missing == 0
+        )
+    else:
+        tail_missing = None
+        metric_sequence_complete = False
+
+    tick_rows_match_metrics = metrics["rows_persisted_total"] == ticks["logical_record_count"]
+    if run_status == "STOPPED":
+        if tick_rows_match_metrics:
+            row_reconciliation = "MATCH"
+        else:
+            row_reconciliation = "MISMATCH"
+    else:
+        row_reconciliation = "PARTIAL_NOT_ASSERTED"
+
+    complete = (
+        run_status == "STOPPED"
+        and metric_sequence_complete
+        and tick_rows_match_metrics
+        and not metrics["terminal_pause"]
+        and not ticks["tick_sequence_gaps"]
+    )
+    if run_status != "STOPPED":
+        capture_state = "RUNNING_PARTIAL"
+    elif metrics["terminal_pause"]:
+        capture_state = "STOPPED_AFTER_TICK_CAPTURE_PAUSE"
+    elif not metric_sequence_complete:
+        capture_state = "STOPPED_METRIC_TRACE_INCOMPLETE"
+    elif not tick_rows_match_metrics or ticks["tick_sequence_gaps"]:
+        capture_state = "STOPPED_TICK_ACCOUNTING_INCOMPLETE"
+    else:
+        capture_state = "STOPPED_CAPTURE_COMPLETE"
+
+    return {
+        "run_id": snapshot.run_id,
+        "capture_state": capture_state,
+        "slo_evidence_eligible": complete,
+        "collector": {
+            "name": manifest["collector_name"],
+            "version": manifest["collector_version"],
+            "configured_symbols": manifest["configured_symbols"],
+            "timer_milliseconds": int(manifest["timer_milliseconds"]),
+            "max_ticks_per_poll": int(manifest["max_ticks_per_poll"]),
+            "initial_tick_lookback_minutes": int(manifest["initial_tick_lookback_minutes"]),
+            "manifest_run_status": run_status,
+            "catalogue_run_status": snapshot.catalogue_run_status,
+        },
+        "manifest": {
+            "source_observation_count": histories["manifest.csv"].observation_count,
+            "run_start_server_time": manifest.get("start_server_time_calculated"),
+            "run_stop_server_time": manifest.get("stop_server_time_calculated"),
+            "final_poll_count": poll_count,
+        },
+        "poll_metrics": {
+            **metrics,
+            "unmeasured_timer_callbacks_after_last_metric": tail_missing,
+            "metric_sequence_complete_for_stopped_run": metric_sequence_complete,
+        },
+        "tick_sources": {
+            key: value for key, value in ticks.items() if key != "verified_source_objects"
+        },
+        "row_reconciliation": {
+            "status": row_reconciliation,
+            "metrics_rows_persisted": metrics["rows_persisted_total"],
+            "archived_tick_rows": ticks["logical_record_count"],
+            "difference": metrics["rows_persisted_total"] - ticks["logical_record_count"],
+        },
+        "verified_source_object_count": verified_objects,
+    }
+
+
+def audit_collector_cadence(catalogue_path: Path, archive_root: Path) -> dict[str, Any]:
+    catalogue_path = catalogue_path.expanduser()
+    archive_root = archive_root.expanduser()
+    if archive_root.is_symlink() or not archive_root.is_dir():
+        raise CadenceAuditError("archive root must be an existing regular non-symlink directory")
+    snapshots = _snapshot_catalogue(catalogue_path)
+    runs: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    candidate_count = len(snapshots)
+
+    for snapshot in snapshots:
+        if "HFM" not in snapshot.broker_company.upper():
+            excluded.append({
+                "run_id": snapshot.run_id,
+                "reason": "catalogue broker_company does not identify HFM",
+            })
+            continue
+        try:
+            run_result = _audit_one_run(snapshot, archive_root.resolve(strict=True))
+        except CadenceAuditError as exc:
+            blocked.append({"run_id": snapshot.run_id, "reason": str(exc)})
+            continue
+        runs.append(run_result)
+
+    if not snapshots:
+        status = "NO_SCOPED_LIVE_RUNS_FOUND"
+    elif blocked:
+        status = "READ_ONLY_CADENCE_AUDIT_BLOCKED"
+    elif not runs:
+        status = "NO_VERIFIABLE_XAUUSD_CADENCE_RUNS"
+    else:
+        status = "READ_ONLY_CADENCE_AUDIT_COMPLETE"
+
+    return {
+        "status": status,
+        "scope": {
+            "account_mode": ACCOUNT_MODE,
+            "server": SERVER,
+            "symbol": SYMBOL,
+            "collector": COLLECTOR_NAME,
+        },
+        "read_only_guarantees": {
+            "sqlite_open_mode": "mode=ro",
+            "sqlite_query_only": True,
+            "archive_objects_modified": False,
+            "active_mt5_common_files_read": False,
+            "output_files_created": False,
+            "production_research_duckdb_created": False,
+        },
+        "candidate_run_count": candidate_count,
+        "audited_run_count": len(runs),
+        "runs": runs,
+        "excluded_runs": excluded,
+        "blocked_runs": blocked,
+        "throughput_slo": "NOT_SET: requires measured input rate and explicit outage/recovery/headroom requirements",
+        "recovery_capacity_formula": "mu >= H * lambda * (1 + D/R)",
+        "limitations": [
+            "MQL5 configured timer period is not proof of actual OnTimer callback cadence.",
+            "CopyTicks duration is API-call time only, not full handler, file-write, archive or normalizer latency.",
+            "RUNNING captures are partial and cannot establish complete run cadence.",
+            "Event-time burst maxima describe only the verified archived source windows; missing hours are not zero-activity evidence.",
+            "The Python raw archiver is operator-invoked; its scan/freshness schedule is not measured by this audit.",
+        ],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Read-only audit of archived HFM LIVE XAUUSD collector cadence and tick burst load."
+    )
+    parser.add_argument("--catalogue", type=Path, required=True, help="Existing archive index.sqlite3")
+    parser.add_argument("--archive-root", type=Path, required=True, help="Existing immutable gzip archive root")
+    args = parser.parse_args(argv)
+
+    try:
+        report = audit_collector_cadence(args.catalogue, args.archive_root)
+    except (CadenceAuditError, OSError, sqlite3.Error) as exc:
+        print(json.dumps({
+            "status": "READ_ONLY_CADENCE_AUDIT_FAILED",
+            "error": str(exc),
+            "throughput_slo": "NOT_SET",
+        }, indent=2, sort_keys=True))
+        return 1
+
+    print(json.dumps(report, indent=2, sort_keys=True))
+    if report["status"] != "READ_ONLY_CADENCE_AUDIT_COMPLETE":
+        return 1
+    if not report["runs"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
