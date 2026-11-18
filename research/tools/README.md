@@ -178,8 +178,14 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
 
 PYTHONDONTWRITEBYTECODE=1 "$PY" -B \
   "$REPO/research/tools/xauusd_market_data/duckdb_csv_ordinality.py" \
-  --self-test --benchmark --benchmark-rows 183273 --repetitions 3
+  --self-test
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B \
+  "$REPO/research/tools/xauusd_market_data/duckdb_csv_ordinality.py" \
+  --benchmark --benchmark-rows 183273 --prefix-rows 164945 --repetitions 3
 ```
+
+The parity command returns exit status 3 when it completes but finds one or more `NO_GO` cases. That is the experiment's explicit native-reader decision, not a harness crash. Run the cost command separately so the expected non-zero parity result does not stop the benchmark in a shell using `set -e`.
 
 The fixture matrix compares DuckDB gzip `read_csv ... WITH ORDINALITY` with the accepted `csv_records.read_csv_records` implementation. It runs both parallel-reader settings and covers UTF-8 BOM, LF, CRLF, blank logical records, quoted delimiters, quoted multiline fields, empty fields, terminal and non-terminal newlines, short/over-wide records and unterminated quotes. Empty fields are explicitly kept as empty VARCHAR values with `force_not_null`; schema inference is disabled. The CRC probe separately corrupts a disposable gzip trailer and observes whether both Python gzip and DuckDB reject it. Python full-stream gzip/CRC verification remains mandatory before source admission regardless of DuckDB's result.
 
