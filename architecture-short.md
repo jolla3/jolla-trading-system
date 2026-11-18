@@ -261,7 +261,7 @@ Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **1
 - UNCHANGED is a no-op only when object identity and prefix match the accepted checkpoint.
 - REVERSION, SHRUNK, PREFIX_CHANGED, PREFIX_UNKNOWN, MIGRATION_BOOTSTRAP, missing/corrupt archive objects and inconsistent observation history block the path.
 - Quarantine persists across restart and later scans. Only an auditable operator reconciliation can create a new source epoch from the current verified observed head.
-- Normalized occurrence identity is `(source_epoch_id, source_record_number)`; facts from separate epochs are not silently stitched.
+- Normalized occurrence identity is `(source_epoch_id, data_record_ordinal)`; facts from separate epochs are not silently stitched.
 - Never use `chunks.validation_status` or the latest `source_path_heads` row alone as an admission gate.
 - Facts, quality state, admission events and checkpoint commit in one DuckDB transaction. SQLite is read-only upstream inventory; no cross-database atomicity is claimed.
 - Normalize snapshot facts only from verified catalogue rows and gzip objects for the exact published JSON bytes.
@@ -315,7 +315,7 @@ Next: host-test exact HEAD; stream-verify all 271 referenced gzip objects; recon
 
 **First descriptive toolkit:** tick/quote frequency, spread distributions, quote/poll gaps, volatility/ranges, session buckets, bar integrity and clock consistency. Every output must include formula version, units, exact window, source-set fingerprint, sample/coverage denominator, provenance and quality status. These measurements describe evidence; they do not choose trade direction.
 
-**Hard rules:** preserve every source occurrence; use (source_epoch_id, source_record_number) identity; prove logical CSV record numbering separately from physical line positions; keep raw server time and only derive UTC where clock evidence supports it; distinguish closed sessions from collector outages; retain malformed/unverified observations but exclude them from metrics whose contracts require continuity; never synthesize missing ticks/bars or coerce invalid values to zero.
+**Hard rules:** preserve every source occurrence; use (source_epoch_id, data_record_ordinal) identity for normalized facts; retain legacy SQLite event `source_record_number` values unchanged (header-inclusive, first data row = 2); prove logical CSV record numbering separately from physical line positions; keep raw server time and only derive UTC where clock evidence supports it; distinguish closed sessions from collector outages; retain malformed/unverified observations but exclude them from metrics whose contracts require continuity; never synthesize missing ticks/bars or coerce invalid values to zero.
 
 **Current blockers:** latest malformed-row fix awaits pinned-host tests (45 archive, 25 ingestor, 218 full suite expected); current LIVE archive has 271 gzip objects, 266 path heads, 12 ingestion issues and five run-quality issues; SQLite integrity is ok with zero foreign-key violations, but full gzip verification and ten-snapshot catalogue reconciliation remain open. The existing catalogue adapter is tick-specific, not a complete adapter for bars/quotes/clocks/sessions/events/snapshots. Production research.duckdb remains uncreated.
 
@@ -396,7 +396,7 @@ The raw archive preserves the STOPPED-run CopyTicks error 4403 interval and the 
 
 The canonical strict Python logical-CSV reader, exact pinned eight-file fixture audit and DuckDB 2.0.0 parser experiment are complete. Native `read_csv ... WITH ORDINALITY` is NO-GO as source identity. The pinned-host synthetic comparison measured the strict Python parser plus bounded Appender path at 3.592350 seconds for 183,273 rows; this is a baseline, not production-normalizer throughput acceptance. Full gzip integrity verification remains a separate admission prerequisite.
 
-The remaining gate is a docs-first design and adversarial review of the narrow tick-only transactional fact writer. Define typed tick conversions, `(source_epoch_id, source_record_number)` identity, accepted-prefix checkpoints, verified archive input, bounded Appender batches, atomic facts/quality/admission/checkpoint commits, rollback and restart/replay semantics. Only after that design is challenged and settled should implementation begin against disposable databases. Production `research.duckdb` remains blocked until the writer passes append/reversion/quarantine/crash-recovery and multi-run tests.
+The remaining gate is a docs-first design and adversarial review of the narrow tick-only transactional fact writer. Define typed tick conversions, `(source_epoch_id, data_record_ordinal)` identity, accepted-prefix checkpoints, verified archive input, bounded Appender batches, atomic facts/quality/admission/checkpoint commits, rollback and restart/replay semantics. Only after that design is challenged and settled should implementation begin against disposable databases. Production `research.duckdb` remains blocked until the writer passes append/reversion/quarantine/crash-recovery and multi-run tests.
 
 ### Explicitly not complete
 
