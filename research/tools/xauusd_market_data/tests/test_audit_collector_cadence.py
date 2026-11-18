@@ -419,6 +419,17 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
         self.assertEqual(len(report["blocked_runs"]), 1)
 
+    def test_metrics_header_must_match_exact_v105_ordered_schema(self) -> None:
+        headers = list(METRIC_HEADER) + ["unexpected_extension"]
+        rows = [metric_row(1, 1_000_000, initialized=False, persisted=1)]
+        rows[0].append("unexpected")
+        self.add_source("tick_poll_metrics.csv", csv_bytes(headers, rows))
+        self.finalize_stopped(2)
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
+        self.assertIn("exact v1.05 ordered header", report["blocked_runs"][0]["reason"])
+
     def test_event_time_burst_windows_use_tick_event_timestamps(self) -> None:
         report = audit_collector_cadence(self.catalogue, self.archive)
         burst = report["runs"][0]["tick_sources"]["observed_event_time_burst_windows"]

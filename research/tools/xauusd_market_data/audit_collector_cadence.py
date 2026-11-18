@@ -72,6 +72,61 @@ TICK_HEADERS = {
     "batch_fresh_count",
     "batch_capped",
 }
+METRIC_COLUMN_ORDER = (
+    "run_id",
+    "poll_sequence",
+    "symbol",
+    "batch_sequence",
+    "requested_from_msc",
+    "requested_count",
+    "cursor_initialized_before",
+    "cursor_msc_before",
+    "cursor_occurrences_before",
+    "call_started_server_time_calculated",
+    "call_finished_server_time_calculated",
+    "call_started_gmt_time",
+    "call_finished_gmt_time",
+    "started_monotonic_us",
+    "finished_monotonic_us",
+    "duration_us",
+    "returned_count",
+    "copy_error",
+    "api_status",
+    "boundary_status",
+    "batch_capped",
+    "cursor_msc_after",
+    "cursor_occurrences_after",
+    "rows_persisted",
+    "outcome",
+)
+TICK_COLUMN_ORDER = (
+    "symbol",
+    "run_id",
+    "batch_sequence",
+    "tick_sequence",
+    "tick_time_server",
+    "tick_time_msc_server",
+    "receive_server_time_calculated",
+    "last_quote_server_time",
+    "receive_gmt_time",
+    "receive_local_time",
+    "calculated_server_minus_gmt_seconds",
+    "last_quote_lag_ms",
+    "clock_quality",
+    "tick_age_calculated_server_ms",
+    "flags",
+    "bid",
+    "ask",
+    "last",
+    "volume",
+    "volume_real",
+    "boundary_status",
+    "copy_error",
+    "batch_returned_count",
+    "batch_fresh_count",
+    "batch_capped",
+)
+
 METRIC_API_STATUSES = {"OK", "PARTIAL_ERROR", "ERROR", "EMPTY", "EMPTY_ERROR"}
 METRIC_BOUNDARY_STATUSES = {"NOT_APPLICABLE", "INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"}
 METRIC_OUTCOMES = {
@@ -547,9 +602,11 @@ def _parse_poll_metrics(
     configured_period_ms: int,
 ) -> dict[str, Any]:
     headers, rows = _parse_csv_bytes(data, f"{run_id}/tick_poll_metrics.csv")
-    missing = sorted(METRIC_HEADERS - set(headers))
-    if missing:
-        raise CadenceAuditError(f"{run_id}: tick_poll_metrics.csv missing columns {missing}")
+    if headers != list(METRIC_COLUMN_ORDER):
+        raise CadenceAuditError(
+            f"{run_id}: tick_poll_metrics.csv does not match the exact v1.05 ordered header; "
+            f"expected={list(METRIC_COLUMN_ORDER)!r}, actual={headers!r}"
+        )
 
     parsed: list[dict[str, Any]] = []
     previous_sequence = 0
@@ -765,9 +822,11 @@ def _parse_tick_sources(
         )
         verified_object_count += object_count
         headers, rows = _parse_csv_bytes(data, f"{snapshots.run_id}/{relative_path}")
-        missing = sorted(TICK_HEADERS - set(headers))
-        if missing:
-            raise CadenceAuditError(f"{snapshots.run_id}/{relative_path}: missing columns {missing}")
+        if headers != list(TICK_COLUMN_ORDER):
+            raise CadenceAuditError(
+                f"{snapshots.run_id}/{relative_path}: does not match the exact v1.05 "
+                f"ordered tick header; expected={list(TICK_COLUMN_ORDER)!r}, actual={headers!r}"
+            )
         path_times: list[int] = []
         path_sequences: list[int] = []
         path_boundary: Counter[str] = Counter()
