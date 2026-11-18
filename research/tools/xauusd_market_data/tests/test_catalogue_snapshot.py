@@ -217,6 +217,15 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self.assertEqual(bundle.snapshot.observations[0].header_fingerprint, header_fingerprint(HEADERS))
         self.assertEqual(bundle.accepted_prefix_sha256, hashlib.sha256(data).hexdigest())
         self.assertIsNone(bundle.exact_prefix_matches_checkpoint)
+        verified = bundle.verified_tick_source
+        self.assertEqual(verified.archive_root, str(self.archive_root.resolve()))
+        self.assertEqual(verified.source_object_id, bundle.snapshot.head.source_object_id)
+        self.assertEqual(verified.sha256, hashlib.sha256(data).hexdigest())
+        self.assertEqual(verified.original_size, len(data))
+        self.assertEqual(verified.complete_record_count, 1)
+        self.assertEqual(verified.observed_record_count, 1)
+        self.assertEqual(verified.header_fingerprint, header_fingerprint(HEADERS))
+        self.assertTrue(verified.ends_with_line_terminator)
 
     def test_global_observation_id_gaps_are_valid(self) -> None:
         data = self._first_data()
