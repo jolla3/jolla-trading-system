@@ -1754,3 +1754,19 @@ The API acquires a stable per-database sidecar with nonblocking exclusive `flock
 The focused module has 11 test methods covering pre-connect contention, normal release, SIGKILL release/reacquisition without replacing the inode, descriptor non-inheritance, database/sidecar symlink and hard-link rejection, non-regular sidecars, missing-parent handling, failed DuckDB-open cleanup and double acquisition.
 
 **Validation pending:** the lock module and tests are committed but have not run on the pinned host. Run the focused test file first, then the entire research suite. The prior 305/305 result predates this implementation; the expected full-suite count is 316 if no other tests changed. The helper is not wired into a production ingestion worker; production `research.duckdb` remains prohibited.
+
+
+## 11.27 Pinned-host writer-lock validation PASS (2026-11-18)
+
+The operator fast-forward-pulled branch commit `6d4fcb5`; the worktree was clean before testing. With the pinned research interpreter/runtime:
+
+- Focused writer-lock module: **11/11 tests passed in 1.448 seconds**.
+- Complete research suite: **316/316 tests passed in 14.796 seconds (OK)**.
+
+The focused tests cover second-process contention and pre-connect rejection, normal release, same-sidecar-inode reacquisition, SIGKILL release without sidecar unlink/replacement, close-on-exec/non-inheritable descriptor behavior, restrictive mode, symlink/hard-link/non-regular path rejection, missing-parent refusal, DuckDB-open failure cleanup and double-acquire refusal.
+
+This is operator-run pinned-host evidence, not CI. It supersedes §11.26's pending-host-validation statement and the preceding 305-test suite count for the current branch.
+
+The standalone Linux helper is accepted at focused host-test level. It is not yet integrated into an ingestion worker because that worker does not exist. The lock remains advisory and only coordinates cooperating application writers; DuckDB's native file lock is a separate guard.
+
+Still open: baseline/append/unchanged/partial-tail/reconciliation behavior across fresh processes and persistent disposable databases; lock integration into a future worker lifecycle; P1 throughput, peak RSS, Appender/transaction duration, DB/WAL growth, restart cost and external-reader behavior; and full restore/rebuild. Production `research.duckdb` remains prohibited pending all P0/P1 gates and separate review. The real-source scope remains HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD only; synthetic fixtures are for deterministic software tests and failure injection, never market observations.
