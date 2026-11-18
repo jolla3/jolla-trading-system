@@ -1658,3 +1658,14 @@ The audit used Python `Decimal` directly on the source tokens; no binary floatin
 This clears only the historical numeric-representability gate for freezing the v1 Decimal columns. It is not proof of market-data quality, complete market coverage, future range bounds, valid quote semantics, run-wide sequence continuity or correctness of the forthcoming normalized writer. Those remain separate validations and acceptance gates. The audit result is evidence from the operator's local archive, not a committed copy of market data.
 
 The full research test suite was also run by the operator on commit `f1119aaea402bc8a7a05c1309fc77bb2e7cec698`: **272 tests passed in 31.054 seconds** using the pinned research environment. This validates the code/test state at that commit; it does not test the forthcoming writer.
+
+### Implementation progress after the 2026-11-18 Decimal audit
+
+The first typed-storage implementation slice is present at branch HEAD `5743e0df2ea3775b6e709a2f1fd46f21becf602e`:
+
+- `research/tools/xauusd_market_data/tick_fact_storage.py` defines the v1 DuckDB DDL for `tick_occurrence_quality` and `tick_facts`, with the audited `DECIMAL(18,10)` and `DECIMAL(18,8)` columns, one-based BIGINT logical ordinals, and composite occurrence identity. Facts have a foreign key to the quality occurrence; quality occurrences reference the source epoch.
+- The converter requires the exact ordered 25-column schema, checks the catalogued source run and XAUUSD identity, parses integers and Decimal tokens without float conversion, preserves all five raw time strings, validates their collector syntax, and emits deterministic sorted quality codes.
+- Complete rows with invalid values become REJECTED occurrences with no fact values. Verified rows become ACCEPTED; usable rows with degraded boundary, CopyTicks error, capped-batch or unknown clock/boundary evidence become DEGRADED. Structural shape or source-identity mismatches block the path.
+- `tests/test_tick_fact_storage.py` adds 17 focused tests for conversion, bounds, identity, quality classification, schema types and foreign-key integrity.
+
+**This slice is not yet host-tested.** The earlier 272/272 result applies to commit `f1119aaea402bc8a7a05c1309fc77bb2e7cec698`, before this module and its tests were added. No archive streaming writer, strengthened admission callback result contract, fact/checkpoint integration or production DuckDB database has been implemented. The next host test must include the entire research test suite before the writer layer proceeds.
