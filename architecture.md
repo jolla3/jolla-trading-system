@@ -4,7 +4,7 @@
 **Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
-**Last updated:** 2026-11-17
+**Last updated:** 2026-11-18
 
 
 ## 1. Core architecture decision
