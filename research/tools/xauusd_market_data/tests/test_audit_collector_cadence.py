@@ -565,11 +565,11 @@ class CadenceAuditTests(unittest.TestCase):
             (RUN_ID,),
         )
         rows = [
-            event_row("TERMINAL_CONNECTED", 1),
             event_row(
                 "TICK_STREAM_STATUS", 0,
                 detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
             ),
+            event_row("TERMINAL_CONNECTED", 1),
             event_row(
                 "TICK_STREAM_STATUS", 1,
                 detail="from=INITIALIZING to=ACTIVE reason=verified_batch",
@@ -614,12 +614,12 @@ class CadenceAuditTests(unittest.TestCase):
             "UPDATE runs SET collector_version='1.06' WHERE run_id=?",
             (RUN_ID,),
         )
-        self.add_source("events.csv", csv_bytes(EVENT_HEADER, [
-            event_row("TERMINAL_CONNECTED", 1),
+        self.replace_source_history_for_fixture("events.csv", csv_bytes(EVENT_HEADER, [
             event_row(
                 "TICK_STREAM_STATUS", 0,
                 detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
             ),
+            event_row("TERMINAL_CONNECTED", 1),
             event_row(
                 "TICK_STREAM_STATUS", 1,
                 detail="from=INITIALIZING to=ACTIVE reason=verified_batch",
@@ -650,11 +650,11 @@ class CadenceAuditTests(unittest.TestCase):
             (RUN_ID,),
         )
         rows = [
-            event_row("TERMINAL_CONNECTED", 1),
             event_row(
                 "TICK_STREAM_STATUS", 0,
                 detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
             ),
+            event_row("TERMINAL_CONNECTED", 1),
             event_row(
                 "TICK_STREAM_STATUS", 1,
                 detail="from=INITIALIZING to=ACTIVE reason=verified_batch",
@@ -690,12 +690,12 @@ class CadenceAuditTests(unittest.TestCase):
             "UPDATE runs SET collector_version='1.06', run_status='STOPPED' WHERE run_id=?",
             (RUN_ID,),
         )
-        self.add_source("events.csv", csv_bytes(EVENT_HEADER, [
-            event_row("TERMINAL_CONNECTED", 1),
+        self.replace_source_history_for_fixture("events.csv", csv_bytes(EVENT_HEADER, [
             event_row(
                 "TICK_STREAM_STATUS", 0,
                 detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
             ),
+            event_row("TERMINAL_CONNECTED", 1),
             event_row("COLLECTOR_STOPPED", 2),
         ]))
         self.db.commit()
