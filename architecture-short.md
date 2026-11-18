@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Section 19. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification. All 271 missing header fingerprints have been repaired from verified immutable archives and independently recomputed; pinned-host acceptance at code commit `83104134d4494dddd2afd34b0a06c6fa2190c260` passed 237/237 research tests. Logical CSV source-record semantics, complete typed source-family adapters and the normalized fact loader remain pending. Future Qwen shadow evaluation and execution authorization remain separately gated.
+**Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Section 20. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed 257/257 research tests across 12 modules in 24.637 seconds. The exact closed eight-file HFM LIVE fixture passed a read-only audit: all hashes matched, with 183,273 source rows and 183,272 eligible benchmark rows. Strict Python logical-record parsing and the pinned fixture are accepted; DuckDB 2.0.0 gzip/ordinality parity and cost, typed source-family adapters and normalized facts remain pending. Future Qwen shadow evaluation and execution authorization remain separately gated.
 **Version:** 0.9  
 **Last updated:** 2026-11-17  
 **Full design:** architecture.md  
@@ -452,11 +452,11 @@ Four weeks is a review horizon, not an automatic sufficiency threshold. Tool dev
 
 ### Immediate next work
 
-1. Audit the completed Gold247 run's provenance and historical tick/bar/quote integrity in its isolated engineering namespace.
-2. Develop the quality primitives and first tick-frequency/spread tools; use exact source identity, versioned formulas, units and coverage denominators.
-3. In parallel, prove HFM LIVE logical CSV record numbering and DuckDB 2.0.0 gzip/ordinality behaviour with disposable fixtures.
-4. Finish typed source-family adapters and the transactional DuckDB fact writer, then prove idempotent replay, append, quarantine, crash recovery and multi-run behaviour.
-5. Produce LIVE reports only from admitted HFM LIVE XAUUSD facts.
+1. **Current branch gate:** complete the DuckDB 2.0.0 gzip/ordinality parity-and-cost experiment against the accepted strict Python logical-CSV reader, using disposable fixtures only. Cover BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants.
+2. Decide from measured results whether native DuckDB parsing is safe or whether strict Python parsing must feed verified bounded rows to DuckDB. Record the evidence and do not split gzip CSV on physical newlines.
+3. After that decision, build the narrow tick-only transactional fact writer and prove idempotent replay, append, prefix-change/reversion quarantine, crash recovery and multi-run behaviour before creating any production database.
+4. Continue the separate Gold247 engineering audit and pure tick-frequency/spread calculations without mixing that dataset into HFM LIVE.
+5. Add the remaining typed source-family adapters and only later consider LIVE reports from admitted HFM LIVE XAUUSD facts.
 
 ### Operational boundaries
 
