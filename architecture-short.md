@@ -605,3 +605,12 @@ At branch commit `6d4fcb5`, the operator's pinned-host run passed the focused wr
 The standalone helper is accepted at focused host-test level. It is not yet integrated into an ingestion worker; no worker exists. The helper coordinates cooperating processes only and is advisory alongside DuckDB's native lock.
 
 Next: test baseline, append, unchanged replay, partial-tail completion and explicit reconciliation across fresh processes/connections using persistent disposable DuckDB files. Then measure throughput, peak RSS, Appender/transaction timing, DB/WAL growth and restart cost. Production `research.duckdb` remains prohibited until all P0/P1 gates and separate review pass.
+
+
+## 29. Persistent process-restart/reconciliation matrix added; host validation pending
+
+New module: `research/tools/xauusd_market_data/tests/test_tick_archive_process_restarts.py` (4 tests). Each admission action runs in a fresh subprocess against one persistent disposable DuckDB file and uses the real writer-lock context.
+
+Coverage: baseline → append → unchanged NOOP; incomplete-tail DEFER → later completion at the same ordinal; quarantine → safe retry remains BLOCKED → full-history explicit reconciliation into a new epoch with old facts preserved; isolation across multiple source paths and runs.
+
+The fixtures are synthetic software tests with exact LIVE / HFMarketsKE-Live2 / XAUUSD identity only. Run the focused module, then the full suite (expected 320 tests, record actual). This complements the SIGKILL crash tests; it does not establish production worker integration or P1 throughput/RSS/DB growth/rebuild acceptance. Production `research.duckdb` remains prohibited.
