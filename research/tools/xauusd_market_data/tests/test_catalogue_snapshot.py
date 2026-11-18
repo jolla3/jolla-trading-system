@@ -414,7 +414,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self.assertEqual(decision.action, AdmissionAction.APPEND)
 
     def test_blank_logical_tick_record_is_rejected(self) -> None:
-        malformed = self._first_data() + b"\\n"
+        malformed = self._first_data() + b"\n"
         self._add_revision(
             malformed,
             "FIRST_SEEN",
@@ -456,7 +456,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_newline_terminated_unterminated_quoted_record_is_rejected(self) -> None:
         malformed = self._first_data() + (
-            'XAUUSD,run-1,1,2,2026.11.17 10:00:00,1794909600002,3,4000.00,"4000.10\\n'
+            'XAUUSD,run-1,1,2,2026.11.17 10:00:00,1794909600002,3,4000.00,"4000.10\n'
         ).encode()
         self._add_revision(
             malformed,
