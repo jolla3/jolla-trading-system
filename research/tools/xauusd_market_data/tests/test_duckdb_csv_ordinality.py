@@ -10,7 +10,7 @@ if str(TOOL_DIR) not in sys.path:
     sys.path.insert(0, str(TOOL_DIR))
 
 from duckdb_csv_ordinality import (  # noqa: E402
-    ExperimentError,
+    require_duckdb,
     fixtures,
     parse_python_reference,
     require_duckdb,
@@ -75,10 +75,11 @@ class CanonicalOrdinalityExperimentTests(unittest.TestCase):
 
     def test_duckdb_integration_matrix_executes_on_the_pinned_runtime(self) -> None:
         try:
-            duckdb = require_duckdb()
-        except ExperimentError as exc:
-            self.skipTest(str(exc))
+            import duckdb
+        except ImportError:
+            self.skipTest("DuckDB is not installed in this interpreter")
         self.assertEqual(duckdb.__version__, "2.0.0")
+        require_duckdb()
         results = run_fixture_matrix()
         self.assertEqual(len(results), 24)
         self.assertTrue(
