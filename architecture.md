@@ -2704,3 +2704,19 @@ PYTHONDONTWRITEBYTECODE=1 \
 ```
 
 Then rerun the full suite. The 305/305 result predates this module; the expected total is 316 if the prior 305-test baseline is unchanged, assuming no concurrent changes. Do not claim process-lock acceptance until the actual pinned host confirms the subprocess tests. The helper is not yet used by an ingestion worker; production `research.duckdb` remains unauthorized.
+
+
+### 16.8.26 Linux writer-lock pinned-host validation (2026-11-18)
+
+The operator fast-forward-pulled branch commit `6d4fcb5`; the worktree was clean before testing. On the pinned research interpreter/runtime:
+
+- `test_duckdb_writer_lock.py`: **11/11 passed in 1.448 seconds**.
+- Complete `research/tools/xauusd_market_data/tests` suite: **316/316 passed in 14.796 seconds (OK)**.
+
+The focused result covers lock contention before the read-write DuckDB open, normal connection/lock release, reacquisition of the same sidecar inode, kernel lock release after SIGKILL without deleting/replacing the sidecar, close-on-exec behavior, restrictive file mode and unsafe path rejection/cleanup cases. This is local operator evidence, not CI. It supersedes the pending implementation-validation status in §16.8.25.
+
+**Lock helper accepted at focused host-test level.** The lock lifecycle is still not integrated into an ingestion worker because that worker does not yet exist. The lock is advisory, applies to cooperating writers only and does not replace DuckDB's native file lock. Do not claim arbitrary multi-process write safety.
+
+The 316-test run does not close the broader P0 restart matrix: baseline, append, unchanged replay, partial-tail completion and explicit reconciliation must still be exercised across fresh processes/connections with persistent disposable DuckDB files. P1 throughput, peak RSS, Appender/transaction timing, database/WAL growth, restart cost, external-reader lifecycle and restore/rebuild remain unmeasured or unaccepted. Production `research.duckdb` remains prohibited.
+
+**Next:** complete the broader persistent-file restart/reconciliation matrix on disposable databases, then measure the P1 operational envelope. Preserve the exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD real-source restriction. Synthetic fixtures remain software failure-injection inputs only; do not mutate the live collector, raw archive or SQLite catalogue.
