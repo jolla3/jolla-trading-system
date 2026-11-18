@@ -674,6 +674,7 @@ def _parse_event_log(
             "code": code,
             "poll_sequence": poll_sequence,
             "symbol": row["symbol"],
+            "detail": row["detail"],
             "batch_sequence": batch_sequence,
             "interval_start_msc": interval_start,
             "interval_end_msc": interval_end,
