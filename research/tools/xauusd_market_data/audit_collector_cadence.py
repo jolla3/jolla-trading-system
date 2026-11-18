@@ -1310,6 +1310,10 @@ def _audit_one_run(
     else:
         row_reconciliation = "PARTIAL_NOT_ASSERTED"
 
+    tick_stream_active_for_slo = (
+        manifest["collector_version"] == "1.05"
+        or tick_stream_lifecycle["final_status"] == "ACTIVE"
+    )
     complete = (
         run_status == "STOPPED"
         and metric_sequence_complete
@@ -1318,6 +1322,7 @@ def _audit_one_run(
         and not ticks["tick_sequence_gaps"]
         and not ticks["tick_quality_degraded"]
         and not events["tick_quality_event_count"]
+        and tick_stream_active_for_slo
     )
     if run_status != "STOPPED":
         capture_state = "RUNNING_PARTIAL"
@@ -1325,6 +1330,8 @@ def _audit_one_run(
         capture_state = "STOPPED_AFTER_TICK_CAPTURE_PAUSE"
     elif metrics["terminal_outcome_unresolved"]:
         capture_state = "STOPPED_WITH_UNRESOLVED_FINAL_POLL"
+    elif not tick_stream_active_for_slo:
+        capture_state = "STOPPED_TICK_STREAM_NOT_ACTIVE"
     elif not metric_sequence_complete:
         capture_state = "STOPPED_METRIC_TRACE_INCOMPLETE"
     elif ticks["tick_quality_degraded"] or events["tick_quality_event_count"]:

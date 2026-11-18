@@ -508,7 +508,7 @@ class CadenceAuditTests(unittest.TestCase):
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
-        self.assertIn("exact v1.05 ordered header", report["blocked_runs"][0]["reason"])
+        self.assertIn("exact ordered header supported by v1.05/v1.06", report["blocked_runs"][0]["reason"])
 
     def test_timer_lag_is_reported_without_being_mislabelled_tick_loss(self) -> None:
         original = self.previous["events.csv"]
@@ -673,6 +673,36 @@ class CadenceAuditTests(unittest.TestCase):
         report = audit_collector_cadence(self.catalogue, self.archive)
         self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
         self.assertIn("transition chain is discontinuous", report["blocked_runs"][0]["reason"])
+
+
+    def test_v106_stopped_without_active_tick_stream_is_not_slo_eligible(self) -> None:
+        extra = [
+            ("tick_stream_state_XAUUSD_1", "INITIALIZING"),
+            ("tick_stream_final_status_XAUUSD", "INITIALIZING"),
+            ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
+        ]
+        self.add_source(
+            "manifest.csv",
+            manifest_bytes(status="STOPPED", version="1.06", extra_fields=extra),
+        )
+        self.db.execute(
+            "UPDATE runs SET collector_version='1.06', run_status='STOPPED' WHERE run_id=?",
+            (RUN_ID,),
+        )
+        self.add_source("events.csv", csv_bytes(EVENT_HEADER, [
+            event_row(
+                "TICK_STREAM_STATUS", 0,
+                detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
+            ),
+            event_row("COLLECTOR_STOPPED", 2),
+        ]))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_TICK_STREAM_NOT_ACTIVE")
+        self.assertFalse(run["slo_evidence_eligible"])
+        self.assertEqual(run["tick_stream_lifecycle"]["final_status"], "INITIALIZING")
 
     def test_v105_stalled_status_is_derived_from_legacy_pause_event(self) -> None:
         rows = [
