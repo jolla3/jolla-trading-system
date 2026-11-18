@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained. The current HFM LIVE-only / HFMarketsKE-Live2 / XAUUSD data-foundation status and remaining acceptance gates are recorded in §§17.20–17.24. No other instrument/environment dataset is authorized for this workstream; synthetic fixtures are permitted only for deterministic software tests and failure injection. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were backfilled from verified immutable archives and independently recomputed. On earlier baseline commit `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed all 264 research tests in 20.931 seconds with DuckDB 2.0.0. The exact closed eight-file HFM LIVE fixture remains accepted at 183,273 source rows and 183,272 eligible benchmark-prefix rows. The DuckDB native CSV ordinality path is NO-GO: blank records shift identity, serial malformed-quote handling is inconsistent, and the native reader accepted a corrupted gzip CRC. The canonical strict Python logical-CSV reader remains the source-identity authority, with full-stream gzip EOF/CRC, decompressed-size and SHA-256 verification required separately. The pinned-host synthetic cost medians and limitations are recorded in §17.21. Strict Python parsing plus bounded DuckDB Appender remains the correctness-first path, but production-normalizer throughput is not yet accepted. The reviewed transactional tick-writer design is recorded in §17.23. The typed XAUUSD v1 schema/converter, verified archive descriptor, transactional callback contract and streaming archive writer now pass the complete 303-test research unit suite on the pinned host for implementation commit `c606e26fe18e15d6890719dc879581ca26e69372` (13.134 seconds, 2026-11-18). This is unit-test acceptance only: persistent-process crash/restart, lost-commit-ack replay, writer-lock and P1 resource/performance gates remain open. No production normalized fact store or descriptive toolkit exists. The broader portfolio-aware AI trading product and its separate authorization stages remain the destination. The P0 persistent-file subprocess crash harness is now committed at implementation/test commit 2296b1510c9b39339e2f32940f472214a9df3527; pinned-host execution is pending and no crash-recovery result is claimed.
+**Status:** Long-term product destination retained. The current HFM LIVE-only / HFMarketsKE-Live2 / XAUUSD data-foundation status and remaining acceptance gates are recorded in §§17.20–17.24. No other instrument/environment dataset is authorized for this workstream; synthetic fixtures are permitted only for deterministic software tests and failure injection. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were backfilled from verified immutable archives and independently recomputed. On earlier baseline commit `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed all 264 research tests in 20.931 seconds with DuckDB 2.0.0. The exact closed eight-file HFM LIVE fixture remains accepted at 183,273 source rows and 183,272 eligible benchmark-prefix rows. The DuckDB native CSV ordinality path is NO-GO: blank records shift identity, serial malformed-quote handling is inconsistent, and the native reader accepted a corrupted gzip CRC. The canonical strict Python logical-CSV reader remains the source-identity authority, with full-stream gzip EOF/CRC, decompressed-size and SHA-256 verification required separately. The pinned-host synthetic cost medians and limitations are recorded in §17.21. Strict Python parsing plus bounded DuckDB Appender remains the correctness-first path, but production-normalizer throughput is not yet accepted. The reviewed transactional tick-writer design is recorded in §17.23. The typed XAUUSD v1 schema/converter, verified archive descriptor, transactional callback contract and streaming archive writer now pass the complete 303-test research unit suite on the pinned host for implementation commit `c606e26fe18e15d6890719dc879581ca26e69372` (13.134 seconds, 2026-11-18). This is unit-test acceptance only: persistent-process crash/restart, lost-commit-ack replay, writer-lock and P1 resource/performance gates remain open. No production normalized fact store or descriptive toolkit exists. The broader portfolio-aware AI trading product and its separate authorization stages remain the destination. The persistent-file subprocess crash harness at test commit `2296b1510c9b39339e2f32940f472214a9df3527` passed both crash windows on the pinned host: 2/2 focused tests in 0.671 seconds and 305/305 full research tests in 13.442 seconds on 2026-11-18 (run at branch HEAD `0d1cffc`). This establishes those two process-crash cases only; the lifetime writer lock and broader persistent-restart/ownership matrix remain open.
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -2163,21 +2163,58 @@ Both tests assert that the child was actually terminated with SIGKILL. All files
 
 ### Validation status and command
 
-The harness is committed, but has not yet been executed on the pinned host. The previous 303/303 result applies to the implementation before this new test module; it is not evidence that these new crash tests pass.
 
-Run the focused harness first:
+### Recorded pinned-host result
 
-```bash
-cd "$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
+The operator ran the two focused crash tests on branch HEAD `0d1cffc` with the pinned research interpreter. Both passed: **2/2 in 0.671 seconds**. The complete research suite then passed **305/305 in 13.442 seconds (OK)**. The worktree was clean after the preceding fast-forward pull. This is local operator evidence, not a CI result.
 
-PYTHONDONTWRITEBYTECODE=1 \
-"$HOME/.venvs/jolla-xauusd-research/bin/python" -B \
--m unittest discover \
--s research/tools/xauusd_market_data/tests \
--p test_tick_archive_crash_recovery.py \
--v
-```
+- Pre-COMMIT SIGKILL after the real archive writer flushed all three one-row Appender batches: after reopening the persistent disposable DB, all six admission/fact tables were empty; replay produced BASELINE and then NOOP without duplicates.
+- Post-COMMIT SIGKILL before the caller received the result: after reopening, the complete baseline state and all three quality/fact rows survived; retry returned NOOP without changing row counts.
 
-Only after both focused crash tests pass should the complete research unit suite be rerun. Any failure must be investigated against the actual pinned DuckDB 2.0.0 behavior before declaring P0 recovery accepted.
+The 305-test result includes the two process-crash tests and supersedes the 303-test result for the expanded test suite. It does not establish writer-lock contention/release, baseline/append/reconciliation over a broader restart matrix, restore/rebuild or the P1 resource envelope.
 
-This harness tests transaction crash windows only. It does not yet test competing writer/process-lock ownership, explicit reconciliation across restarts, real archive restore/rebuild, peak memory, throughput, or WAL growth. Production research.duckdb remains prohibited; active collector/runtime, raw archive and SQLite catalogue remain untouched.
+## 17.26 P0 writer-process ownership contract and adversarial review (2026-11-18)
+
+### Decision
+
+Use one Linux `flock(LOCK_EX | LOCK_NB)` sidecar lock per normalized DuckDB database. Derive the stable sidecar path from the canonical database path and place it beside the database. Acquire this lock **before** opening DuckDB read-write; retain the lock for the owning writer process lifetime, and close the DuckDB connection before releasing it.
+
+The lock file is a stable inode, not an ownership lease. Do not unlink it when the process exits or crashes: unlink/recreate can split cooperating processes across different inodes and defeat mutual exclusion. Its continued existence on disk does not mean the database is locked. Kernel lock ownership is determined by the open file description and is released when the owning descriptors are closed, including after process death. Do not use PID text or stale-file deletion as lock authority.
+
+### Threat model and boundaries
+
+- This is a single-host Ubuntu/Linux MVP using Python's Unix `fcntl.flock`; no Windows or network-filesystem portability claim is made.
+- The lock is advisory and protects cooperating application writer entry points only. It cannot stop an unrelated process that ignores the sidecar lock and opens the DuckDB file directly. DuckDB's own native file locking remains an independent guard; do not bypass it or claim the sidecar makes arbitrary multi-process writes supported.
+- A second cooperating writer must fail closed immediately with a clear `WriterLockUnavailable` error. No silent wait queue, stale-PID takeover, force-unlock or automatic lock-file deletion.
+- Require the database parent directory to exist. Resolve/canonicalize the parent and reject a symlinked database target or sidecar. Open the sidecar with no-follow and close-on-exec flags; verify it is a regular file owned by the current user. Use restrictive permissions for a newly created sidecar.
+- Keep one lock descriptor alive while the read-write DuckDB connection is open. Close the DuckDB connection first. Never acquire the sidecar after opening DuckDB.
+- Do not unlink the sidecar after release. Do not persist a PID as authoritative state. A crash may leave an empty sidecar file, but it must not leave an active kernel lock once all process-held descriptors are gone.
+- File locks are tied to open file descriptions. A raw fork can inherit the descriptor and extend lock lifetime; the owning writer must not fork with the lock held. Executed child processes must not inherit the descriptor.
+- Same-process read-only analysis must use explicitly managed connections in the owning process. External read-only consumers wait until the writer closes the database, consistent with the one-owner MVP. A lock does not authorize simultaneous external readers alongside a native read-write owner.
+
+### Adversarial plan review
+
+What breaks if the sidecar is unlinked? A waiter may already hold the old inode while a later process creates and locks a new inode; both can believe they own the database. Therefore the file is permanent and the kernel lock is temporary.
+
+What breaks if DuckDB is opened first? A competing process may already have acquired a database handle before application ownership is established. Therefore acquire the sidecar before `duckdb.connect()`.
+
+What breaks after SIGKILL? The file remains, but the kernel releases the lock when its final open descriptor is closed. Test lock reacquisition in a separate process; never infer lock state from the file's existence.
+
+What breaks with uncooperative tools? An external process may ignore the sidecar. Keep DuckDB's own locking, restrict the app's supported writer entry points and document the advisory boundary. Do not advertise this as multi-process DuckDB write support.
+
+What is overkill? PID leases, heartbeat files, stale-lock timeout takeover, a distributed lock service, Quack, DuckLake/PostgreSQL and a job queue are not justified for this single local writer. A nonblocking OS lock and one owner process are sufficient for the MVP.
+
+### Required lock tests before acceptance
+
+1. First process acquires the lock before opening DuckDB; a second process targeting the same canonical DB path fails before it opens a read-write connection.
+2. Lock remains unavailable while the owner connection is open.
+3. Normal owner shutdown closes DuckDB before releasing the lock; a subsequent process can acquire it.
+4. SIGKILL the owner while it holds the lock and an open DuckDB connection; a fresh process can acquire the same persistent sidecar lock without deleting/recreating the file.
+5. The sidecar remains the same inode across release/reacquisition.
+6. Symlinked DB target, symlinked sidecar and non-regular sidecar fail closed without following the link.
+7. A missing parent directory is not silently created. A failed DuckDB open releases the already acquired sidecar lock.
+8. Child-process execution does not inherit the lock descriptor; the API documents that raw fork while owning the lock is unsupported.
+
+Only after these tests pass should the application expose the locked writer-connection entry point to a future ingestion worker. This lock milestone still does not authorize production `research.duckdb`, real-source ingestion, collector changes, other source families, market reports, Qwen authority/training or broker execution.
+
+Research basis: [DuckDB concurrency model](https://duckdb.org/docs/current/connect/concurrency), [Python 3.14 fcntl.flock](https://docs.python.org/3.14/library/fcntl.html), [Linux flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html).
