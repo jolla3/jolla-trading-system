@@ -2814,7 +2814,7 @@ This accepts optional writer statistics at the tested callback level. It is loca
 
 ### 16.8.31 Manifest-bound P1 operational profiler implemented; synthetic host validation pending (2026-11-18)
 
-The new tool is `research/tools/xauusd_market_data/profile_tick_archive_writer.py`, with four focused tests in `tests/test_profile_tick_archive_writer.py`. It has separate synthetic self-test, read-only manifest dry-run and explicitly authorized real-source profile modes.
+The new tool is `research/tools/xauusd_market_data/profile_tick_archive_writer.py`, with five focused tests in `tests/test_profile_tick_archive_writer.py`. It has separate synthetic self-test, read-only manifest dry-run and explicitly authorized real-source profile modes.
 
 The synthetic self-test creates its own catalogue/archive fixtures in a temporary directory. It exercises the canonical source snapshot adapter, admission state machine, typed writer, writer close/reopen, a separate read-only process after writer close, writer reacquisition after reader exit, DuckDB Parquet export/import, independent source-driven rebuild and exact ordered database equivalence. It also hashes the synthetic SQLite catalogue and gzip source before/after and verifies both remain unchanged and every temporary artifact is removed.
 
@@ -2824,4 +2824,4 @@ The profiler creates three distinct fresh disposable databases, uses the pinned 
 
 Restore validation compares schemas, full constraint metadata, every ordered fact/quality row and stable epoch/control/checkpoint/admission semantics across original, imported and independently rebuilt databases. It compares Decimal values as exact DuckDB values and tests quality PK/CHECK plus fact FK/CHECK constraints using rolled-back negative probes. DuckDB 2.0 export/import is version-pinned and imports into a new empty database.
 
-**Status: code committed, not host-accepted.** Run the synthetic end-to-end focused module and CLI self-test before any real-source dry run. The actual source profile, recovery SLO and P1 operational acceptance remain open. Production `research.duckdb` remains prohibited.
+**Status: code committed, not host-accepted.** The real `--profile` mode itself runs and requires the full synthetic end-to-end gate before any real-source DB repetition. Run the five-method focused module and standalone CLI self-test, then inspect a real-source dry-run manifest. The actual source profile, recovery SLO and P1 operational acceptance remain open. Production `research.duckdb` remains prohibited.

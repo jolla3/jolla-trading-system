@@ -1879,14 +1879,14 @@ Still open: profiler process orchestration and synthetic end-to-end path, real-s
 
 ## 11.32 Manifest-bound P1 profiler implemented; synthetic validation pending (2026-11-18)
 
-Tool: `research/tools/xauusd_market_data/profile_tick_archive_writer.py`. Tests: `research/tools/xauusd_market_data/tests/test_profile_tick_archive_writer.py` (four focused methods).
+Tool: `research/tools/xauusd_market_data/profile_tick_archive_writer.py`. Tests: `research/tools/xauusd_market_data/tests/test_profile_tick_archive_writer.py` (five focused methods).
 
 Modes:
 - `--self-test` creates deterministic synthetic source fixtures and performs a complete temporary DB ingest, state/accounting checks, fresh writer reopen, separate read-only process after writer close, writer reacquisition, DuckDB 2.0 Parquet export/import, independent source-driven database rebuild, exact equivalence and teardown verification. It reports zero market observations.
 - `--dry-run` reads the SQLite catalogue in query-only mode, enumerates only HFM / LIVE / HFMarketsKE-Live2 XAUUSD tick paths, runs the existing snapshot adapter over complete source histories/current immutable objects, and emits a canonical manifest digest without opening a DuckDB database.
 - `--profile` requires both explicit `--allow-real-hfm-live-xauusd` and the exact `--expected-manifest-sha256` from a separately reviewed dry run. Three independent fresh disposable databases are profiled. It does not write the source catalogue or archive.
 
-Real-source guardrails fail closed on source-scope mismatch, unsafe tick path, changed catalogue head generation, unverified object/history, archive identity/signature change, incomplete final tail or manifest digest mismatch. Non-tick families such as XAUUSD bars are excluded. The writable scratch root must already exist on local ext4 and must not be inside the immutable archive root, catalogue directory or repository. All databases, WALs, sidecars, spill data and export/import/rebuild artifacts live under disposable temporary roots and are removed on success or failure. No logs/results are persisted.
+Real-source guardrails fail closed on source-scope mismatch, unsafe tick path, changed catalogue head generation, unverified object/history, archive identity/signature change, incomplete final tail or manifest digest mismatch. The real `--profile` mode automatically runs the complete synthetic end-to-end gate before creating any real-source database repetition. Non-tick families such as XAUUSD bars are excluded. The writable scratch root must already exist on local ext4 and must not be inside the immutable archive root, catalogue directory or repository. All databases, WALs, sidecars, spill data and export/import/rebuild artifacts live under disposable temporary roots and are removed on success or failure. No logs/results are persisted.
 
 Metrics include per-path and aggregate source rows/s, occurrence rows/s and typed-fact rows/s with explicit writer-stream, transaction and preflight-plus-transaction denominators; preflight, writer stream, nested Appender flushes and persisted verification; full transaction elapsed time; process peak RSS in parent and child processes; DB/WAL pre/post CHECKPOINT and close; process reopen, sequential reader handoff, export, import, independent rebuild and exact equivalence.
 
