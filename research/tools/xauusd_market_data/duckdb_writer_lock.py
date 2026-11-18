@@ -77,8 +77,8 @@ class DuckDBWriterLock:
         return self._fd is not None and self._owner_pid == os.getpid()
 
     def fileno(self) -> int:
-        if self._fd is None:
-            raise WriterLockError("writer lock has not been acquired")
+        if self._fd is None or self._owner_pid != os.getpid():
+            raise WriterLockError("writer lock is not owned by this process")
         return self._fd
 
     def acquire(self) -> "DuckDBWriterLock":
@@ -89,7 +89,33 @@ class DuckDBWriterLock:
                 "safe writer locking requires O_NOFOLLOW and O_CLOEXEC support"
             )
 
-        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+        try:
+            existing = os.lstat(self.lock_path)
+        except FileNotFoundError:
+            existing = None
+        except OSError as exc:
+            raise WriterLockError(
+                f"cannot inspect DuckDB writer sidecar {self.lock_path}: {exc}"
+            ) from exc
+        if existing is not None:
+            if stat.S_ISLNK(existing.st_mode) or not stat.S_ISREG(existing.st_mode):
+                raise WriterLockError(
+                    f"writer sidecar must be a regular non-symlink file: {self.lock_path}"
+                )
+            if existing.st_uid != os.geteuid() or existing.st_nlink != 1:
+                raise WriterLockError(
+                    f"writer sidecar ownership/link count is unsafe: {self.lock_path}"
+                )
+
+        # O_NONBLOCK prevents a raced replacement with a FIFO from hanging
+        # the writer before fstat can reject the non-regular object.
+        flags = (
+            os.O_CREAT
+            | os.O_RDWR
+            | os.O_NOFOLLOW
+            | os.O_CLOEXEC
+            | getattr(os, "O_NONBLOCK", 0)
+        )
         try:
             fd = os.open(self.lock_path, flags, 0o600)
         except OSError as exc:
