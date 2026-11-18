@@ -1361,11 +1361,6 @@ def _profile_real_sources(
             f"expected={expected_manifest_sha256}, actual={manifest['manifest_sha256']}"
         )
 
-    # Never begin a real-source write until the complete synthetic end-to-end
-    # harness passes in the same invocation. This keeps the real-source gate
-    # fail-closed even when an operator forgets a prior standalone self-test.
-    synthetic_gate = run_synthetic_self_test()
-
     scratch_root, filesystem, mount_point = _require_ext4_scratch_root(scratch_root)
     catalogue_parent = catalogue_path.expanduser().resolve(strict=True).parent
     archive_root_resolved = archive_root.expanduser().resolve(strict=True)
@@ -1376,6 +1371,12 @@ def _profile_real_sources(
     repository_root = Path(__file__).resolve().parents[3]
     if scratch_root == repository_root or scratch_root.is_relative_to(repository_root):
         raise ProfileError("scratch root must be outside the Git working tree")
+
+    # Never begin a real-source write until the complete synthetic end-to-end
+    # harness passes in the same invocation. This keeps the real-source gate
+    # fail-closed even when an operator forgets a prior standalone self-test.
+    synthetic_gate = run_synthetic_self_test()
+
     results = []
     for repetition in range(1, REAL_REPETITIONS + 1):
         results.append(

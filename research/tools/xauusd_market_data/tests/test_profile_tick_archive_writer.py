@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
@@ -90,6 +91,48 @@ class TickArchiveProfileTests(unittest.TestCase):
             hashlib.sha256(self.archive_file.read_bytes()).hexdigest(),
             archive_before,
         )
+
+    def test_real_profile_runs_synthetic_gate_before_three_repetitions(self) -> None:
+        manifest = profile._collect_manifest(self.catalogue, self.archive_root)
+        synthetic_result = {
+            "status": "SYNTHETIC_END_TO_END_SELF_TEST_PASS",
+            "synthetic_only": True,
+            "market_observations": 0,
+            "temporary_root_removed": True,
+        }
+        with tempfile.TemporaryDirectory(
+            prefix="xauusd-p1-profile-scratch-",
+            dir=str(self.root.parent),
+        ) as scratch:
+            with (
+                patch.object(
+                    profile,
+                    "_require_ext4_scratch_root",
+                    return_value=(Path(scratch), "ext4", "/tmp"),
+                ),
+                patch.object(
+                    profile,
+                    "run_synthetic_self_test",
+                    return_value=synthetic_result,
+                ) as synthetic_gate,
+                patch.object(
+                    profile,
+                    "_profile_repetition",
+                    side_effect=lambda *args: {"repetition": args[-1]},
+                ) as repetitions,
+            ):
+                result = profile._profile_real_sources(
+                    self.catalogue,
+                    self.archive_root,
+                    Path(scratch),
+                    manifest["manifest_sha256"],
+                )
+
+        self.assertEqual(synthetic_gate.call_count, 1)
+        self.assertEqual(repetitions.call_count, profile.REAL_REPETITIONS)
+        self.assertEqual(result["synthetic_gate"]["status"], "SYNTHETIC_END_TO_END_SELF_TEST_PASS")
+        self.assertEqual(result["source_path_count"], 1)
+        self.assertEqual(len(result["repetitions"]), 3)
 
     def test_synthetic_end_to_end_profile_export_import_rebuild_and_cleanup(self) -> None:
         result = profile.run_synthetic_self_test()
