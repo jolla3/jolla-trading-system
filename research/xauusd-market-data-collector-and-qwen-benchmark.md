@@ -1636,3 +1636,25 @@ The P0 gates are exact schema/header, Decimal bounds, complete ordinal accountin
 Reuse the existing admission state machine and strengthen its callback; do not replace the mechanism. Do not deduplicate market observations by a market-key index. Do not split one source-path admission into per-batch commits. Do not use DuckDB native CSV ordinality. Do not introduce cross-database transactions, parallel writer processes, a distributed queue, Quack, DuckLake or permanent Parquet mirroring for this MVP.
 
 The next step is implementation against disposable DuckDB databases and deterministic synthetic fixtures. Production research.duckdb remains blocked until every P0 test passes and P1 host limits are acceptable. The only real-market source remains HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD. No active collector/runtime change, other source family, market report, Qwen authority/training, Demo execution or broker command is authorized by this design.
+
+### 2026-11-18 archive-backed Decimal range audit and schema decision
+
+The operator ran `audit_tick_decimal_ranges.py` against the actual local `jolla-market-research/archive/index.sqlite3` catalogue and immutable archive on 2026-11-18. The read-only audit succeeded:
+
+- Scope: LIVE / HFMarketsKE-Live2 / exact XAUUSD.
+- Immutable tick objects/source paths scanned: 14.
+- Complete logical tick records scanned: 285,797.
+- Deferred incomplete-tail objects: 0.
+- All 285,797 tokens were profiled independently for each of bid, ask, last and volume_real. Gzip EOF/CRC, decompressed SHA-256/size, exact ordered 25-column header, run identity and symbol identity checks passed for the scanned objects.
+- bid: 3,841.19 to 3,889.25; four integer digits and two fractional places.
+- ask: 3,841.55 to 3,889.61; four integer digits and two fractional places.
+- last: literal 0.00 in all 285,797 rows.
+- volume_real: literal 0E-8 (zero at eight decimal places) in all 285,797 rows.
+
+The audit used Python `Decimal` directly on the source tokens; no binary floating-point conversion, rounding, catalogue update or archive mutation occurred. Its independent lossless minimums were DECIMAL(6,2) for the shared bid/ask/last group and DECIMAL(9,8) for volume_real.
+
+**Numeric schema decision:** retain the reviewed headroom types: `DECIMAL(18,10)` for bid, ask and last; `DECIMAL(18,8)` for volume_real. The complete scanned historical set fits these types without rounding, and the added integer/scale headroom avoids tying storage to the narrow observed price range. Every future token must still be parsed exactly and checked against the declared width/scale; overflow or excess scale is a hard admission failure, never rounding, clipping, float coercion or a fabricated zero. A later legitimate source precision/range change requires an explicit schema review/migration.
+
+This clears only the historical numeric-representability gate for freezing the v1 Decimal columns. It is not proof of market-data quality, complete market coverage, future range bounds, valid quote semantics, run-wide sequence continuity or correctness of the forthcoming normalized writer. Those remain separate validations and acceptance gates. The audit result is evidence from the operator's local archive, not a committed copy of market data.
+
+The full research test suite was also run by the operator on commit `f1119aaea402bc8a7a05c1309fc77bb2e7cec698`: **272 tests passed in 31.054 seconds** using the pinned research environment. This validates the code/test state at that commit; it does not test the forthcoming writer.
