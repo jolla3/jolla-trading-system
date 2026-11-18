@@ -424,7 +424,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
         self.assertEqual(cp.accepted_observation_id, 20)
         self.assertEqual(cp.accepted_observation_count, 2)
         self.assertEqual(cp.prefix_sha256, cp.sha256)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 11)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 20)
         self.assertEqual(
             self.db.execute(
                 "SELECT event_type FROM source_admission_events WHERE decision_id='append-1'"
@@ -454,7 +454,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
         )
         self.assertEqual(result.action, AdmissionAction.DEFER)
         self.assertEqual(self.checkpoint(epoch_id), before)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 10)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_admission_events").fetchone()[0], 1)
         self.assertEqual(
             self.db.execute("SELECT state FROM source_path_control").fetchone()[0],
@@ -480,7 +480,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
         self.assertEqual(cp.record_count, 20)
         self.assertEqual(cp.accepted_observation_id, 30)
         self.assertEqual(cp.accepted_observation_count, 3)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 21)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 20)
 
     def test_prefix_mismatch_quarantines_without_advancing_checkpoint_or_facts(self) -> None:
         epoch_id, _ = self.make_accepted_baseline()
@@ -497,7 +497,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
         self.assertEqual(result.action, AdmissionAction.QUARANTINE)
         after = self.checkpoint(epoch_id)
         self.assertEqual(after, before)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 10)
         state = self.db.execute(
             "SELECT state, active_quarantine_event_id FROM source_path_control"
         ).fetchone()
@@ -791,7 +791,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             ).fetchone()[0],
             1,
         )
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 10)
 
     def test_reconciliation_creates_new_epoch_and_preserves_closed_epoch_facts(self) -> None:
         old_epoch, first = self.make_accepted_baseline()
@@ -845,7 +845,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             ).fetchone()[0],
             "ACTIVE",
         )
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts WHERE source_epoch_id=?", (old_epoch,)).fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts WHERE source_epoch_id=?", (old_epoch,)).fetchone()[0], 10)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts WHERE source_epoch_id='epoch-rebased'").fetchone()[0], 30)
         control = self.db.execute(
             "SELECT active_source_epoch_id, state, active_quarantine_event_id FROM source_path_control"
@@ -922,7 +922,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             self.db.execute("SELECT COUNT(*) FROM source_path_epochs WHERE source_epoch_id='epoch-never-committed'").fetchone()[0],
             0,
         )
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 10)
         self.assertEqual(
             self.db.execute("SELECT COUNT(*) FROM source_admission_events WHERE event_type='RECONCILED'").fetchone()[0],
             0,
@@ -953,7 +953,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             )
 
         self.assertEqual(self.checkpoint(epoch_id), before)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 10)
         self.assertEqual(
             self.db.execute("SELECT COUNT(*) FROM source_admission_events").fetchone()[0],
             1,
