@@ -231,6 +231,20 @@ class DuckDBWriterLockTests(unittest.TestCase):
             writer_lock.DuckDBWriterLock(self.database).acquire()
         self.assertTrue(self.lock_path.is_dir())
 
+    def test_hardlinked_sidecar_is_rejected(self) -> None:
+        original = self.root / "unrelated-lock-file"
+        original.write_text("not an ownership record", encoding="utf-8")
+        os.link(original, self.lock_path)
+
+        with self.assertRaisesRegex(
+            writer_lock.WriterLockError,
+            "ownership/link count is unsafe",
+        ):
+            writer_lock.DuckDBWriterLock(self.database).acquire()
+
+        self.assertEqual(original.read_text(encoding="utf-8"), "not an ownership record")
+        self.assertEqual(os.stat(original).st_ino, os.stat(self.lock_path).st_ino)
+
     def test_missing_parent_directory_is_not_created(self) -> None:
         missing_parent = self.root / "must-not-be-created"
         database = missing_parent / "research.duckdb"
