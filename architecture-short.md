@@ -613,4 +613,12 @@ New module: `research/tools/xauusd_market_data/tests/test_tick_archive_process_r
 
 Coverage: baseline → append → unchanged NOOP; incomplete-tail DEFER → later completion at the same ordinal; quarantine → safe retry remains BLOCKED → full-history explicit reconciliation into a new epoch with old facts preserved; isolation across multiple source paths and runs.
 
-The fixtures are synthetic software tests with exact LIVE / HFMarketsKE-Live2 / XAUUSD identity only. Run the focused module, then the full suite (expected 320 tests, record actual). This complements the SIGKILL crash tests; it does not establish production worker integration or P1 throughput/RSS/DB growth/rebuild acceptance. Production `research.duckdb` remains prohibited.
+**Pinned-host PASS at `c0945eb`:** focused module **4/4 in 4.393 seconds**; full research suite **320/320 in 18.219 seconds (OK)**. Clean worktree before testing; operator-run local evidence, not CI. This complements the two SIGKILL crash tests.
+
+Next: P1 throughput/phase timing, peak RSS, batch/transaction timing, DB/WAL growth, restart cost, external-reader lifecycle and fresh-database restore/rebuild equivalence. No ingestion worker exists yet. Production `research.duckdb` remains prohibited pending P1 acceptance and separate review.
+
+## 30. Persistent process-restart matrix accepted; P1 operational gate next
+
+At test commit `c0945eb`, pinned-host results were **4/4 focused in 4.393 seconds** and **320/320 full suite in 18.219 seconds (OK)**. This is operator-run evidence, not CI. The clean-restart matrix covers baseline/append/NOOP, partial-tail completion, quarantine/reconciliation and multiple-path/run isolation. Two SIGKILL crash windows remain separate tests.
+
+Next: measure throughput, phase/transaction timing, peak RSS, batch counts, DB/WAL growth and restart cost on disposable DBs; verify restore/rebuild into a fresh DB. External-reader lifecycle remains open. No production ingestion worker exists and production `research.duckdb` remains prohibited until P1 acceptance and separate review.
