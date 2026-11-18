@@ -1,6 +1,6 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
-**Status:** Research-only design and implementation record; no broker execution capability. The current HFM LIVE-only parser, archive and data-foundation milestones are recorded in §§11.19–11.21. No other instrument/environment dataset is approved for this workstream; synthetic fixtures are software tests only. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, DuckDB 2.0.0 and the complete 264-test research suite passed on the pinned host. Native gzip CSV ordinality is NO-GO as source identity; strict Python logical-record parsing and separate full-stream gzip integrity verification remain mandatory. Pinned-host synthetic parser-path costs are recorded in §11.20; the complete typed normalizer and production fact writer remain unimplemented.
+**Status:** Research-only design and implementation record; no broker execution capability. The current HFM LIVE-only parser, archive and data-foundation milestones are recorded in §§11.19–11.21. No other instrument/environment dataset is approved for this workstream; synthetic fixtures are software tests only. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, DuckDB 2.0.0 and the complete 264-test research suite passed on the pinned host. Native gzip CSV ordinality is NO-GO as source identity; strict Python logical-record parsing and separate full-stream gzip integrity verification remain mandatory. Pinned-host synthetic parser-path costs are recorded in §11.20; the reviewed transactional tick-writer design is recorded in §11.22; the normalizer and production fact writer remain unimplemented.
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
 **Date:** 2026-11-18
@@ -1549,3 +1549,90 @@ One historical STOPPED-run `events.csv` row has 16 fields against a 15-field hea
 - Only then implement the transactional tick writer and consider production normalized-store creation.
 
 The active collector and MT5 Common Files remain outside this documentation task. No collector/runtime modification, production `research.duckdb`, model training or broker command path is authorized.
+
+
+### 11.22 Reviewed transactional HFM LIVE tick-writer design (2026-11-18)
+
+**Status: Design reviewed; writer implementation and acceptance tests remain open.** This section turns the prior six-point foundation status and implementation audit into a narrow implementation contract. It does not claim normalized facts exist.
+
+#### Review evidence and choices
+
+The audited branch already contains:
+- A persistent DuckDB source-admission state machine with baseline, append, no-op, defer, quarantine and explicit new-epoch reconciliation.
+- A read-only SQLite catalogue snapshot adapter that verifies archived gzip EOF/CRC, decompressed size/hash, logical row count, header fingerprint and exact accepted-prefix bytes.
+- A strict Python logical CSV reader that retains blank records and assigns data_record_ordinal independently of physical line numbers.
+- Tests for unsafe revisions, prefix mismatch, incomplete tails, idempotent no-op, rollback after callback failure, failed reconciliation and explicit new epochs.
+- A disposable Appender benchmark pattern with bounded 4,096-row batches.
+
+The missing proof is successful normalized fact accounting. The existing write_facts callback returns no result, and a callback can currently return successfully without proving that it inserted the expected number of rows. Existing rollback tests use a dummy table keyed by source_record_number, which is not the production identity. The production writer must use (source_epoch_id, data_record_ordinal) and assert one occurrence-quality row for every complete record in its accepted range before checkpoint advancement.
+
+#### Database and transaction ownership
+
+SQLite index.sqlite3 remains authoritative for runs, source objects, observations, path heads, archive locations and source-catalogue quality. DuckDB research.duckdb owns normalized tick_facts, tick_occurrence_quality, source_path_epochs, source_path_control, source_path_checkpoints and source_admission_events. There is no atomic cross-database commit. One source-path admission is one DuckDB transaction, including facts, occurrence quality, admission event, epoch/control changes and accepted checkpoint.
+
+Retain source_admission.apply_snapshot() and its in-transaction callback seam. Extend it with FactWriteContext and FactWriteResult. Context identifies the admission action, source epoch, current immutable object, source schema/header and exact inclusive ordinal range. Result must identify the same object/epoch, prove full source SHA-256/decompressed size/header, report complete record count and prove contiguous ordinal coverage and ACCEPTED/DEGRADED/REJECTED/fact row counts. Any mismatch aborts the full transaction.
+
+#### Source identity and partial-tail rule
+
+The normalized key is (source_epoch_id, data_record_ordinal), where data_record_ordinal is one-based logical CSV data-record ordinal after the header. csv_record_number remains data_record_ordinal + 1 solely for legacy SQLite occurrence indexes. Physical line positions are diagnostics.
+
+A source epoch belongs to one source namespace + fully qualified LIVE collector run + source-relative tick path. Different hourly files and different runs are independent. Do not deduplicate by time, prices or tick_sequence.
+
+Checkpoint record_count is the number of complete logical records with occurrence-quality rows. The checkpoint source hash and original_size identify the entire decompressed source object. An unterminated incomplete final record can be part of that source object's bytes without being an admitted occurrence. If there are no new complete rows, DEFER and do not advance. If complete records precede the partial tail, account only complete ordinals; when the tail is completed later, it receives the next complete ordinal exactly once.
+
+#### Typed v1 source contract
+
+The writer requires the exact ordered 25-column header emitted by the current collector:
+symbol, run_id, batch_sequence, tick_sequence, tick_time_server, tick_time_msc_server, receive_server_time_calculated, last_quote_server_time, receive_gmt_time, receive_local_time, calculated_server_minus_gmt_seconds, last_quote_lag_ms, clock_quality, tick_age_calculated_server_ms, flags, bid, ask, last, volume, volume_real, boundary_status, copy_error, batch_returned_count, batch_fresh_count, batch_capped.
+
+Proposed storage types:
+- BIGINT: the 11 integer fields (batch/tick sequences, tick milliseconds, offsets/lags, flags, volume, CopyTicks error and batch counts).
+- DECIMAL(18,10): bid, ask and last. DECIMAL(18,8): volume_real. Parse with Python Decimal, no rounding or silent float coercion.
+- BOOLEAN: batch_capped, strict true/false.
+- VARCHAR: identifiers, quality/boundary tokens and five original clock strings.
+
+All complete v1 fields must be non-empty. Zero last/volume/volume_real is a real value. Price rules require bid > 0 and ask >= bid; last may be zero; volumes cannot be negative. Clock strings are syntax-validated but retained without timezone conversion; tick_time_msc_server remains the exact millisecond integer. Before schema freeze, read-only scan all available HFM LIVE tick objects and prove values fit the declared Decimal ranges/scales. A failure revises the schema before implementation.
+
+#### Occurrence quality and fact rules
+
+tick_occurrence_quality has one row for every complete logical record in the committed range and primary key (source_epoch_id, data_record_ordinal). It records source_object_id, full source SHA-256, ACCEPTED/DEGRADED/REJECTED status and deterministic issue codes. tick_facts stores one typed row with the same key only for ACCEPTED and DEGRADED occurrences. REJECTED occurrences remain traceable in the quality ledger but do not become usable market facts.
+
+- ACCEPTED: typed values and hard semantic checks pass with verified source boundary.
+- DEGRADED: values remain usable but source evidence indicates an initial/unverified boundary, CopyTicks error, cap or another explicit degraded condition.
+- REJECTED: complete logical source record exists but typed values or hard semantic rules make it unusable.
+- Structural gzip/hash/size/encoding/header/CSV-shape failures abort the path admission. They never advance the checkpoint. An incomplete append tail is deferred and is not a source occurrence until complete.
+
+Unknown boundary tokens remain visible and degraded. Run-level findings such as cross-file tick-sequence gaps remain separate quality evidence and must be joined to downstream quality/coverage rather than hidden.
+
+#### Appender, archive verification and concurrency
+
+Re-open the immutable archive object through the safe path resolver and verify the same full decompressed stream that the writer parses: gzip EOF/CRC, byte count, SHA-256, UTF-8-SIG, exact ordered header and strict logical ordinals. For APPEND, parse from the beginning but store only ordinals after the last accepted complete-record count.
+
+Use two Python Appenders on the same DuckDB connection/transaction, one for occurrence quality and one for facts. Flush no more than 4,096 source occurrences per batch; flush is not commit. Close/flush both Appenders, verify the end-to-end digest and row accounting, then commit the source-path transaction. If any later check fails, all earlier flushed batches roll back.
+
+MVP writer ownership is one serialized worker and one process-level lock for the DuckDB file. Analysis clients use read-only access. DuckDB's current documentation describes same-process concurrent writer threads and Quack for multi-process access, but those are unnecessary for this single-writer local workload. Official references: [Appender](https://duckdb.org/docs/current/data/appender), [transactions](https://duckdb.org/docs/current/sql/statements/transactions), [concurrency](https://duckdb.org/docs/current/connect/concurrency), [Python conversion](https://duckdb.org/docs/current/clients/python/conversion), [numeric types](https://duckdb.org/docs/current/sql/data_types/numeric).
+
+#### Adversarial acceptance matrix
+
+| Risk | Required disposable-database test |
+|---|---|
+| Callback falsely reports success | Zero rows, short range, duplicate/gapped ordinals and wrong epoch/hash/header must abort; checkpoint unchanged |
+| Decimal storage changes source values | Min/max supported scales, exact Decimal→Appender→DECIMAL roundtrip, no rounding |
+| Appender partially flushes | Inject exception after one or more flushes; all facts, quality, events, control and checkpoint roll back |
+| Process dies before commit | Child process is killed after flush; reopen/retry creates exactly one complete admission |
+| Commit acknowledgement is lost | Kill immediately after COMMIT; retry returns NOOP without duplicates |
+| Incomplete final tail | DEFER with no complete suffix; later completion receives next ordinal |
+| Unsafe historical revision | Prefix change, shrink and A→B→A reversion quarantine; explicit reconciliation opens a new epoch and preserves prior facts |
+| Duplicate-looking source rows | Same timestamp/prices and repeated tick_sequence remain distinct by source ordinal/path epoch |
+| Cross-source collision | Two runs and multiple hourly paths remain isolated |
+| Archive mutates or is corrupt | Replace/corrupt between snapshot and write; EOF/CRC/hash/size mismatch rolls back |
+| Writer race | A second process cannot acquire the writer lock or open a competing read-write connection |
+| Memory/throughput regression | Measure 4,096-row batch, peak RSS, transaction duration and WAL/disk growth on the pinned host |
+
+The P0 gates are exact schema/header, Decimal bounds, complete ordinal accounting, callback result validation, archive verification, rollback, hard-crash-before-commit, lost-ack-after-commit, tail completion, revision/reconciliation, duplicate retention and run/path isolation. P1 gates measure memory, throughput, disk/WAL growth and concurrent read-only analysis access.
+
+#### Decision and next step
+
+Reuse the existing admission state machine and strengthen its callback; do not replace the mechanism. Do not deduplicate market observations by a market-key index. Do not split one source-path admission into per-batch commits. Do not use DuckDB native CSV ordinality. Do not introduce cross-database transactions, parallel writer processes, a distributed queue, Quack, DuckLake or permanent Parquet mirroring for this MVP.
+
+The next step is implementation against disposable DuckDB databases and deterministic synthetic fixtures. Production research.duckdb remains blocked until every P0 test passes and P1 host limits are acceptable. The only real-market source remains HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD. No active collector/runtime change, other source family, market report, Qwen authority/training, Demo execution or broker command is authorized by this design.
