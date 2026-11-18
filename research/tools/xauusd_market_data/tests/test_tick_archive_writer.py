@@ -545,6 +545,52 @@ class TickArchiveWriterTests(unittest.TestCase):
             (2, len(completed_raw), completed_source.sha256),
         )
 
+    def test_failure_after_first_appender_flush_rolls_back_everything(self) -> None:
+        rows = [
+            valid_row(tick_sequence=1),
+            valid_row(tick_sequence=2),
+        ]
+        rows[1][0] = "XAUUSD247"
+        raw = self.csv_bytes(rows)
+        source = self.archive_object(raw, complete_records=2, observed_records=2)
+        snapshot = self.path_snapshot(
+            source,
+            observation_id=1,
+            observation_count=1,
+            relationship="FIRST_SEEN",
+            previous_sha256=None,
+        )
+        callback = lambda db, context: writer.write_tick_archive_facts(
+            db, context, batch_size=1
+        )
+
+        with self.assertRaisesRegex(
+            writer.TickArchiveWriteError,
+            "source identity mismatch",
+        ):
+            self.apply_baseline(source, snapshot, callback=callback)
+
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM source_path_epochs").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM source_path_checkpoints").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM source_admission_events").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM tick_occurrence_quality").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM tick_facts").fetchone()[0],
+            0,
+        )
+
     def test_corrupt_gzip_crc_rolls_back_baseline_transaction(self) -> None:
         raw = self.csv_bytes([valid_row()])
         source = self.archive_object(raw, complete_records=1, observed_records=1)
