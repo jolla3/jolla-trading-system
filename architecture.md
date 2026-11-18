@@ -2505,9 +2505,9 @@ The initial 4,096-row batch cap is a bounded correctness-first setting taken fro
 | Prefix changed/shrunk or A→B→A reversion | Quarantine; preserve old facts and checkpoint; require explicit reconciliation into a new epoch |
 | Duplicate timestamp/price or repeated tick_sequence in different source paths | Preserve every occurrence under its own epoch/ordinal |
 | Two runs or hourly paths | Independent controls/checkpoints/epochs; no cross-run or cross-path joins by filename alone |
-| Competing writer process | Acquire one process-level lock before opening DuckDB read-write; second writer fails closed or waits; readers use read-only connections |
+| Competing writer process | Acquire one process-level lock before opening DuckDB read-write; a second writer fails closed or waits. Same-process readers may use read-only connections; external read-only processes wait until the writer closes the database |
 
-Run one serialized writer worker in the MVP. The writer worker owns one DuckDB read-write connection and processes admission jobs sequentially. A process-level OS lock protects the database file from a second native writer process; a process crash releases the lock. Do not build a distributed queue, parallel writer processes, Quack client/server or DuckLake for this single-local-database workload. DuckDB 2.0's concurrency model permits writer threads within one process and offers Quack for multi-process access, but those features do not remove the need for the application's checkpoint/source-path ordering policy. See the official [concurrency documentation](https://duckdb.org/docs/current/connect/concurrency).
+Run one serialized writer worker in the MVP. The writer worker owns one DuckDB read-write connection and processes admission jobs sequentially. Same-process analysis may use read-only connections. An external process may open the database read-only only after the read-write writer process closes it; do not assume native cross-process read-only access can coexist with a separate read-write process. A process-level OS lock protects the database file from a second native writer process; a process crash releases the lock. Do not build a distributed queue, parallel writer processes, Quack client/server or DuckLake for this single-local-database workload. DuckDB 2.0's concurrency model permits writer threads within one process and offers Quack for multi-process access, but those features do not remove the need for the application's checkpoint/source-path ordering policy. See the official [concurrency documentation](https://duckdb.org/docs/current/connect/concurrency).
 
 A process interrupted after a successful commit but before returning must be safe to retry: the catalogue snapshot and checkpoint state resolve to the same accepted head, causing NOOP. A failure before commit must leave no accepted partial facts. Never split one path's admission into multiple committed per-batch transactions; that would make the admission checkpoint and partial path visibility ambiguous.
 
@@ -2532,7 +2532,7 @@ P1 operational tests:
 - maximum batch rows and peak RSS under the pinned host limit;
 - long source files, large logical rows and malformed field-size limits;
 - Appender flush and full transaction timing, WAL/disk growth and restart/checkpoint behavior;
-- concurrent read-only analysis connections during serialized ingestion;
+- same-process read-only analysis connections alongside serialized ingestion; external read-only access after the writer closes the database;
 - verify DuckDB read/write and lock behavior on the actual local filesystem.
 
 No production research.duckdb creation is allowed until P0 tests pass on disposable files and the P1 limits are acceptable. No real market dataset other than HFM LIVE / HFMarketsKE-Live2 / exact XAUUSD may enter this workstream; deterministic synthetic fixtures are software tests only.
