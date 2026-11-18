@@ -63,6 +63,21 @@ class CanonicalCsvIdentityTests(unittest.TestCase):
         ).encode("utf-8")
         db = self.connect()
         try:
+            # The production schema requires quality_events.run_id to reference
+            # an existing run. process_run() creates this parent before import;
+            # this focused importer test must model that prerequisite itself.
+            now = "2026-01-01T00:00:00Z"
+            db.executemany(
+                """
+                INSERT INTO runs
+                (run_id, source_path, first_seen_utc, last_ingested_utc)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    (run_id, str(self.root), now, now)
+                    for run_id in ("file-run", "bytes-run")
+                ],
+            )
             path = self.root / "events.csv"
             path.write_bytes(data)
             ingest.insert_quality_events(db, "file-run", path, "file-sha")
