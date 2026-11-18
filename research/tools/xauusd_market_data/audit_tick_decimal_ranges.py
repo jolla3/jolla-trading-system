@@ -349,8 +349,8 @@ def run_audit(catalogue_path: Path, archive_root: Path) -> dict[str, Any]:
                   AND r.server = ?
                   AND so.content_type = 'csv'
                   AND (
-                    so.relative_path LIKE 'ticks_%'
-                    OR so.relative_path LIKE '%/ticks_%'
+                    so.relative_path GLOB 'ticks_*.csv'
+                    OR so.relative_path GLOB '*/ticks_*.csv'
                   )
                 ORDER BY so.run_id, so.relative_path, so.sha256
                 """,
