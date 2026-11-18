@@ -164,7 +164,7 @@ class CadenceAuditTests(unittest.TestCase):
             metric_row(1, 1_000_000, initialized=False, persisted=1),
             metric_row(2, 1_500_000, initialized=True, persisted=1),
         ])
-        self.add_source("tick_poll_metrics.csv", metrics)
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", metrics)
         self.add_source(
             "ticks_XAUUSD_20261116_11.csv",
             csv_bytes(TICK_HEADER, [
@@ -234,6 +234,28 @@ class CadenceAuditTests(unittest.TestCase):
         )
         self.previous[relative_path] = data
 
+    def replace_source_history_for_fixture(self, relative_path: str, data: bytes) -> None:
+        """Start a fresh one-observation history for content-focused tests.
+
+        Use this only when a test is exercising CSV semantics, not archive
+        revision semantics. Real source histories remain append-only.
+        """
+        self.db.execute(
+            "DELETE FROM source_file_observations WHERE run_id=? AND relative_path=?",
+            (RUN_ID, relative_path),
+        )
+        self.db.execute(
+            "DELETE FROM source_path_heads WHERE run_id=? AND relative_path=?",
+            (RUN_ID, relative_path),
+        )
+        self.db.execute(
+            "DELETE FROM source_objects WHERE run_id=? AND relative_path=?",
+            (RUN_ID, relative_path),
+        )
+        self.db.commit()
+        self.previous.pop(relative_path, None)
+        self.add_source(relative_path, data)
+
     def test_complete_stopped_run_reports_measured_intervals_and_reconciles_rows(self) -> None:
         self.finalize_stopped(2)
         before = hashlib.sha256(self.catalogue.read_bytes()).hexdigest()
@@ -282,11 +304,23 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertEqual(run["verified_source_object_count"], 8)
         self.assertEqual(run["poll_metrics"]["record_count"], 3)
 
+    def test_shrunk_metric_revision_is_blocked_as_non_append_history(self) -> None:
+        shorter = csv_bytes(METRIC_HEADER, [
+            metric_row(1, 1_000_000, initialized=False, persisted=1),
+        ])
+        self.add_source("tick_poll_metrics.csv", shorter)
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
+        self.assertEqual(len(report["blocked_runs"]), 1)
+        self.assertIn("tick_poll_metrics.csv", report["blocked_runs"][0]["reason"])
+        self.assertIn("unsupported history transition SHRUNK", report["blocked_runs"][0]["reason"])
+
     def test_missing_initial_poll_sequences_are_counted(self) -> None:
         metrics = csv_bytes(METRIC_HEADER, [
             metric_row(3, 2_000_000, initialized=True, persisted=2),
         ])
-        self.add_source("tick_poll_metrics.csv", metrics)
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", metrics)
         self.finalize_stopped(4)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
@@ -347,7 +381,7 @@ class CadenceAuditTests(unittest.TestCase):
             metric_row(1, 1_000_000, initialized=False, persisted=1),
             metric_row(3, 2_000_000, initialized=True, persisted=1),
         ])
-        self.add_source("tick_poll_metrics.csv", metrics)
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", metrics)
         self.finalize_stopped(4)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
@@ -361,7 +395,7 @@ class CadenceAuditTests(unittest.TestCase):
         first = metric_row(1, 1_000_000, initialized=False, persisted=1)
         second = metric_row(2, 1_500_000, initialized=True, persisted=1)
         first[3], second[3] = "1", "10"
-        self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
         self.finalize_stopped(2)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
@@ -379,10 +413,10 @@ class CadenceAuditTests(unittest.TestCase):
         final_error[3] = "1"
         final_error[18] = "ERROR"
         final_error[17] = "4800"
-        self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, final_error]))
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, final_error]))
         tick_rows = [tick_row(1, 1_794_830_000_000), tick_row(2, 1_794_830_000_500)]
         tick_rows[1][2] = "1"
-        self.add_source("ticks_XAUUSD_20261116_11.csv", csv_bytes(TICK_HEADER, tick_rows))
+        self.replace_source_history_for_fixture("ticks_XAUUSD_20261116_11.csv", csv_bytes(TICK_HEADER, tick_rows))
         self.finalize_stopped(2)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
@@ -396,10 +430,10 @@ class CadenceAuditTests(unittest.TestCase):
         first[3] = "1"
         second = metric_row(2, 1_500_000, initialized=True, persisted=0, returned=0, outcome="NO_NEW_TICKS")
         second[3] = "1"
-        self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
         tick_rows = [tick_row(1, 1_794_830_000_000), tick_row(2, 1_794_830_000_500)]
         tick_rows[1][2] = "1"
-        self.add_source("ticks_XAUUSD_20261116_11.csv", csv_bytes(TICK_HEADER, tick_rows))
+        self.replace_source_history_for_fixture("ticks_XAUUSD_20261116_11.csv", csv_bytes(TICK_HEADER, tick_rows))
         self.finalize_stopped(2)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
@@ -416,7 +450,7 @@ class CadenceAuditTests(unittest.TestCase):
                 outcome="UNVERIFIED_PAUSED", boundary="UNVERIFIED",
             ),
         ])
-        self.add_source("tick_poll_metrics.csv", metrics)
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", metrics)
         self.finalize_stopped(4)
 
         report = audit_collector_cadence(self.catalogue, self.archive)

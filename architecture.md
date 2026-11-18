@@ -2865,7 +2865,7 @@ For a declared backlog outage D, conservative sustained input rate λ, recovery 
 
 ### 16.8.34 Read-only collector cadence audit implemented (host validation pending)
 
-Tool: research/tools/xauusd_market_data/audit_collector_cadence.py; sixteen focused tests: tests/test_audit_collector_cadence.py. It targets only collector v1.05 runs whose archived manifest proves HFM / LIVE / HFMarketsKE-Live2 / configured_symbols=XAUUSD. Other collector versions and symbol scopes are explicitly excluded. Missing/corrupt/ambiguous source evidence for a matching run blocks that run.
+Tool: research/tools/xauusd_market_data/audit_collector_cadence.py; seventeen focused tests: tests/test_audit_collector_cadence.py. It targets only collector v1.05 runs whose archived manifest proves HFM / LIVE / HFMarketsKE-Live2 / configured_symbols=XAUUSD. Other collector versions and symbol scopes are explicitly excluded. Missing/corrupt/ambiguous source evidence for a matching run blocks that run.
 
 The audit requires manifest.csv, events.csv, tick_poll_metrics.csv and all ticks_XAUUSD_YYYYMMDD_HH.csv paths. It verifies every observation revision, deterministic source-object IDs, FIRST_SEEN/APPEND_ONLY byte-prefix history, gzip EOF/CRC, decompressed size, SHA-256, mandatory stored header fingerprint and logical record count. The poll-metrics, tick and event files must match exact ordered v1.05 schemas. The manifest status history and SQLite run_status must agree: STARTING → RUNNING, then STOPPED for a stopped run. A stopped run must also have exactly one COLLECTOR_STOPPED event at final manifest.poll_count.
 
@@ -2873,4 +2873,4 @@ It measures monotonic poll intervals, identifies missing poll-sequence prefixes/
 
 RUNNING captures are partial. A STOPPED run is SLO-eligible only with exact v1.05 headers, correct manifest/catalogue lifecycle, initial uninitialized cursor, contiguous poll and tick sequences from 1, resolved terminal poll outcome, a matching COLLECTOR_STOPPED event, exact total/per-batch row reconciliation, no tick quality events or degraded rows, and fully verified source histories.
 
-All reads are SQLite mode=ro/query-only and immutable archive reads. The tool emits JSON to stdout only; it does not touch MT5/Common Files, mutate catalogue/archive objects, create a database or persist output. Code and sixteen fixture tests are committed; pinned-host focused/full-suite execution and real-archive report review remain pending. No SLO is derived yet.
+All reads are SQLite mode=ro/query-only and immutable archive reads. The tool emits JSON to stdout only; it does not touch MT5/Common Files, mutate catalogue/archive objects, create a database or persist output. Code and seventeen fixture tests are committed; pinned-host focused/full-suite execution and real-archive report review remain pending. No SLO is derived yet.

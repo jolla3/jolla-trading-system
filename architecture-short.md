@@ -668,7 +668,7 @@ Backlog capacity formula after requirements are declared: μ >= H × λ × (1 + 
 
 ## 36. Read-only collector cadence audit implemented; host run pending
 
-Added audit_collector_cadence.py with sixteen focused regression tests. It inspects archived v1.05 HFM / LIVE / HFMarketsKE-Live2 / XAUUSD runs and requires manifest.csv, events.csv, tick_poll_metrics.csv and all tick chunks. It verifies complete source-object history, mandatory header fingerprints and record counts, gzip CRC/hash/size, exact ordered v1.05 CSV headers, and manifest/catalogue lifecycle agreement.
+Added audit_collector_cadence.py with seventeen focused regression tests. It inspects archived v1.05 HFM / LIVE / HFMarketsKE-Live2 / XAUUSD runs and requires manifest.csv, events.csv, tick_poll_metrics.csv and all tick chunks. It verifies complete source-object history, mandatory header fingerprints and record counts, gzip CRC/hash/size, exact ordered v1.05 CSV headers, and manifest/catalogue lifecycle agreement.
 
 The report measures actual monotonic poll intervals, identifies missing poll sequences and terminal callbacks, separates startup backfill, reconciles fresh rows with archive ticks overall and per batch, checks tick sequence continuity, and reports event-time bursts. It verifies the final COLLECTOR_STOPPED event against manifest.poll_count. TIMER_LAG is reported separately; tick API/cursor/boundary/persistence failure events disqualify a run from the clean SLO sample. RUNNING captures remain partial.
 

@@ -2013,7 +2013,7 @@ This is only the normalized writer capacity floor. Raw archive freshness also ne
 
 ## 11.35 Read-only collector cadence audit implementation (host validation pending)
 
-Tool: research/tools/xauusd_market_data/audit_collector_cadence.py; focused regression module: research/tools/xauusd_market_data/tests/test_audit_collector_cadence.py (sixteen test methods). The tool supports only the archived v1.05 collector contract. It filters catalogue metadata to HFM / LIVE / HFMarketsKE-Live2, then requires the archived manifest to prove exactly configured_symbols=XAUUSD and the supported collector identity/version. Other versions and symbol scopes are listed as excluded; malformed or unverifiable evidence in a supported run is blocked.
+Tool: research/tools/xauusd_market_data/audit_collector_cadence.py; focused regression module: research/tools/xauusd_market_data/tests/test_audit_collector_cadence.py (seventeen test methods). The tool supports only the archived v1.05 collector contract. It filters catalogue metadata to HFM / LIVE / HFMarketsKE-Live2, then requires the archived manifest to prove exactly configured_symbols=XAUUSD and the supported collector identity/version. Other versions and symbol scopes are listed as excluded; malformed or unverifiable evidence in a supported run is blocked.
 
 For each supported run it requires manifest.csv, events.csv, tick_poll_metrics.csv and each ticks_XAUUSD_YYYYMMDD_HH.csv path. Every observation revision must have a valid deterministic source-object ID, FIRST_SEEN then APPEND_ONLY relationship, exact byte-prefix extension, gzip EOF/CRC verification, matching decompressed size and SHA-256, non-null matching header fingerprint and non-null matching logical record count. Strict logical CSV parsing rejects malformed records. Poll-metrics, tick and event files must have the exact ordered v1.05 headers.
 
@@ -2023,4 +2023,4 @@ The output reports collector settings and run lifecycle; poll metric counts, pre
 
 The SQLite connection uses mode=ro and PRAGMA query_only=ON; the catalogue read transaction is closed before gzip verification. Archive and MT5 runtime reads are non-mutating. The command emits JSON only to stdout and creates no files or databases.
 
-**Implementation committed; validation pending.** The sixteen focused tests, full research suite and user's archive audit have not yet run on the pinned Ubuntu host. This code does not establish real cadence, continuous data coverage or an SLO. A recovery target still requires adequate verified input coverage and explicit outage/recovery/headroom requirements.
+**Implementation committed; validation pending.** The seventeen focused tests, full research suite and user's archive audit have not yet run on the pinned Ubuntu host. This code does not establish real cadence, continuous data coverage or an SLO. A recovery target still requires adequate verified input coverage and explicit outage/recovery/headroom requirements.

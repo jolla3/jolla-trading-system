@@ -2476,7 +2476,7 @@ This formula sizes normalized processing only. A separate archive capture/scan c
 
 ## 17.36 Read-only collector cadence audit implemented; host validation pending (2026-11-18)
 
-**Status: code and sixteen focused regression tests committed; pinned-host execution is pending. No real cadence measurements are claimed by implementation alone.** Tool: research/tools/xauusd_market_data/audit_collector_cadence.py. Tests: research/tools/xauusd_market_data/tests/test_audit_collector_cadence.py.
+**Status: code and seventeen focused regression tests committed; pinned-host execution is pending. No real cadence measurements are claimed by implementation alone.** Tool: research/tools/xauusd_market_data/audit_collector_cadence.py. Tests: research/tools/xauusd_market_data/tests/test_audit_collector_cadence.py.
 
 The audit is scoped to the v1.05 JollaGoldReadOnlyCollector contract for HFM / LIVE / HFMarketsKE-Live2 / exactly XAUUSD. Older collector versions and other symbol sets are explicitly excluded. A supported run requires archived manifest.csv, events.csv, tick_poll_metrics.csv and all XAUUSD event-time tick chunks. Missing required files, ambiguous source history or corrupt objects block that run.
 
@@ -2488,4 +2488,4 @@ A RUNNING run is explicitly partial. A STOPPED run is SLO-evidence eligible only
 
 The command opens SQLite using mode=ro plus PRAGMA query_only=ON, completes the bounded catalogue read before archive verification, and reads only immutable gzip objects. It does not access active MT5 Common Files, alter the collector/exporter/runtime files, write catalogue/archive objects, create DuckDB, or persist reports/logs/caches.
 
-**Still pending:** run the sixteen focused tests, the full research suite and the CLI against the operator's existing archive; review candidate, excluded and blocked runs and all completeness/reconciliation fields. No numeric input-rate or recovery SLO is set by this tool. The next SLO decision still requires adequate observed coverage plus explicit maximum outage, recovery window and safety headroom. Production research.duckdb remains prohibited.
+**Still pending:** run the seventeen focused tests, the full research suite and the CLI against the operator's existing archive; review candidate, excluded and blocked runs and all completeness/reconciliation fields. No numeric input-rate or recovery SLO is set by this tool. The next SLO decision still requires adequate observed coverage plus explicit maximum outage, recovery window and safety headroom. Production research.duckdb remains prohibited.

@@ -441,7 +441,7 @@ research/tools/xauusd_market_data/audit_collector_cadence.py inspects archived c
 
 The command verifies catalogue history and immutable gzip objects read-only, cross-checks manifest and catalogue run lifecycle, and requires the STOPPED event to match final poll_count. It reports actual poll intervals and sequence gaps, separates startup lookback from steady-state rows, reconciles rows_persisted to archived tick rows overall and per batch_sequence, and reports tick event-time bursts and events. TIMER_LAG is counted separately; tick API/cursor/boundary/persistence failures make the run ineligible for the clean SLO sample. RUNNING is partial.
 
-Run the sixteen focused tests first, then the full research suite:
+Run the seventeen focused tests first, then the full research suite:
 
 ~~~bash
 export PYTHONDONTWRITEBYTECODE=1
