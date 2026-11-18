@@ -322,6 +322,21 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertEqual(run["poll_metrics"]["missing_poll_sequence_count"], 1)
         self.assertEqual(run["poll_metrics"]["unmeasured_timer_callbacks_after_last_metric"], 1)
 
+    def test_batch_level_reconciliation_catches_swapped_batch_labels(self) -> None:
+        first = metric_row(1, 1_000_000, initialized=False, persisted=1)
+        second = metric_row(2, 1_500_000, initialized=True, persisted=1)
+        first[3], second[3] = second[3], first[3]
+        self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["row_reconciliation"]["status"], "MISMATCH")
+        self.assertEqual(run["row_reconciliation"]["difference"], 0)
+        self.assertEqual(len(run["row_reconciliation"]["batch_mismatches"]), 2)
+        self.assertEqual(run["capture_state"], "STOPPED_TICK_ACCOUNTING_INCOMPLETE")
+        self.assertFalse(run["slo_evidence_eligible"])
+
     def test_terminal_pause_is_reported_as_capture_not_steady_state_success(self) -> None:
         metrics = csv_bytes(METRIC_HEADER, [
             metric_row(1, 1_000_000, initialized=False, persisted=1),

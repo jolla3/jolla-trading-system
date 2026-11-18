@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import gzip
 import hashlib
 import io
 import json
@@ -565,6 +564,8 @@ def _parse_poll_metrics(
     cap_hits = 0
     error_polls = 0
     pause_count = 0
+    persisted_by_batch: Counter[int] = Counter()
+    nonempty_batch_sequences: set[int] = set()
 
     for index, row in enumerate(rows, start=1):
         label = f"{run_id}/tick_poll_metrics.csv logical record {index}"
@@ -642,6 +643,11 @@ def _parse_poll_metrics(
             steady_rows += rows_persisted
         else:
             startup_rows += rows_persisted
+        if rows_persisted:
+            if batch_sequence <= 0 or batch_sequence in nonempty_batch_sequences:
+                raise CadenceAuditError(f"{label}: invalid/reused non-empty batch_sequence")
+            nonempty_batch_sequences.add(batch_sequence)
+            persisted_by_batch[batch_sequence] += rows_persisted
         cap_hits += int(capped)
         error_polls += int(copy_error != 0)
         pause_count += int(row["outcome"] in PAUSE_OUTCOMES)
@@ -687,6 +693,9 @@ def _parse_poll_metrics(
         "rows_persisted_per_poll": _quantiles([float(value) for value in persisted_counts]),
         "returned_count_total_including_cursor_overlap": returned_rows,
         "rows_persisted_total": startup_rows + steady_rows,
+        "rows_persisted_by_batch_sequence": {
+            str(key): value for key, value in sorted(persisted_by_batch.items())
+        },
         "startup_rows_persisted": startup_rows,
         "steady_state_rows_persisted": steady_rows,
         "cap_hit_count": cap_hits,
@@ -736,6 +745,7 @@ def _parse_tick_sources(
     path_summaries: list[dict[str, Any]] = []
     boundary_counts: Counter[str] = Counter()
     copy_error_rows = capped_rows = 0
+    tick_rows_by_batch: Counter[int] = Counter()
     verified_object_count = 0
 
     for relative_path in tick_paths:
@@ -760,7 +770,10 @@ def _parse_tick_sources(
             timestamp = _int_field(row, "tick_time_msc_server", label)
             sequence = _int_field(row, "tick_sequence", label)
             copy_error = _int_field(row, "copy_error", label)
+            batch_sequence = _int_field(row, "batch_sequence", label)
             capped = _bool_field(row, "batch_capped", label)
+            if batch_sequence <= 0:
+                raise CadenceAuditError(f"{label}: non-positive batch_sequence")
             if timestamp <= 0 or sequence <= 0:
                 raise CadenceAuditError(f"{label}: non-positive tick timestamp/sequence")
             if row["boundary_status"] not in {"INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"}:
@@ -771,6 +784,7 @@ def _parse_tick_sources(
                 path_boundary[row["boundary_status"]] += 1
             copy_error_rows += int(copy_error != 0)
             capped_rows += int(capped)
+            tick_rows_by_batch[batch_sequence] += 1
             path_times.append(timestamp)
             path_sequences.append(sequence)
         tick_times.extend(path_times)
@@ -839,6 +853,9 @@ def _parse_tick_sources(
         "tick_rows_with_unverified_boundary": boundary_counts.get("UNVERIFIED", 0),
         "tick_quality_degraded": bool(copy_error_rows or boundary_counts.get("UNVERIFIED", 0)),
         "tick_rows_marked_batch_capped": capped_rows,
+        "rows_by_batch_sequence": {
+            str(key): value for key, value in sorted(tick_rows_by_batch.items())
+        },
         "event_time_minimum_msc": min(sorted_times) if sorted_times else None,
         "event_time_maximum_msc": max(sorted_times) if sorted_times else None,
         "event_time_span_seconds": (
@@ -896,7 +913,20 @@ def _audit_one_run(
         tail_missing = None
         metric_sequence_complete = False
 
-    tick_rows_match_metrics = metrics["rows_persisted_total"] == ticks["logical_record_count"]
+    metric_batches = metrics["rows_persisted_by_batch_sequence"]
+    tick_batches = ticks["rows_by_batch_sequence"]
+    batch_mismatches = {
+        key: {
+            "metrics_rows_persisted": metric_batches.get(key, 0),
+            "archived_tick_rows": tick_batches.get(key, 0),
+        }
+        for key in sorted(set(metric_batches) | set(tick_batches), key=int)
+        if metric_batches.get(key, 0) != tick_batches.get(key, 0)
+    }
+    tick_rows_match_metrics = (
+        metrics["rows_persisted_total"] == ticks["logical_record_count"]
+        and not batch_mismatches
+    )
     if run_status == "STOPPED":
         if tick_rows_match_metrics:
             row_reconciliation = "MATCH"
@@ -959,6 +989,7 @@ def _audit_one_run(
             "metrics_rows_persisted": metrics["rows_persisted_total"],
             "archived_tick_rows": ticks["logical_record_count"],
             "difference": metrics["rows_persisted_total"] - ticks["logical_record_count"],
+            "batch_mismatches": batch_mismatches,
         },
         "verified_source_object_count": verified_objects,
     }
