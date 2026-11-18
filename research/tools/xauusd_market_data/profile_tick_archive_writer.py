@@ -165,10 +165,11 @@ def _mount_filesystem(path: Path) -> tuple[str, str]:
 
 
 def _require_ext4_scratch_root(path: Path) -> tuple[Path, str, str]:
-    if path.is_symlink():
+    expanded = path.expanduser()
+    if expanded.is_symlink():
         raise ProfileError("scratch root must not be a symlink")
     try:
-        resolved = path.expanduser().resolve(strict=True)
+        resolved = expanded.resolve(strict=True)
     except OSError as exc:
         raise ProfileError(f"scratch root must already exist: {path}: {exc}") from exc
     if not resolved.is_dir():
@@ -241,11 +242,8 @@ def _read_catalogue_heads(catalogue_path: Path) -> list[CatalogueHead]:
                 raise ProfileError("catalogue contains a non-text source path")
             base_name = PurePosixPath(relative_path).name
             if not base_name.startswith("ticks_XAUUSD_"):
-                if "XAUUSD" in relative_path:
-                    raise ProfileError(
-                        f"XAUUSD-named source path does not match the tick source contract: "
-                        f"{relative_path!r}"
-                    )
+                # LIVE catalogues also contain XAUUSD bars, quotes and other
+                # source families. They are outside this tick-only profile.
                 continue
             if TICK_PATH_PATTERN.fullmatch(relative_path) is None:
                 raise ProfileError(
@@ -388,9 +386,12 @@ def _bundle_entry(
 
 def _collect_manifest(catalogue_path: Path, archive_root: Path) -> dict[str, Any]:
     catalogue_path = catalogue_path.expanduser().resolve(strict=True)
-    archive_root = archive_root.expanduser().resolve(strict=True)
-    if not archive_root.is_dir() or archive_root.is_symlink():
-        raise ProfileError("archive root must be an existing directory and not a symlink")
+    archive_root = archive_root.expanduser()
+    if archive_root.is_symlink():
+        raise ProfileError("archive root must not be a symlink")
+    archive_root = archive_root.resolve(strict=True)
+    if not archive_root.is_dir():
+        raise ProfileError("archive root must be an existing directory")
 
     before = _read_catalogue_heads(catalogue_path)
     entries: list[dict[str, Any]] = []
@@ -1392,7 +1393,7 @@ def _cli() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
-    if len(args_list) == 4 and args_list[0] == "--_child-verify":
+    if len(args_list) == 3 and args_list[0] == "--_child-verify":
         try:
             result = _child_verify(args_list[1], Path(args_list[2]))
             print(_canonical_json(result))
