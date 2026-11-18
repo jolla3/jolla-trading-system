@@ -2720,3 +2720,21 @@ The focused result covers lock contention before the read-write DuckDB open, nor
 The 316-test run does not close the broader P0 restart matrix: baseline, append, unchanged replay, partial-tail completion and explicit reconciliation must still be exercised across fresh processes/connections with persistent disposable DuckDB files. P1 throughput, peak RSS, Appender/transaction timing, database/WAL growth, restart cost, external-reader lifecycle and restore/rebuild remain unmeasured or unaccepted. Production `research.duckdb` remains prohibited.
 
 **Next:** complete the broader persistent-file restart/reconciliation matrix on disposable databases, then measure the P1 operational envelope. Preserve the exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD real-source restriction. Synthetic fixtures remain software failure-injection inputs only; do not mutate the live collector, raw archive or SQLite catalogue.
+
+
+### 16.8.27 Persistent process-restart/reconciliation matrix added; host run pending (2026-11-18)
+
+New test: `research/tools/xauusd_market_data/tests/test_tick_archive_process_restarts.py` (four test methods). The harness launches a fresh Python subprocess for each operation against one persistent disposable DuckDB file. Each worker uses `locked_duckdb_connection()`, so the actual Linux sidecar is acquired before DuckDB opens and remains owned until the connection closes. The parent reconnects read-only only after each worker exits.
+
+The matrix covers:
+
+- first baseline, append of only the new suffix, process exit/reopen and unchanged-head NOOP with exact row-count/checkpoint comparison;
+- incomplete final record DEFER with unchanged accepted checkpoint, followed by a later complete source append that admits the same pending logical ordinal;
+- a persisted prefix-change quarantine, a safe later append still BLOCKED after restart, explicit reconciliation from the full observed history, old-epoch fact/provenance/value preservation, and idempotent reconciliation retry from a new process;
+- isolation of two hourly source paths within one LIVE run and the same relative path in a second LIVE run.
+
+All market-shaped rows are deterministic synthetic fixtures and are restricted to exact LIVE / HFMarketsKE-Live2 / XAUUSD identity. They are failure-injection data only. Every database, sidecar, manifest and archive object is scoped to a TemporaryDirectory.
+
+**Host validation pending.** Four new test methods are expected to raise full suite discovery from 316 to 320, but record the actual count. Run the focused module, then the full suite on the pinned research interpreter. This clean-restart matrix complements rather than replaces the existing SIGKILL-before-COMMIT and SIGKILL-after-COMMIT tests.
+
+**Review boundaries:** these tests exercise the admission/writer APIs under the lock context, not a production ingestion worker. They do not prove crash recovery at every instruction boundary, external reader concurrency, throughput, peak RSS, DB/WAL growth, restore/rebuild or production readiness. Do not create production `research.duckdb`.
