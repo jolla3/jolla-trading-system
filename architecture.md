@@ -2752,7 +2752,7 @@ The four test methods cover baseline → append → unchanged NOOP across separa
 
 ### 16.8.29 P1 operational profile instrumentation and restore/rebuild design (2026-11-18)
 
-**Status: protocol reviewed; optional writer metrics are implemented in `tick_archive_writer.py` and await pinned-host validation. The end-to-end profiler and operational acceptance run are not yet implemented.** The profiler remains an isolated research tool. All database writes target fresh disposable DuckDB files under an operator-selected temporary scratch directory. Production `research.duckdb` remains prohibited.
+**Status: protocol reviewed; optional writer metrics are implemented and passed pinned-host validation (12/12 focused writer tests; 321/321 full research suite). The end-to-end profiler, real-source operational profile and restore/rebuild acceptance are not yet implemented.** The profiler remains an isolated research tool. All database writes target fresh disposable DuckDB files under an operator-selected temporary scratch directory. Production `research.duckdb` remains prohibited.
 
 #### Source selection and two-stage authorization
 
@@ -2764,7 +2764,7 @@ Synthetic fixture profiling must run first. It exercises the profiler and the sa
 
 #### Writer instrumentation contract
 
-The optional, default-disabled `TickArchiveWriteStats` collector is implemented in `tick_archive_writer.py`; no stats object means the normal writer behavior and result contract are unchanged. Stats are in-memory diagnostics only and are not persisted into source facts or admission tables. The implementation uses monotonic nanosecond timers. Its focused host test and the full research suite still require pinned-host execution.
+The optional, default-disabled `TickArchiveWriteStats` collector is implemented in `tick_archive_writer.py`; no stats object means the normal writer behavior and result contract are unchanged. Stats are in-memory diagnostics only and are not persisted into source facts or admission tables. The implementation uses monotonic nanosecond timers. Its focused host test passed 12/12 in 1.938 seconds and the complete research suite passed 321/321 in 45.601 seconds (OK) at implementation commit `4ef890d`. The new metrics case verified compressed/decompressed bytes, logical counts, quality/fact batches `[2, 2, 1]`, maximum batch sizes, persisted quality/fact totals and exact persisted equivalence with an uninstrumented replay. This is operator-run local evidence, not CI.
 
 The per-source stats object should expose:
 - compressed archive size from the safely opened file descriptor;
@@ -2804,3 +2804,9 @@ The first P1 run establishes the typed writer's operational baseline; it does no
 P1 passes only if three fresh DB repetitions preserve exact source/ordinal and fact/quality accounting, satisfy the RSS guard, close/reopen cleanly, support sequential read-only handoff, clean every temporary artifact and pass both export/import and independent rebuild equivalence. A source-set or object verification failure aborts the whole profile.
 
 Official behavior references: [DuckDB 2.0 Python Appender](https://duckdb.org/docs/2.0/clients/python/appender), [DuckDB concurrency](https://duckdb.org/docs/current/connect/concurrency), [DuckDB 2.0 CHECKPOINT](https://duckdb.org/docs/2.0/sql/statements/checkpoint), and [DuckDB 2.0 EXPORT/IMPORT](https://duckdb.org/docs/2.0/sql/statements/export). Appender flushes participate in the caller's explicit transaction; they do not commit it. DuckDB's supported process model is one read-write process or multiple read-only processes with no writer active.
+
+### 16.8.30 P1 writer metrics pinned-host validation PASS (2026-11-18)
+
+At commit `4ef890d`, the operator's pinned host passed `test_tick_archive_writer.py` **12/12 in 1.938 seconds**, then the complete research test directory **321/321 in 45.601 seconds (OK)**. The worktree was clean before and after the commands. The new metrics case checks exact compressed/decompressed bytes, five logical/complete/appended occurrences, two-row Appender batches `[2, 2, 1]` for both quality and facts, row totals/maxima, persisted ACCEPTED/DEGRADED/REJECTED/fact totals and timing fields. A second database receives an identical uninstrumented replay; occurrence-quality rows, typed fact rows and stable checkpoint fields compare exactly.
+
+This accepts optional writer statistics at the tested callback level. It is local operator evidence, not CI, and does not measure catalogue preflight, full transaction throughput, process RSS, WAL/checkpoint growth, source-manifest completeness, process restart, external reader handoff or restore/rebuild. Those remain P1 open. Production `research.duckdb` remains prohibited.

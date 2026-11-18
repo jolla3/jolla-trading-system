@@ -1804,7 +1804,7 @@ This is operator-run local evidence, not CI. **P0 clean process-restart transiti
 
 ## 11.30 P1 operational profile and restore/rebuild protocol (2026-11-18)
 
-**Status: reviewed protocol; optional writer metrics are committed in `tick_archive_writer.py`, but pinned-host validation is pending. The end-to-end profiler and real-source measurements are not implemented.** This is a measurement plan for the current HFM LIVE XAUUSD typed archive writer, not a market analysis benchmark. It preserves the product destination: one account-scoped, portfolio-aware AI trader. The data foundation is necessary infrastructure, not the product endpoint.
+**Status: reviewed protocol; optional writer metrics are committed and passed pinned-host validation (12/12 focused writer tests; 321/321 full research suite). The end-to-end profiler and real-source measurements are not implemented.** This is a measurement plan for the current HFM LIVE XAUUSD typed archive writer, not a market analysis benchmark. It preserves the product destination: one account-scoped, portfolio-aware AI trader. The data foundation is necessary infrastructure, not the product endpoint.
 
 ### P1 question and non-goals
 
@@ -1824,7 +1824,7 @@ The previous audit found 14 immutable tick objects/paths and 285,797 complete lo
 
 ### Timing and resource accounting
 
-The committed `TickArchiveWriteStats` instrumentation is default-disabled and passed explicitly to the writer. It is in-memory diagnostics only, not part of facts or checkpoints. The focused metrics test and full research suite await pinned-host execution. It collects:
+The committed `TickArchiveWriteStats` instrumentation is default-disabled and passed explicitly to the writer. It is in-memory diagnostics only, not part of facts or checkpoints. Pinned-host validation PASS at implementation commit `4ef890d`: focused writer module **12/12 in 1.938 seconds**; complete research suite **321/321 in 45.601 seconds (OK)**. The new test compared the instrumented run with an uninstrumented replay and found identical persisted occurrence-quality rows, typed facts and stable checkpoint fields. This is operator-run local evidence, not CI. It collects:
 - compressed bytes, decompressed bytes, observed/complete logical records;
 - writer-stream wall time for the fused decompression + strict parse + exact conversion + hashing pass;
 - quality and fact Appender batch count, rows, maximum batch and flush time separately;
@@ -1861,3 +1861,17 @@ Compare ordered values and counts across all `tick_facts` and `tick_occurrence_q
 **There is no numeric rows/second acceptance target yet.** First establish the reproducible three-run baseline. Then calculate a catch-up SLO from actual collection frequency, outstanding backlog and an acceptable recovery window, freeze the threshold before a distinct confirmatory run, and do not tune against that run.
 
 P1 operational acceptance requires three complete fresh-DB repetitions with exact source/ordinal/fact/quality accounting, no RSS guard breach, successful process restart and sequential reader handoff, complete temporary-file cleanup, and successful export/import plus independent rebuild equivalence. No acceptance result is claimed until the operator runs the profiler on the pinned host. Production `research.duckdb` remains prohibited pending P1 and separate review.
+
+## 11.31 P1 writer metrics pinned-host PASS (2026-11-18)
+
+At implementation commit `4ef890d`, the operator fast-forward-pulled with a clean worktree and ran the pinned research interpreter with bytecode generation disabled:
+
+- Focused `test_tick_archive_writer.py`: **12/12 in 1.938 seconds**.
+- Complete research suite: **321/321 in 45.601 seconds (OK)**.
+- Worktree remained clean after testing.
+
+The new five-row synthetic test used batch size two and checked compressed/decompressed bytes, observed/complete/appended records, quality and fact Appender batch shapes `[2, 2, 1]`, total and maximum rows per batch, persisted accepted/degraded/rejected/fact totals, and nonzero stream/flush/verification timings. It then replayed the same immutable fixture to a second disposable database without metrics and compared complete quality/fact rows plus stable checkpoint identity/count/digest fields exactly.
+
+**Decision: optional writer stats instrumentation accepted at the tested callback level.** The full suite and focused run are local operator evidence, not CI.
+
+Still open: profiler process orchestration and synthetic end-to-end path, real-source manifest enumeration/digest approval, actual source profile, three fresh DB repetitions, process RSS enforcement, transaction/preflight timings, WAL and CHECKPOINT accounting, restart and sequential read-only handoff, DuckDB export/import, independent rebuild and exact restore equivalence. No numeric throughput SLO exists yet. Production `research.duckdb` remains prohibited.
