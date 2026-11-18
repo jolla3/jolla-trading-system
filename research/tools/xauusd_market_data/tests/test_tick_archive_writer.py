@@ -7,6 +7,7 @@ import io
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -242,8 +243,8 @@ class TickArchiveWriterTests(unittest.TestCase):
                 """
             ).fetchall(),
             [
-                (1, 3855.3000000000, 3855.6600000000, 0.0, 0.0),
-                (2, 3855.3000000000, 3855.6600000000, 0.0, 0.0),
+                (1, Decimal("3855.30"), Decimal("3855.66"), Decimal("0.00"), Decimal("0.00000000")),
+                (2, Decimal("3855.30"), Decimal("3855.66"), Decimal("0.00"), Decimal("0.00000000")),
             ],
         )
         checkpoint = self.db.execute(
@@ -475,6 +476,74 @@ class TickArchiveWriterTests(unittest.TestCase):
             [(1,)],
         )
         self.assertEqual(self.db.execute("SELECT record_count FROM source_path_checkpoints").fetchone()[0], 1)
+
+    def test_partial_tail_completion_commits_the_same_source_ordinal(self) -> None:
+        output = io.StringIO(newline="")
+        csv_writer = csv.writer(output, lineterminator="\n")
+        csv_writer.writerow(TICK_V1_HEADERS)
+        csv_writer.writerow(valid_row(tick_sequence=1))
+        csv_writer.writerow(valid_row(tick_sequence=2)[:-1])
+        partial_raw = output.getvalue().rstrip("\n").encode("utf-8")
+
+        partial_source = self.archive_object(
+            partial_raw,
+            complete_records=1,
+            observed_records=2,
+        )
+        partial_snapshot = self.path_snapshot(
+            partial_source,
+            observation_id=1,
+            observation_count=1,
+            relationship="FIRST_SEEN",
+            previous_sha256=None,
+        )
+        self.apply_baseline(partial_source, partial_snapshot)
+
+        # Complete the final 24-field tail by appending only its missing field.
+        completed_raw = partial_raw + b",false\n"
+        completed_source = self.archive_object(
+            completed_raw,
+            complete_records=2,
+            observed_records=2,
+        )
+        completed_snapshot = self.path_snapshot(
+            completed_source,
+            observation_id=2,
+            observation_count=2,
+            relationship="APPEND_ONLY",
+            previous_sha256=partial_source.sha256,
+        )
+
+        result = apply_snapshot(
+            self.db,
+            self.key,
+            completed_snapshot,
+            exact_prefix_matches_checkpoint=True,
+            accepted_prefix_sha256=completed_source.sha256,
+            decision_id="complete-partial-tail",
+            verified_source=completed_source,
+            write_facts=writer.write_tick_archive_facts,
+        )
+
+        self.assertEqual(result.action, AdmissionAction.APPEND)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT data_record_ordinal FROM tick_occurrence_quality ORDER BY data_record_ordinal"
+            ).fetchall(),
+            [(1,), (2,)],
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT data_record_ordinal FROM tick_facts ORDER BY data_record_ordinal"
+            ).fetchall(),
+            [(1,), (2,)],
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT record_count, original_size, prefix_sha256 FROM source_path_checkpoints"
+            ).fetchone(),
+            (2, len(completed_raw), completed_source.sha256),
+        )
 
     def test_corrupt_gzip_crc_rolls_back_baseline_transaction(self) -> None:
         raw = self.csv_bytes([valid_row()])
