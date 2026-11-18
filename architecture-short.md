@@ -593,6 +593,6 @@ Required tests: lock-before-open, second-process rejection, normal close/release
 
 The new `duckdb_writer_lock.py` module provides a lock-before-connect helper and a stable per-database sidecar. It uses nonblocking Linux flock, fails closed for a second cooperating writer, closes DuckDB before unlocking, never unlinks the sidecar and does not trust PID/stale-file metadata. It rejects symlinked, non-regular and hardlinked lock targets, requires an existing parent, and uses no-follow/close-on-exec flags with restrictive permissions.
 
-The focused test module has 10 test methods covering process contention, pre-connect rejection, normal and SIGKILL release, same-inode reacquisition, exec descriptor non-inheritance, unsafe filesystem targets, missing parent and failed database-open cleanup.
+The focused test module has 11 test methods covering process contention, pre-connect rejection, normal and SIGKILL release, same-inode reacquisition, exec descriptor non-inheritance, unsafe symlink/hard-link/non-regular filesystem targets, missing parent and failed database-open cleanup.
 
-**Code and tests are committed; pinned-host validation is pending.** Run the focused test file first, then rerun the full research suite. The previous 305-test pass predates this addition. The helper is not yet wired into an ingestion worker, and production `research.duckdb` remains prohibited.
+**Code and tests are committed; pinned-host validation is pending.** Run the focused test file first, then rerun the full research suite. The previous 305-test pass predates this addition; the expected full suite is 316 tests if there are no other changes. The helper is not yet wired into an ingestion worker, and production `research.duckdb` remains prohibited.
