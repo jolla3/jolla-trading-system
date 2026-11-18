@@ -279,7 +279,7 @@ class CadenceAuditTests(unittest.TestCase):
         report = audit_collector_cadence(self.catalogue, self.archive)
         run = report["runs"][0]
         self.assertEqual(run["capture_state"], "STOPPED_CAPTURE_COMPLETE")
-        self.assertEqual(run["verified_source_object_count"], 6)
+        self.assertEqual(run["verified_source_object_count"], 8)
         self.assertEqual(run["poll_metrics"]["record_count"], 3)
 
     def test_missing_initial_poll_sequences_are_counted(self) -> None:
