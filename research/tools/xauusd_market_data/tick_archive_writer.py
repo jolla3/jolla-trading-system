@@ -331,113 +331,113 @@ def write_tick_archive_facts(
                             fact_rows.clear()
 
                         row_iterator = iter(records)
-                                while True:
-                                    try:
-                                        row = next(row_iterator)
-                                    except StopIteration:
-                                        break
-                                    except csv.Error as exc:
-                                        if (
-                                            str(exc) == "unexpected end of data"
-                                            and not source.ends_with_line_terminator
-                                        ):
-                                            observed_records += 1
-                                            incomplete_tail = True
-                                            break
-                                        raise TickArchiveWriteError(
-                                            f"malformed tick CSV quoting/structure: {exc}"
-                                        ) from exc
-
+                        while True:
+                            try:
+                                row = next(row_iterator)
+                            except StopIteration:
+                                break
+                            except csv.Error as exc:
+                                if (
+                                    str(exc) == "unexpected end of data"
+                                    and not source.ends_with_line_terminator
+                                ):
                                     observed_records += 1
-                                    ordinal = row.data_record_ordinal
-                                    if row.is_blank:
-                                        raise TickArchiveWriteError(
-                                            f"blank logical tick record at ordinal {ordinal}"
-                                        )
-                                    if row.has_surplus_fields:
-                                        raise TickArchiveWriteError(
-                                            f"surplus CSV fields at logical tick ordinal {ordinal}"
-                                        )
-                                    if row.has_missing_fields or any(
-                                        value is None for value in row.values()
-                                    ):
-                                        if not source.ends_with_line_terminator:
-                                            try:
-                                                following = next(row_iterator, sentinel)
-                                            except csv.Error as exc:
-                                                raise TickArchiveWriteError(
-                                                    f"malformed CSV after short row at ordinal {ordinal}: {exc}"
-                                                ) from exc
-                                            if following is sentinel:
-                                                incomplete_tail = True
-                                                break
-                                        raise TickArchiveWriteError(
-                                            f"incomplete non-terminal tick row at ordinal {ordinal}"
-                                        )
+                                    incomplete_tail = True
+                                    break
+                                raise TickArchiveWriteError(
+                                    f"malformed tick CSV quoting/structure: {exc}"
+                                ) from exc
 
-                                    expected_ordinal = complete_records + 1
-                                    if ordinal != expected_ordinal:
-                                        raise TickArchiveWriteError(
-                                            "logical CSV ordinal discontinuity: "
-                                            f"expected={expected_ordinal} observed={ordinal}"
-                                        )
-
+                            observed_records += 1
+                            ordinal = row.data_record_ordinal
+                            if row.is_blank:
+                                raise TickArchiveWriteError(
+                                    f"blank logical tick record at ordinal {ordinal}"
+                                )
+                            if row.has_surplus_fields:
+                                raise TickArchiveWriteError(
+                                    f"surplus CSV fields at logical tick ordinal {ordinal}"
+                                )
+                            if row.has_missing_fields or any(
+                                value is None for value in row.values()
+                            ):
+                                if not source.ends_with_line_terminator:
                                     try:
-                                        converted = convert_tick_row(
-                                            row,
-                                            data_record_ordinal=ordinal,
-                                            expected_run_id=expected_run_id,
-                                        )
-                                    except TickRowStructuralError as exc:
+                                        following = next(row_iterator, sentinel)
+                                    except csv.Error as exc:
                                         raise TickArchiveWriteError(
-                                            f"tick source identity/shape failure at ordinal {ordinal}: {exc}"
+                                            f"malformed CSV after short row at ordinal {ordinal}: {exc}"
                                         ) from exc
+                                    if following is sentinel:
+                                        incomplete_tail = True
+                                        break
+                                raise TickArchiveWriteError(
+                                    f"incomplete non-terminal tick row at ordinal {ordinal}"
+                                )
 
-                                    complete_records += 1
-                                    if ordinal <= context.previous_accepted_record_count:
-                                        continue
+                            expected_ordinal = complete_records + 1
+                            if ordinal != expected_ordinal:
+                                raise TickArchiveWriteError(
+                                    "logical CSV ordinal discontinuity: "
+                                    f"expected={expected_ordinal} observed={ordinal}"
+                                )
 
-                                    expected_new_ordinal = (
-                                        context.expected_ordinal_start + new_occurrence_count
+                            try:
+                                converted = convert_tick_row(
+                                    row,
+                                    data_record_ordinal=ordinal,
+                                    expected_run_id=expected_run_id,
+                                )
+                            except TickRowStructuralError as exc:
+                                raise TickArchiveWriteError(
+                                    f"tick source identity/shape failure at ordinal {ordinal}: {exc}"
+                                ) from exc
+
+                            complete_records += 1
+                            if ordinal <= context.previous_accepted_record_count:
+                                continue
+
+                            expected_new_ordinal = (
+                                context.expected_ordinal_start + new_occurrence_count
+                            )
+                            if ordinal != expected_new_ordinal:
+                                raise TickArchiveWriteError(
+                                    "new tick occurrence is outside the expected append suffix: "
+                                    f"expected={expected_new_ordinal} observed={ordinal}"
+                                )
+
+                            occurrence_rows.append(
+                                (
+                                    context.source_epoch_id,
+                                    ordinal,
+                                    source.source_object_id,
+                                    source.sha256,
+                                    converted.occurrence.quality_status,
+                                    converted.occurrence.issue_codes_json,
+                                )
+                            )
+                            if converted.fact_values is not None:
+                                fact_rows.append(
+                                    (
+                                        context.source_epoch_id,
+                                        ordinal,
+                                        *converted.fact_values,
                                     )
-                                    if ordinal != expected_new_ordinal:
-                                        raise TickArchiveWriteError(
-                                            "new tick occurrence is outside the expected append suffix: "
-                                            f"expected={expected_new_ordinal} observed={ordinal}"
-                                        )
+                                )
+                            new_occurrence_count += 1
 
-                                    occurrence_rows.append(
-                                        (
-                                            context.source_epoch_id,
-                                            ordinal,
-                                            source.source_object_id,
-                                            source.sha256,
-                                            converted.occurrence.quality_status,
-                                            converted.occurrence.issue_codes_json,
-                                        )
-                                    )
-                                    if converted.fact_values is not None:
-                                        fact_rows.append(
-                                            (
-                                                context.source_epoch_id,
-                                                ordinal,
-                                                *converted.fact_values,
-                                            )
-                                        )
-                                    new_occurrence_count += 1
-
-                                    if len(occurrence_rows) >= batch_size:
-                                        flush_batch()
-
-                                # A final tail candidate is not an occurrence. It is
-                                # represented in the full-object digest/checkpoint,
-                                # but becomes a fact only when a later revision completes it.
-                                remainder = text_stream.read()
-                                if remainder:
-                                    raise TickArchiveWriteError(
-                                        "unparsed bytes remain after the final logical CSV record"
-                                    )
+                            if len(occurrence_rows) >= batch_size:
                                 flush_batch()
+
+                        # A final tail candidate is not an occurrence. It is
+                        # represented in the full-object digest/checkpoint,
+                        # but becomes a fact only when a later revision completes it.
+                        remainder = text_stream.read()
+                        if remainder:
+                            raise TickArchiveWriteError(
+                                "unparsed bytes remain after the final logical CSV record"
+                            )
+                        flush_batch()
             finally:
                 # TextIOWrapper/BufferedReader closes the hashing reader, which
                 # closes gzip_stream. Calling close again is safe.
