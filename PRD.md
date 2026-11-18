@@ -2489,3 +2489,30 @@ A RUNNING run is explicitly partial. A STOPPED run is SLO-evidence eligible only
 The command opens SQLite using mode=ro plus PRAGMA query_only=ON, completes the bounded catalogue read before archive verification, and reads only immutable gzip objects. It does not access active MT5 Common Files, alter the collector/exporter/runtime files, write catalogue/archive objects, create DuckDB, or persist reports/logs/caches.
 
 **Still pending:** run the seventeen focused tests, the full research suite and the CLI against the operator's existing archive; review candidate, excluded and blocked runs and all completeness/reconciliation fields. No numeric input-rate or recovery SLO is set by this tool. The next SLO decision still requires adequate observed coverage plus explicit maximum outage, recovery window and safety headroom. Production research.duckdb remains prohibited.
+
+## 17.37 November 16 collector interruptions and cursor-boundary investigation
+
+**Operator context:** during the November 16–17 HFM LIVE XAUUSD capture, the operator experienced intermittent internet loss and power blackouts. This is consistent with the 44 archived terminal disconnect/reconnect pairs. The log alone cannot map each pair to a specific internet outage versus blackout, so those events are classified as operator-confirmed environmental interruption context, not attributed to an MT5 software defect.
+
+The recorded pairs have no unmatched transitions; their timestamp-derived gaps are 1–55 seconds, median 4 seconds. Times are recorded to whole seconds and are terminal connection-state observations, not an independent measurement of network or power duration.
+
+Three long CopyTicks calls are confirmed as the preceding operation for three TIMER_LAG events:
+- poll 1: 12.697239 s CopyTicks; next timer interval 13.055 s;
+- poll 43088: 8.931539 s CopyTicks; next timer interval 8.933 s;
+- poll 60748: 16.401280 s CopyTicks; next timer interval 16.412 s.
+
+Two later slow calls followed terminal reconnect events (polls 43087→43088 and 60747→60748). This is a correlation in this capture, not proof that reconnection caused history synchronization. CopyTicks can trigger tick-database synchronization and return partial data after a synchronization timeout. A configured 500 ms timer is not a hard callback guarantee because MQL5 coalesces Timer events while one is queued or executing.
+
+The final recorded poll sequence is 85773/85774 verified inclusive reads of the existing cursor, 85775 empty/no-error, and 85776 returning two new ticks without the prior cursor occurrence. The collector retained those two rows as UNVERIFIED, recorded CURSOR_OVERLAP_MISMATCH and TICK_CURSOR_PAUSED_UNVERIFIED, and did not advance the verified cursor. The last verified cursor row remains sequence 281357; sequences 281358–281359 are raw but untrusted. The tick archive and poll metric totals reconcile at 281,359 rows, with no archived sequence gap in the observed files. This does not turn the final interval into verified continuous coverage.
+
+The other candidate run's malformed events.csv record is a genuine historical CSV serialization defect: a comma in the CopyTicks pause detail was not quoted, shifting later fields. The archive's gzip, SHA-256 and byte-size checks passed; the archive accurately preserves the malformed source. The shared binary CSV serializer was introduced after this November 16 capture. Do not edit or repair the immutable historical object.
+
+### Required implementation
+
+- An independent MQL5 Script queries the same historical cursor through both CopyTicks and a bounded CopyTicksRange interval. It records account/connection state, each API return count and error, elapsed time, first/last timestamps, exact tick signatures, and occurrences of the previously persisted cursor signature. It writes no file, does not select symbols, does not change the collector cursor and uses no trading API. Its queries may still trigger terminal history synchronization.
+- Collector v1.06 exposes per-symbol tick-stream state independently of run/process state. It distinguishes initialization, active verified polling, retryable API/symbol-info errors and terminal persistence/API/overlap/cap stalls. State transitions appear in events and uniquely keyed manifest history; periodic symbol heartbeats and final manifest fields expose the current/final state. A terminally stalled stream is not auto-restarted or silently labelled active merely because bars and quote snapshots continue.
+- The read-only cadence audit supports both v1.05 historical archives and v1.06 lifecycle evidence without changing the exact existing CSV column schemas. Legacy v1.05 terminal pause events are labelled as event-derived status; v1.06 explicit state events and manifest history must reconcile.
+
+### Acceptance boundary
+
+The November 16–17 capture remains RUNNING_PARTIAL and SLO-ineligible because the last tick cursor boundary is unverified. The 44 connection interruptions are interpreted with the operator's outage/blackout context, but they remain explicit gaps in environmental availability. No numeric input-rate, archive-freshness, recovery or production throughput SLO is set. Do not infer a network root cause for every individual transition, do not fill missing ticks, and do not advance the old cursor based on the two unverified rows. The next boundary diagnostic is observational only; any recovery design requires separate evidence and a separate authorization.

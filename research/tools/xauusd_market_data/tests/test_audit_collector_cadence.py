@@ -62,10 +62,15 @@ def csv_bytes(headers: list[str], rows: list[list[str]]) -> bytes:
     return stream.getvalue().encode("utf-8")
 
 
-def manifest_bytes(status: str = "STOPPED", poll_count: int = 2) -> bytes:
+def manifest_bytes(
+    status: str = "STOPPED",
+    poll_count: int = 2,
+    version: str = "1.05",
+    extra_fields: list[tuple[str, str]] | None = None,
+) -> bytes:
     fields = [
         ("collector_name", "JollaGoldReadOnlyCollector"),
-        ("collector_version", "1.05"),
+        ("collector_version", version),
         ("run_id", RUN_SHORT),
         ("account_mode", "LIVE"),
         ("broker_company", "HFM"),
@@ -84,6 +89,8 @@ def manifest_bytes(status: str = "STOPPED", poll_count: int = 2) -> bytes:
             ("poll_count", str(poll_count)),
             ("stop_server_time_calculated", "2026.11.16 12:00:01"),
         ])
+    if extra_fields:
+        fields.extend(extra_fields)
     fields.append(("start_server_time_calculated", "2026.11.16 11:00:00"))
     return csv_bytes(MANIFEST_HEADER, [[key, value] for key, value in fields])
 
@@ -117,12 +124,13 @@ def metric_row(
 
 
 def event_row(code: str, poll_sequence: int, *, batch_sequence: int = 0,
-              interval_start_msc: int = 0, interval_end_msc: int = 0) -> list[str]:
+              interval_start_msc: int = 0, interval_end_msc: int = 0,
+              detail: str = "fixture", symbol: str = "XAUUSD") -> list[str]:
     return [
         "2026.11.16 11:00:00", "2026.11.16 11:00:00",
         "2026.11.16 09:00:00", "2026.11.16 12:00:00",
         "7200", "0", "fresh_quote_crosscheck", str(poll_sequence),
-        code, "XAUUSD", "fixture", RUN_SHORT, str(batch_sequence),
+        code, symbol, detail, RUN_SHORT, str(batch_sequence),
         str(interval_start_msc), str(interval_end_msc),
     ]
 
@@ -540,6 +548,151 @@ class CadenceAuditTests(unittest.TestCase):
         report = audit_collector_cadence(self.catalogue, self.archive)
         self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
         self.assertIn("catalogue/manifest run_status mismatch", report["blocked_runs"][0]["reason"])
+
+
+    def test_v106_explicit_tick_stream_lifecycle_is_reconciled(self) -> None:
+        extra = [
+            ("tick_stream_state_XAUUSD_1", "INITIALIZING"),
+            ("tick_stream_state_XAUUSD_2", "ACTIVE"),
+            ("tick_stream_state_XAUUSD_3", "STALLED_UNVERIFIED"),
+        ]
+        self.add_source(
+            "manifest.csv",
+            manifest_bytes(status="RUNNING", version="1.06", extra_fields=extra),
+        )
+        self.db.execute(
+            "UPDATE runs SET collector_version='1.06' WHERE run_id=?",
+            (RUN_ID,),
+        )
+        rows = [
+            event_row("TERMINAL_CONNECTED", 1),
+            event_row(
+                "TICK_STREAM_STATUS", 0,
+                detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
+            ),
+            event_row(
+                "TICK_STREAM_STATUS", 1,
+                detail="from=INITIALIZING to=ACTIVE reason=verified_batch",
+            ),
+            event_row(
+                "TICK_CURSOR_PAUSED_UNVERIFIED", 3,
+                detail="cursor overlap unverified",
+                batch_sequence=2,
+                interval_start_msc=1794830000000,
+                interval_end_msc=1794830000500,
+            ),
+            event_row(
+                "TICK_STREAM_STATUS", 3,
+                detail="from=ACTIVE to=STALLED_UNVERIFIED reason=boundary_mismatch",
+            ),
+        ]
+        self.add_source("events.csv", csv_bytes(EVENT_HEADER, rows))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_COMPLETE")
+        lifecycle = report["runs"][0]["tick_stream_lifecycle"]
+        self.assertEqual(lifecycle["contract_version"], "1.06")
+        self.assertEqual(lifecycle["status_source"], "EXPLICIT_EVENT_AND_MANIFEST_HISTORY")
+        self.assertEqual(lifecycle["initial_status"], "INITIALIZING")
+        self.assertEqual(lifecycle["final_status"], "STALLED_UNVERIFIED")
+        self.assertEqual(len(lifecycle["transitions"]), 3)
+        self.assertFalse(report["runs"][0]["slo_evidence_eligible"])
+
+    def test_v106_stopped_lifecycle_requires_final_manifest_match(self) -> None:
+        extra = [
+            ("tick_stream_state_XAUUSD_1", "INITIALIZING"),
+            ("tick_stream_state_XAUUSD_2", "ACTIVE"),
+            ("tick_stream_final_status_XAUUSD", "ACTIVE"),
+            ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
+        ]
+        self.add_source(
+            "manifest.csv",
+            manifest_bytes(status="STOPPED", version="1.06", extra_fields=extra),
+        )
+        self.db.execute(
+            "UPDATE runs SET collector_version='1.06' WHERE run_id=?",
+            (RUN_ID,),
+        )
+        self.add_source("events.csv", csv_bytes(EVENT_HEADER, [
+            event_row("TERMINAL_CONNECTED", 1),
+            event_row(
+                "TICK_STREAM_STATUS", 0,
+                detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
+            ),
+            event_row(
+                "TICK_STREAM_STATUS", 1,
+                detail="from=INITIALIZING to=ACTIVE reason=verified_batch",
+            ),
+            event_row("COLLECTOR_STOPPED", 2),
+        ]))
+        self.db.execute("UPDATE runs SET run_status='STOPPED' WHERE run_id=?", (RUN_ID,))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        lifecycle = report["runs"][0]["tick_stream_lifecycle"]
+        self.assertEqual(lifecycle["final_status"], "ACTIVE")
+        self.assertEqual(lifecycle["final_manifest_status"], "ACTIVE")
+        self.assertTrue(report["runs"][0]["slo_evidence_eligible"])
+
+    def test_v106_discontinuous_tick_stream_transition_chain_blocks(self) -> None:
+        extra = [
+            ("tick_stream_state_XAUUSD_1", "INITIALIZING"),
+            ("tick_stream_state_XAUUSD_2", "ACTIVE"),
+            ("tick_stream_state_XAUUSD_3", "STALLED_UNVERIFIED"),
+        ]
+        self.add_source(
+            "manifest.csv",
+            manifest_bytes(status="RUNNING", version="1.06", extra_fields=extra),
+        )
+        self.db.execute(
+            "UPDATE runs SET collector_version='1.06' WHERE run_id=?",
+            (RUN_ID,),
+        )
+        rows = [
+            event_row(
+                "TICK_STREAM_STATUS", 0,
+                detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
+            ),
+            event_row(
+                "TICK_STREAM_STATUS", 1,
+                detail="from=INITIALIZING to=ACTIVE reason=verified_batch",
+            ),
+            event_row(
+                "TICK_STREAM_STATUS", 2,
+                detail="from=ACTIVE to=STALLED_UNVERIFIED reason=boundary_mismatch",
+            ),
+            event_row(
+                "TICK_STREAM_STATUS", 3,
+                detail="from=ACTIVE to=ACTIVE reason=invalid_chain",
+            ),
+        ]
+        self.add_source("events.csv", csv_bytes(EVENT_HEADER, rows))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
+        self.assertIn("transition chain is discontinuous", report["blocked_runs"][0]["reason"])
+
+    def test_v105_stalled_status_is_derived_from_legacy_pause_event(self) -> None:
+        rows = [
+            event_row("TERMINAL_CONNECTED", 1),
+            event_row(
+                "TICK_CURSOR_PAUSED_UNVERIFIED", 2,
+                detail="legacy pause",
+                batch_sequence=2,
+                interval_start_msc=1794830000000,
+                interval_end_msc=1794830000500,
+            ),
+        ]
+        self.add_source("events.csv", csv_bytes(EVENT_HEADER, rows))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        lifecycle = report["runs"][0]["tick_stream_lifecycle"]
+        self.assertEqual(lifecycle["contract_version"], "1.05")
+        self.assertEqual(lifecycle["status_source"], "LEGACY_TERMINAL_EVENTS")
+        self.assertEqual(lifecycle["final_status"], "STALLED_UNVERIFIED")
 
     def test_event_time_burst_windows_use_tick_event_timestamps(self) -> None:
         report = audit_collector_cadence(self.catalogue, self.archive)

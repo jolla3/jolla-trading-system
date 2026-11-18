@@ -4,7 +4,7 @@ These tools are for **Research authorization only**. They collect and archive ma
 
 ## MQL5 collector
 
-Source: \`mt5/JollaGoldReadOnlyCollector.mq5\` (EA version 1.05).
+Source: \`mt5/JollaGoldReadOnlyCollector.mq5\` (EA version 1.06).
 
 Copy it into the active terminal's \`MQL5/Experts/\` directory, not \`MQL5/Scripts/\`, because it uses EA event handlers \`OnInit\`, \`OnTimer\` and \`OnDeinit\`. Compile the copied source in that terminal's MetaEditor.
 
@@ -23,7 +23,7 @@ The EA writes unique runs under:
 Common Files/JollaResearch/HFM/<DEMO-or-LIVE>/<server>/<run-id>/
 \`\`\`
 
-All collector outputs must be UTF-8 CSV files with an explicit header row; the writer uses `FILE_ANSI` plus `CP_UTF8`. Headerless output is not ingestible and must be treated as a collector defect, not repaired by guessing column names. It has no order/position API. Each CopyTicks call, including empty/error calls, is measured in `tick_poll_metrics.csv` using monotonic microseconds plus separate calculated-server/GMT clock observations. Tick rows append `boundary_status`, `copy_error`, batch returned/fresh counts and `batch_capped`; batch events append run/batch/interval identifiers. Unverified overlap or a non-zero API error preserves returned raw rows but pauses that symbol without advancing its cursor. A cap is continued through the inclusive millisecond/occurrence cursor; a cap with no progress pauses. TimeCurrent is only the last quote clock; TimeTradeServer is separately a calculated estimate. UTC must not be inferred from TimeCurrent during a closed session. Failed or unsynchronized bar-history reads retry independently every five seconds; partial unsynchronized rates are not promoted as completed bars.
+All collector outputs are UTF-8 CSV files with explicit headers. The collector uses `FILE_BIN` plus the shared `JollaCsvWriter.mqh` serializer for explicit quoting, UTF-8 bytes and CRLF. Headerless output is not ingestible and must be treated as a collector defect, not repaired by guessing column names. It has no order/position API. Each CopyTicks call, including empty/error calls, is measured in `tick_poll_metrics.csv` using monotonic microseconds plus separate calculated-server/GMT clock observations. Tick rows append `boundary_status`, `copy_error`, batch returned/fresh counts and `batch_capped`; batch events append run/batch/interval identifiers. Unverified overlap or a non-zero API error preserves returned raw rows but pauses that symbol without advancing its cursor. A cap is continued through the inclusive millisecond/occurrence cursor; a cap with no progress pauses. Version 1.06 records per-symbol `INITIALIZING`, `ACTIVE`, retrying and terminal `STALLED_*` states in `events.csv`/`manifest.csv`, emits them in per-symbol heartbeat output, and writes final status at deinitialization. A stalled symbol is not automatically restarted; bars and quote snapshots may continue while its tick stream remains stalled. TimeCurrent is only the last quote clock; TimeTradeServer is separately a calculated estimate. UTC must not be inferred from TimeCurrent during a closed session. Failed or unsynchronized bar-history reads retry independently every five seconds; partial unsynchronized rates are not promoted as completed bars.
 
 Attach it to one chart in the intended Wine 10 MT5 terminal. Every symbol enabled in the collector's actual runtime inputs must already be selected in Market Watch; the EA does not call SymbolSelect or alter the user's Market Watch state. Compile with that terminal's MetaEditor. **Do not enable terminal trade permissions for this collector.** Compile success is not runtime completeness proof. First run a short Demo test, inspect all files and events, then test Live only while terminal trade permission remains disabled. The code has not been compiled in this repository environment.
 
@@ -465,3 +465,22 @@ Then audit the existing archive; do not point it at live MT5 Common Files:
 ~~~
 
 The report is terminal-only JSON. It creates no result file, cache, database or temporary archive. Exit status 1 means there is no verified supported run or at least one supported run is blocked; inspect blocked_runs and excluded_runs. A completed audit is not an SLO. Choose a recovery target only after reviewing actual coverage, capture gaps, source arrival rates and separate archive freshness requirements.
+
+### Independent tick-boundary diagnostic
+
+Source: `mt5/diagnostics/JollaTickBoundaryDiagnostic.mq5` (standalone Script).
+
+Copy it to the intended HFM LIVE terminal's `MQL5/Scripts/` directory and compile it in that terminal's MetaEditor. Run it with the terminal account set to `LIVE / HFMarketsKE-Live2`, with terminal trade permissions disabled. The defaults target the archived XAUUSD cursor at `1794873072838` ms and its persisted tick signature from the 2026-11-16 RUNNING capture.
+
+The script independently queries the cursor through both a capped `CopyTicks()` sample and an inclusive, short `CopyTicksRange()` window. It prints connection state before/after each call, return and array counts, last error, elapsed microseconds, first/last timestamps, and every returned tick's exact signature using the collector's signature format. It checks whether the expected persisted cursor signature appears in each result.
+
+This Script does not share or modify the EA's in-memory cursor, does not call `SymbolSelect`, does not write files or change the archive, and does not call trading APIs. It prints to the MT5 Experts/Journal log only. **The history queries can still cause MT5 to synchronize/download tick history and can wait up to 45 seconds.** Do not run it during a sensitive collection window; treat it as a diagnostic read, not a recovery action. A 4403 response or a capped sample means the returned sample may be incomplete and must be interpreted alongside both query results.
+
+Static source checks for the independent boundary Script and v1.06 lifecycle can be run from the repository root:
+
+```bash
+python3 research/tools/mt5/tests/verify_tick_boundary_diagnostic.py .
+python3 research/tools/mt5/tests/verify_tick_stream_lifecycle.py .
+```
+
+These are source-contract checks, not a substitute for MetaEditor compilation or a controlled MT5 execution. The diagnostic Script's runtime results must be reviewed manually; it never changes the collector's state.

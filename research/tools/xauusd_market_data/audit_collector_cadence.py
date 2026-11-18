@@ -31,7 +31,7 @@ ACCOUNT_MODE = "LIVE"
 SERVER = "HFMarketsKE-Live2"
 SYMBOL = "XAUUSD"
 COLLECTOR_NAME = "JollaGoldReadOnlyCollector"
-SUPPORTED_COLLECTOR_VERSION = "1.05"
+SUPPORTED_COLLECTOR_VERSIONS = {"1.05", "1.06"}
 
 METRIC_HEADERS = {
     "run_id",
@@ -577,7 +577,7 @@ def _parse_manifest(
         raise CadenceAuditExcluded(
             f"collector identity is outside the supported contract: {values.get('collector_name')!r}"
         )
-    if values.get("collector_version") != SUPPORTED_COLLECTOR_VERSION:
+    if values.get("collector_version") not in SUPPORTED_COLLECTOR_VERSIONS:
         raise CadenceAuditExcluded(
             f"collector version is outside the supported contract: {values.get('collector_version')!r}"
         )
@@ -639,12 +639,13 @@ def _parse_event_log(
     headers, rows = _parse_csv_bytes(data, f"{run_id}/events.csv")
     if headers != list(EVENT_COLUMN_ORDER):
         raise CadenceAuditError(
-            f"{run_id}: events.csv does not match the exact v1.05 ordered header; "
+            f"{run_id}: events.csv does not match the exact ordered header supported by v1.05/v1.06; "
             f"expected={list(EVENT_COLUMN_ORDER)!r}, actual={headers!r}"
         )
 
     code_counts: Counter[str] = Counter()
     quality_events: list[dict[str, Any]] = []
+    tick_stream_status_events: list[dict[str, Any]] = []
     timer_lag_events: list[dict[str, Any]] = []
     inverted_interval_events: list[dict[str, Any]] = []
     stop_events: list[dict[str, Any]] = []
@@ -681,6 +682,14 @@ def _parse_event_log(
         }
         if code in TICK_EVENT_QUALITY_CODES:
             quality_events.append(item)
+        if code == "TICK_STREAM_STATUS":
+            if row["symbol"] != SYMBOL:
+                raise CadenceAuditError(
+                    f"{label}: tick-stream status event has unexpected symbol {row['symbol']!r}"
+                )
+            if not re.match(r"^from=[A-Z_]+ to=[A-Z_]+ reason=", row["detail"]):
+                raise CadenceAuditError(f"{label}: malformed tick-stream status transition")
+            tick_stream_status_events.append(item)
         if code == "TIMER_LAG":
             timer_lag_events.append(item)
         if code == "COLLECTOR_STOPPED":
@@ -709,11 +718,136 @@ def _parse_event_log(
         "inverted_interval_events": inverted_interval_events,
         "tick_quality_event_count": len(quality_events),
         "tick_quality_events": quality_events,
+        "tick_stream_status_event_count": len(tick_stream_status_events),
+        "tick_stream_status_events": tick_stream_status_events,
         "collector_stopped_event_verified": (
             run_status == "STOPPED"
             and len(stop_events) == 1
             and stop_events[0]["poll_sequence"] == final_poll_count
         ),
+    }
+
+
+
+def _parse_tick_stream_lifecycle(
+    events: dict[str, Any],
+    manifest: dict[str, str],
+    *,
+    run_status: str,
+) -> dict[str, Any]:
+    version = manifest.get("collector_version", "")
+    status_events = events["tick_stream_status_events"]
+
+    # v1.05 did not emit explicit state transitions. Derive only terminal states
+    # from the legacy quality events and make the weaker evidence source explicit.
+    if version == "1.05":
+        legacy_mapping = {
+            "TICK_CURSOR_PAUSED_COPY_ERROR": "STALLED_COPY_ERROR",
+            "TICK_CURSOR_PAUSED_UNVERIFIED": "STALLED_UNVERIFIED",
+            "TICK_BATCH_PERSISTENCE_FAILED": "STALLED_PERSISTENCE",
+            "TICK_CURSOR_STALLED": "STALLED_CAP_NO_PROGRESS",
+        }
+        final_status = "NOT_RECORDED_BY_V1_05"
+        for item in events["tick_quality_events"]:
+            mapped = legacy_mapping.get(item["code"])
+            if mapped:
+                final_status = mapped
+        return {
+            "contract_version": version,
+            "status_source": "LEGACY_TERMINAL_EVENTS",
+            "initial_status": None,
+            "final_status": final_status,
+            "final_manifest_status": None,
+            "transitions": [],
+        }
+
+    if version != "1.06":
+        raise CadenceAuditError(
+            f"unsupported collector version for tick-stream lifecycle: {version!r}"
+        )
+    if not status_events:
+        raise CadenceAuditError(
+            f"{manifest.get('run_id')}: v1.06 events.csv has no TICK_STREAM_STATUS transitions"
+        )
+
+    allowed = {
+        "NOT_STARTED",
+        "INITIALIZING",
+        "ACTIVE",
+        "RETRYING_SYMBOL_INFO_ERROR",
+        "RETRYING_COPY_ERROR",
+        "STALLED_PERSISTENCE",
+        "STALLED_COPY_ERROR",
+        "STALLED_UNVERIFIED",
+        "STALLED_CAP_NO_PROGRESS",
+    }
+    transitions: list[dict[str, Any]] = []
+    previous: str | None = None
+    for item in status_events:
+        match = re.match(r"^from=([A-Z_]+) to=([A-Z_]+) reason=", item["detail"])
+        if match is None:
+            raise CadenceAuditError("tick-stream status transition could not be parsed")
+        from_status, to_status = match.groups()
+        if from_status not in allowed or to_status not in allowed:
+            raise CadenceAuditError("tick-stream status contains an unknown lifecycle value")
+        if previous is not None and from_status != previous:
+            raise CadenceAuditError("tick-stream status transition chain is discontinuous")
+        previous = to_status
+        transitions.append({
+            "poll_sequence": item["poll_sequence"],
+            "symbol": item["symbol"],
+            "from_status": from_status,
+            "to_status": to_status,
+            "detail": item["detail"],
+        })
+
+    if transitions[0]["to_status"] != "INITIALIZING":
+        raise CadenceAuditError("v1.06 tick-stream lifecycle does not begin at INITIALIZING")
+
+    prefix = f"tick_stream_state_{SYMBOL}_"
+    history: list[tuple[int, str]] = []
+    for key, value in manifest.items():
+        if not key.startswith(prefix):
+            continue
+        suffix = key[len(prefix):]
+        if not suffix.isascii() or not suffix.isdigit() or int(suffix) <= 0:
+            raise CadenceAuditError(f"invalid tick-stream state manifest key {key!r}")
+        history.append((int(suffix), value))
+    history.sort()
+
+    expected_sequences = list(range(1, len(transitions) + 1))
+    if [sequence for sequence, _status in history] != expected_sequences:
+        raise CadenceAuditError("tick-stream manifest transition sequence is incomplete")
+    if [status for _sequence, status in history] != [
+        item["to_status"] for item in transitions
+    ]:
+        raise CadenceAuditError("tick-stream manifest state history disagrees with events.csv")
+
+    final_status = transitions[-1]["to_status"]
+    final_manifest_status = manifest.get(f"tick_stream_final_status_{SYMBOL}")
+    if run_status == "STOPPED":
+        if final_manifest_status != final_status:
+            raise CadenceAuditError(
+                "STOPPED v1.06 manifest final tick-stream status disagrees with event history"
+            )
+        stalled_flag = manifest.get(f"tick_stream_final_cursor_stalled_{SYMBOL}")
+        expected_stalled = final_status.startswith("STALLED_")
+        if stalled_flag not in {"true", "false"} or (stalled_flag == "true") != expected_stalled:
+            raise CadenceAuditError(
+                "STOPPED v1.06 cursor-stalled flag disagrees with final tick-stream status"
+            )
+    elif final_manifest_status is not None:
+        raise CadenceAuditError(
+            "RUNNING v1.06 manifest unexpectedly contains a final tick-stream status"
+        )
+
+    return {
+        "contract_version": version,
+        "status_source": "EXPLICIT_EVENT_AND_MANIFEST_HISTORY",
+        "initial_status": transitions[0]["to_status"],
+        "final_status": final_status,
+        "final_manifest_status": final_manifest_status,
+        "transitions": transitions,
     }
 
 
@@ -748,7 +882,7 @@ def _parse_poll_metrics(
     headers, rows = _parse_csv_bytes(data, f"{run_id}/tick_poll_metrics.csv")
     if headers != list(METRIC_COLUMN_ORDER):
         raise CadenceAuditError(
-            f"{run_id}: tick_poll_metrics.csv does not match the exact v1.05 ordered header; "
+            f"{run_id}: tick_poll_metrics.csv does not match the exact ordered header supported by v1.05/v1.06; "
             f"expected={list(METRIC_COLUMN_ORDER)!r}, actual={headers!r}"
         )
 
@@ -1136,6 +1270,9 @@ def _audit_one_run(
         run_status=run_status,
         final_poll_count=poll_count,
     )
+    tick_stream_lifecycle = _parse_tick_stream_lifecycle(
+        events, manifest, run_status=run_status
+    )
     verified_objects = (
         manifest_objects + metrics_objects + event_objects + ticks["verified_source_objects"]
     )
@@ -1226,6 +1363,7 @@ def _audit_one_run(
             key: value for key, value in ticks.items() if key != "verified_source_objects"
         },
         "events": events,
+        "tick_stream_lifecycle": tick_stream_lifecycle,
         "row_reconciliation": {
             "status": row_reconciliation,
             "metrics_rows_persisted": metrics["rows_persisted_total"],
@@ -1249,7 +1387,7 @@ def audit_collector_cadence(catalogue_path: Path, archive_root: Path) -> dict[st
     candidate_count = len(snapshots)
 
     for snapshot in snapshots:
-        if snapshot.collector_version and snapshot.collector_version != SUPPORTED_COLLECTOR_VERSION:
+        if snapshot.collector_version and snapshot.collector_version not in SUPPORTED_COLLECTOR_VERSIONS:
             excluded.append({
                 "run_id": snapshot.run_id,
                 "reason": (
@@ -1312,6 +1450,7 @@ def audit_collector_cadence(catalogue_path: Path, archive_root: Path) -> dict[st
             "Tick-related error/pause events from events.csv make the run ineligible for an SLO denominator.",
             "CopyTicks duration is API-call time only, not full handler, file-write, archive or normalizer latency.",
             "RUNNING captures are partial and cannot establish complete run cadence.",
+            "v1.05 tick-stream state is derived from legacy pause events; v1.06 records explicit per-symbol transitions and manifest history.",
             "Event-time burst maxima describe only the verified archived source windows; missing hours are not zero-activity evidence.",
             "The Python raw archiver is operator-invoked; its scan/freshness schedule is not measured by this audit.",
         ],
