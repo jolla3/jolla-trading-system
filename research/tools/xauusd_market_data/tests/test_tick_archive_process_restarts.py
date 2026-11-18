@@ -817,15 +817,52 @@ class TickArchivePersistentProcessRestartTests(unittest.TestCase):
             reconciled_state["control"][0][3:6],
             (EPOCH_RECONCILED, "ACTIVE", None),
         )
+        fact_identity = {(row[0], row[1]) for row in reconciled_state["facts"]}
         self.assertEqual(
-            [(row[0], row[1]) for row in reconciled_state["facts"]],
-            [
+            fact_identity,
+            {
                 ("epoch-reconcile-old", 1),
                 ("epoch-reconcile-old", 2),
                 (EPOCH_RECONCILED, 1),
                 (EPOCH_RECONCILED, 2),
                 (EPOCH_RECONCILED, 3),
-            ],
+            },
+        )
+        fact_values = {
+            (row[0], row[1]): row[2] for row in reconciled_state["facts"]
+        }
+        self.assertEqual(
+            fact_values[("epoch-reconcile-old", 1)].to_eng_string(),
+            "3855.30",
+        )
+        self.assertEqual(
+            fact_values[(EPOCH_RECONCILED, 1)].to_eng_string(),
+            "3855.31",
+        )
+        old_quality_sources = {
+            (row[1], row[2], row[3])
+            for row in reconciled_state["quality"]
+            if row[0] == "epoch-reconcile-old"
+        }
+        self.assertEqual(
+            old_quality_sources,
+            {
+                (1, baseline_source.source_object_id, baseline_source.sha256),
+                (2, accepted_source.source_object_id, accepted_source.sha256),
+            },
+        )
+        new_quality_sources = {
+            (row[1], row[2], row[3])
+            for row in reconciled_state["quality"]
+            if row[0] == EPOCH_RECONCILED
+        }
+        self.assertEqual(
+            new_quality_sources,
+            {
+                (1, later_source.source_object_id, later_source.sha256),
+                (2, later_source.source_object_id, later_source.sha256),
+                (3, later_source.source_object_id, later_source.sha256),
+            },
         )
         self.assertEqual(
             reconciled_state["counts"]["source_path_epochs"],
