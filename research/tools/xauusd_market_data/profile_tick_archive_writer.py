@@ -240,8 +240,7 @@ def _read_catalogue_heads(catalogue_path: Path) -> list[CatalogueHead]:
         ) in rows:
             if not isinstance(relative_path, str):
                 raise ProfileError("catalogue contains a non-text source path")
-            base_name = PurePosixPath(relative_path).name
-            if not base_name.startswith("ticks_XAUUSD_"):
+            if "ticks_XAUUSD_" not in relative_path:
                 # LIVE catalogues also contain XAUUSD bars, quotes and other
                 # source families. They are outside this tick-only profile.
                 continue
@@ -685,7 +684,12 @@ def _ingest_database(
                 stats.complete_records != source.complete_record_count
                 or stats.observed_records != source.observed_record_count
                 or stats.appended_occurrences != source.complete_record_count
+                or stats.quality_rows_appended != accounting["occurrence_rows"]
+                or stats.fact_rows_appended != accounting["typed_fact_rows"]
                 or stats.persisted_occurrence_rows != accounting["occurrence_rows"]
+                or stats.persisted_accepted_rows != accounting["accepted_rows"]
+                or stats.persisted_degraded_rows != accounting["degraded_rows"]
+                or stats.persisted_rejected_rows != accounting["rejected_rows"]
                 or stats.persisted_fact_rows != accounting["typed_fact_rows"]
             ):
                 raise ProfileError(
@@ -801,7 +805,11 @@ def _child_verify(mode: str, database_path: Path) -> dict[str, Any]:
             db.close()
     else:
         raise ProfileError(f"unknown child verification mode: {mode}")
-    return {"mode": mode, "state_counts": counts}
+    return {
+        "mode": mode,
+        "state_counts": counts,
+        "process_peak_rss_bytes": _enforce_rss_guard(),
+    }
 
 
 def _run_child_verification(mode: str, database_path: Path) -> dict[str, Any]:
@@ -848,8 +856,11 @@ def _test_process_lifecycle(database_path: Path) -> dict[str, Any]:
         raise ProfileError("writer/reader process handoff changed database state")
     return {
         "writer_reopen_elapsed_ns": writer_first["elapsed_ns"],
+        "writer_reopen_peak_rss_bytes": writer_first["process_peak_rss_bytes"],
         "separate_read_only_process_elapsed_ns": reader["elapsed_ns"],
+        "read_only_process_peak_rss_bytes": reader["process_peak_rss_bytes"],
         "writer_reacquire_after_reader_elapsed_ns": writer_after_reader["elapsed_ns"],
+        "writer_reacquire_peak_rss_bytes": writer_after_reader["process_peak_rss_bytes"],
         "state_counts": expected,
     }
 
