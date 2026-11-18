@@ -2829,6 +2829,8 @@ Restore validation compares schemas, full constraint metadata, every ordered fac
 
 ### 16.8.32 Real-source P1 baseline profile completed; SLO remains open (2026-11-18)
 
+The pre-profile host checks also passed: six focused profiler tests **6/6 in 3.806 seconds**; standalone synthetic `--self-test` with 31 synthetic complete records, zero market observations and temporary-root removal; and the complete research suite **327/327 in 50.457 seconds (OK)**. The worktree was clean after testing. Operator-run local evidence, not CI.
+
 The operator ran `profile_tick_archive_writer.py --profile` at base commit `22be159623c9f1288ea32283890e823a004414de` using the reviewed manifest digest `06cabedc3acdb9dbda13288faeabe4954c4d7ace092d77f0559c2cf9e9ccc0b9`. The command returned `P1_PROFILE_COMPLETED_NOT_YET_SLO_ACCEPTED` after all three fresh disposable-database repetitions. This is local pinned-host evidence, not CI.
 
 - **Exact input:** HFM / LIVE / HFMarketsKE-Live2 / XAUUSD; 14 verified source paths; 285,797 complete logical records. The full catalogue/archive manifest was recomputed after the repetitions and matched the approved digest.

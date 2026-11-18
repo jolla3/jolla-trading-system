@@ -644,6 +644,8 @@ At `4ef890d`, focused writer tests passed **12/12 in 1.938 seconds** and the com
 
 ## 34. Real-source P1 profile completed; throughput SLO still open
 
+Pre-profile validation: focused profiler tests **6/6 in 3.806 seconds**; synthetic CLI self-test **PASS** (31 synthetic records, zero market observations, temporary root removed); full research suite **327/327 in 50.457 seconds (OK)**. Worktree clean; local operator evidence, not CI.
+
 The operator ran the real-source P1 profiler at `22be159` against the reviewed HFM / LIVE / HFMarketsKE-Live2 / XAUUSD manifest `06cabedc3acdb9dbda13288faeabe4954c4d7ace092d77f0559c2cf9e9ccc0b9`. Result: `P1_PROFILE_COMPLETED_NOT_YET_SLO_ACCEPTED`. All three fresh disposable DB repetitions and their process/restore checks completed; the complete manifest was unchanged after the run. This is local operator evidence, not CI.
 
 The 14 paths contain 285,797 complete records. Each repetition persisted 285,797 tick facts and quality rows plus 14 rows in each source-state table. Path dispositions sum to 276,733 ACCEPTED, 9,064 DEGRADED and zero REJECTED. Degraded rows remain flagged. Coverage is sparse, not continuous: one 2026-11-13 23:00 path and 13 hourly paths on 2026-11-16 from 11:00 through 23:00.

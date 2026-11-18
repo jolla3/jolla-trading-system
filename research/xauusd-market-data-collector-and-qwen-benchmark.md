@@ -1897,6 +1897,8 @@ Restore validation compares PRAGMA table metadata, complete constraint definitio
 
 ## 11.33 Real-source P1 profile completed; throughput SLO remains open (2026-11-18)
 
+Before the real-source profile, the focused profiler test module passed **6/6 in 3.806 seconds**; the standalone synthetic CLI self-test returned `SYNTHETIC_END_TO_END_SELF_TEST_PASS` for 31 synthetic complete records with zero market observations and temporary-root removal; and the complete research test directory passed **327/327 in 50.457 seconds (OK)**. The worktree was clean after testing. These are local operator-run results, not CI.
+
 **Operator result:** `P1_PROFILE_COMPLETED_NOT_YET_SLO_ACCEPTED`. The pinned-host operator ran the real-source `--profile` mode at baseline `22be159623c9f1288ea32283890e823a004414de` with the independently reviewed manifest digest below. The command returned successfully after all three fresh database repetitions, each process lifecycle test and each export/import/rebuild comparison. The worktree was clean after the run. These are operator-run local measurements, not CI.
 
 ### Frozen population and quality
