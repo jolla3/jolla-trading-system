@@ -1360,6 +1360,12 @@ def _profile_real_sources(
             "current verified source manifest does not match the reviewed expected digest: "
             f"expected={expected_manifest_sha256}, actual={manifest['manifest_sha256']}"
         )
+
+    # Never begin a real-source write until the complete synthetic end-to-end
+    # harness passes in the same invocation. This keeps the real-source gate
+    # fail-closed even when an operator forgets a prior standalone self-test.
+    synthetic_gate = run_synthetic_self_test()
+
     scratch_root, filesystem, mount_point = _require_ext4_scratch_root(scratch_root)
     catalogue_parent = catalogue_path.expanduser().resolve(strict=True).parent
     archive_root_resolved = archive_root.expanduser().resolve(strict=True)
@@ -1396,6 +1402,12 @@ def _profile_real_sources(
         "scratch_filesystem": filesystem,
         "scratch_mount_point": mount_point,
         "manifest_sha256": manifest["manifest_sha256"],
+        "synthetic_gate": {
+            "status": synthetic_gate["status"],
+            "synthetic_only": synthetic_gate["synthetic_only"],
+            "market_observations": synthetic_gate["market_observations"],
+            "temporary_root_removed": synthetic_gate["temporary_root_removed"],
+        },
         "source_path_count": len(manifest["sources"]),
         "total_head_complete_records": sum(
             item["head"]["complete_records"] for item in manifest["sources"]
