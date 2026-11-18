@@ -794,6 +794,14 @@ def _validate_fact_write_result(
     if actual_identity != expected_identity:
         raise ValueError("fact writer result provenance does not match its write context")
 
+    if (
+        not isinstance(result.original_size, int)
+        or isinstance(result.original_size, bool)
+        or not isinstance(result.complete_record_count, int)
+        or isinstance(result.complete_record_count, bool)
+    ):
+        raise ValueError("fact writer result contains invalid source-size/count types")
+
     count_fields = (
         result.occurrence_count,
         result.accepted_count,
@@ -822,6 +830,14 @@ def _validate_fact_write_result(
         expected_range = (None, None)
     else:
         expected_range = (context.expected_ordinal_start, context.expected_ordinal_end)
+        if any(
+            not isinstance(value, int) or isinstance(value, bool)
+            for value in (
+                result.committed_ordinal_start,
+                result.committed_ordinal_end,
+            )
+        ):
+            raise ValueError("fact writer committed ordinal range must use integer ordinals")
     if (result.committed_ordinal_start, result.committed_ordinal_end) != expected_range:
         raise ValueError("fact writer committed ordinal range does not match the expected range")
 
