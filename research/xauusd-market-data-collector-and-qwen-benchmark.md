@@ -1784,4 +1784,19 @@ Coverage:
 
 All rows are deterministic synthetic fixtures with exact LIVE / HFMarketsKE-Live2 / XAUUSD identity for software failure injection only. No live source, SQLite catalogue, raw archive or production store is accessed. Temporary DB/WAL/sidecar/manifests/archive fixtures are scoped to test teardown.
 
-**Validation pending:** four additional test methods; expected full discovery is 320 tests if no other tests changed. This harness proves clean process/connection restart transitions only. The two SIGKILL crash windows remain separate tests. Production worker integration, every-boundary crash recovery, external reader behavior, P1 throughput/peak RSS/DB-WAL growth/restart cost and full restore/rebuild remain open. Production `research.duckdb` remains prohibited.
+**Pinned-host validation PASS (2026-11-18):** at test commit `c0945eb`, with a clean checkout before testing and the pinned research interpreter, the focused module passed **4/4 in 4.393 seconds** and the complete research suite passed **320/320 in 18.219 seconds (OK)**. This is local operator evidence, not CI. The clean-restart matrix proves the listed process/connection transitions only. The two SIGKILL crash windows remain separate tests. Production worker integration, every-boundary crash recovery, external reader behavior, P1 throughput/peak RSS/DB-WAL growth/restart cost and full restore/rebuild remain open. Production `research.duckdb` remains prohibited.
+
+## 11.29 Persistent process-restart/reconciliation matrix pinned-host PASS (2026-11-18)
+
+The operator pulled test commit `c0945eb`; the worktree was clean before the run. Using `$HOME/.venvs/jolla-xauusd-research/bin/python` with bytecode generation disabled:
+
+- Focused `test_tick_archive_process_restarts.py`: **4/4 passed in 4.393 seconds**.
+- Complete research test directory: **320/320 passed in 18.219 seconds (OK)**.
+
+The matrix runs every state-changing operation in a separate subprocess against the same persistent disposable DuckDB file. The worker acquires the Linux writer sidecar before DuckDB read-write open and closes the database connection before releasing the lock. The parent reconnects only after worker exit.
+
+Acceptance evidence covers baseline/append/unchanged replay, partial-tail DEFER and later completion at the same ordinal, persistent quarantine and blocked retries, explicit full-history reconciliation preserving closed-epoch fact values and per-object provenance, reconciliation retry as NOOP, and isolation across multiple hourly paths/runs. All source-shaped rows are deterministic synthetic fixtures with exact LIVE / HFMarketsKE-Live2 / XAUUSD identity and are used only for software failure injection. The test's temporary database, WAL, sidecar, manifest and gzip archive are removed at teardown.
+
+This is operator-run local evidence, not CI. **P0 clean process-restart transition matrix accepted at its tested scope.** The separate SIGKILL tests remain necessary for pre-COMMIT rollback and post-COMMIT lost acknowledgement. These results do not prove every-boundary crash recovery, production worker integration, arbitrary external-reader concurrency, P1 resource/throughput limits or restore/rebuild.
+
+**Next acceptance work:** P1 operational profiling on disposable DuckDB files: rows/second, phase and transaction timings, peak RSS, Appender batch counts, DB/WAL growth and restart cost. Then verify full archive-to-fresh-database restore/rebuild with exact ordered facts, quality ledger, checkpoint and source-provenance equivalence. Any real-source profiling must use HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD only after disposable fixture gates. Production `research.duckdb` remains prohibited until P1 and restore/rebuild acceptance plus separate review.
