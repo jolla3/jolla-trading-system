@@ -2690,7 +2690,7 @@ The implementation rejects an absent parent directory, a symlinked database targ
 
 The descriptor is non-inheritable across exec. Raw fork while the owner holds the lock remains unsupported because Linux flock locks can be inherited with the open file description. The lock is advisory and only coordinates cooperating application processes; DuckDB's own file lock remains an independent guard. The design intentionally does not add leases, heartbeat/PID takeover, distributed locks, Quack or DuckLake.
 
-The focused module contains 10 test methods for lock-before-connect contention, normal release, SIGKILL release/reacquisition and inode stability, close-on-exec, symlink and non-regular paths, hard-link rejection, missing-parent behavior, failed DuckDB-open cleanup and repeat-acquisition refusal.
+The focused module contains 11 test methods for lock-before-connect contention, normal release, SIGKILL release/reacquisition and inode stability, close-on-exec, symlink and hard-link database aliases, symlink/non-regular/hardlinked sidecars, missing-parent behavior, failed DuckDB-open cleanup and repeat-acquisition refusal.
 
 **Status: code and focused tests are committed; pinned-host validation is pending.** Run:
 
@@ -2703,4 +2703,4 @@ PYTHONDONTWRITEBYTECODE=1 \
 -v
 ```
 
-Then rerun the full suite. The 305/305 result predates this module; the expected total is the current full-suite count plus ten, assuming no concurrent changes. Do not claim process-lock acceptance until the actual pinned host confirms the subprocess tests. The helper is not yet used by an ingestion worker; production `research.duckdb` remains unauthorized.
+Then rerun the full suite. The 305/305 result predates this module; the expected total is 316 if the prior 305-test baseline is unchanged, assuming no concurrent changes. Do not claim process-lock acceptance until the actual pinned host confirms the subprocess tests. The helper is not yet used by an ingestion worker; production `research.duckdb` remains unauthorized.
