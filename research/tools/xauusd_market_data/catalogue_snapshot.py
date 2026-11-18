@@ -28,6 +28,7 @@ from source_admission import (
     ObservedRevision,
     PathSnapshot,
     SourcePathKey,
+    VerifiedTickSource,
 )
 
 
@@ -83,6 +84,7 @@ class SnapshotBundle:
     snapshot: PathSnapshot
     exact_prefix_matches_checkpoint: bool | None
     accepted_prefix_sha256: str
+    verified_tick_source: VerifiedTickSource
 
 
 @dataclass(frozen=True)
@@ -1030,8 +1032,20 @@ def build_path_snapshot(
         observations=revisions,
         head=head,
     )
+    verified_tick_source = VerifiedTickSource(
+        archive_root=str(archive_root.expanduser().resolve()),
+        archive_relative_path=head_observation.object.archive_path,
+        source_object_id=head_observation.source_object_id,
+        sha256=head_observation.observed_sha256,
+        original_size=head_observation.observed_size,
+        complete_record_count=current_verified.record_count,
+        observed_record_count=current_verified.observed_row_count,
+        header_fingerprint=current_verified.header_fingerprint,
+        ends_with_line_terminator=current_verified.ends_with_line_terminator,
+    )
     return SnapshotBundle(
         snapshot=snapshot,
         exact_prefix_matches_checkpoint=exact_prefix,
         accepted_prefix_sha256=accepted_prefix_sha256,
+        verified_tick_source=verified_tick_source,
     )
