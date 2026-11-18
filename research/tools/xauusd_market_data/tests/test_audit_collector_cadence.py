@@ -556,7 +556,7 @@ class CadenceAuditTests(unittest.TestCase):
             ("tick_stream_state_XAUUSD_2", "ACTIVE"),
             ("tick_stream_state_XAUUSD_3", "STALLED_UNVERIFIED"),
         ]
-        self.add_source(
+        self.replace_source_history_for_fixture(
             "manifest.csv",
             manifest_bytes(status="RUNNING", version="1.06", extra_fields=extra),
         )
@@ -606,7 +606,7 @@ class CadenceAuditTests(unittest.TestCase):
             ("tick_stream_final_status_XAUUSD", "ACTIVE"),
             ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
         ]
-        self.add_source(
+        self.replace_source_history_for_fixture(
             "manifest.csv",
             manifest_bytes(status="STOPPED", version="1.06", extra_fields=extra),
         )
@@ -641,7 +641,7 @@ class CadenceAuditTests(unittest.TestCase):
             ("tick_stream_state_XAUUSD_2", "ACTIVE"),
             ("tick_stream_state_XAUUSD_3", "STALLED_UNVERIFIED"),
         ]
-        self.add_source(
+        self.replace_source_history_for_fixture(
             "manifest.csv",
             manifest_bytes(status="RUNNING", version="1.06", extra_fields=extra),
         )
@@ -650,6 +650,7 @@ class CadenceAuditTests(unittest.TestCase):
             (RUN_ID,),
         )
         rows = [
+            event_row("TERMINAL_CONNECTED", 1),
             event_row(
                 "TICK_STREAM_STATUS", 0,
                 detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",
@@ -681,7 +682,7 @@ class CadenceAuditTests(unittest.TestCase):
             ("tick_stream_final_status_XAUUSD", "INITIALIZING"),
             ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
         ]
-        self.add_source(
+        self.replace_source_history_for_fixture(
             "manifest.csv",
             manifest_bytes(status="STOPPED", version="1.06", extra_fields=extra),
         )
@@ -690,6 +691,7 @@ class CadenceAuditTests(unittest.TestCase):
             (RUN_ID,),
         )
         self.add_source("events.csv", csv_bytes(EVENT_HEADER, [
+            event_row("TERMINAL_CONNECTED", 1),
             event_row(
                 "TICK_STREAM_STATUS", 0,
                 detail="from=NOT_STARTED to=INITIALIZING reason=collector_started",

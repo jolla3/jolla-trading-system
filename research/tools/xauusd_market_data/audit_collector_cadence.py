@@ -801,8 +801,11 @@ def _parse_tick_stream_lifecycle(
             "detail": item["detail"],
         })
 
-    if transitions[0]["to_status"] != "INITIALIZING":
-        raise CadenceAuditError("v1.06 tick-stream lifecycle does not begin at INITIALIZING")
+    if transitions[0]["from_status"] != "NOT_STARTED" or transitions[0]["to_status"] != "INITIALIZING":
+        raise CadenceAuditError("v1.06 tick-stream lifecycle does not begin at NOT_STARTED → INITIALIZING")
+    poll_sequences = [item["poll_sequence"] for item in transitions]
+    if any(current < previous for previous, current in zip(poll_sequences, poll_sequences[1:])):
+        raise CadenceAuditError("v1.06 tick-stream transition poll sequence moves backwards")
 
     prefix = f"tick_stream_state_{SYMBOL}_"
     history: list[tuple[int, str]] = []
