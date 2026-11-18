@@ -413,6 +413,75 @@ class CatalogueSnapshotTests(unittest.TestCase):
         )
         self.assertEqual(decision.action, AdmissionAction.APPEND)
 
+    def test_blank_logical_tick_record_is_rejected(self) -> None:
+        malformed = self._first_data() + b"\\n"
+        self._add_revision(
+            malformed,
+            "FIRST_SEEN",
+            None,
+            stored_record_count=2,
+        )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CSV_ROW_SHAPE_INVALID")
+
+    def test_unterminated_quoted_final_append_record_is_deferred(self) -> None:
+        initial_data = self._first_data()
+        self._add_revision(initial_data, "FIRST_SEEN", None)
+        initial = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        checkpoint = self._checkpoint(initial)
+
+        partial_data = initial_data + (
+            'XAUUSD,run-1,1,2,2026.11.17 10:00:00,1794909600002,3,4000.00,"4000.10'
+        ).encode()
+        self._add_revision(
+            partial_data,
+            "APPEND_ONLY",
+            checkpoint.sha256,
+            stored_record_count=2,
+        )
+        bundle = adapter.build_path_snapshot(
+            self.catalogue_path, self.archive_root, KEY, checkpoint
+        )
+        self.assertTrue(bundle.exact_prefix_matches_checkpoint)
+        self.assertEqual(bundle.snapshot.head.record_count, checkpoint.record_count)
+
+        decision = evaluate_source_path(
+            bundle.snapshot,
+            checkpoint,
+            exact_prefix_matches_checkpoint=bundle.exact_prefix_matches_checkpoint,
+        )
+        self.assertEqual(decision.action, AdmissionAction.DEFER)
+        self.assertEqual(decision.reason_code, "APPEND_SUFFIX_NOT_COMPLETE_YET")
+
+    def test_newline_terminated_unterminated_quoted_record_is_rejected(self) -> None:
+        malformed = self._first_data() + (
+            'XAUUSD,run-1,1,2,2026.11.17 10:00:00,1794909600002,3,4000.00,"4000.10\\n'
+        ).encode()
+        self._add_revision(
+            malformed,
+            "FIRST_SEEN",
+            None,
+            stored_record_count=2,
+        )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CSV_PARSE_OR_GZIP_FAILURE")
+
+    def test_malformed_quote_before_eof_is_not_deferred(self) -> None:
+        malformed = self._first_data() + (
+            'XAUUSD,run-1,1,2,2026.11.17 10:00:00,1794909600002,3,4000.00,"4000.10"tail'
+        ).encode()
+        self._add_revision(
+            malformed,
+            "FIRST_SEEN",
+            None,
+            stored_record_count=2,
+        )
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "CSV_PARSE_OR_GZIP_FAILURE")
+
     def test_newline_terminated_short_csv_row_is_not_an_incomplete_append_tail(self) -> None:
         malformed = self._first_data() + b"XAUUSD,run-1,1\n"
         self._add_revision(
