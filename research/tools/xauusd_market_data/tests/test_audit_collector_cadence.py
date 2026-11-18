@@ -319,6 +319,9 @@ class CadenceAuditTests(unittest.TestCase):
             (RUN_ID, "tick_poll_metrics.csv"),
         ).fetchone()
         self.assertEqual(transition[0], "SHRUNK")
+        # The audit opens an independent read-only SQLite connection. Commit
+        # the fixture revision so that connection sees the SHRUNK observation.
+        self.db.commit()
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
