@@ -1003,8 +1003,9 @@ def read_verified_archived_csv(
 
     try:
         text = data.decode("utf-8-sig", errors="strict")
-        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-        headers = next(reader, None)
+        from csv_records import read_csv_records
+
+        headers, _records = read_csv_records(io.StringIO(text, newline=""))
     except (UnicodeDecodeError, csv.Error) as exc:
         raise ArchiveObjectConflict(
             f"archive CSV header is invalid for {archive_path}: {exc}"
@@ -1044,15 +1045,25 @@ def insert_event_occurrences_from_bytes(
     """Insert from verified archived bytes. Returns (inserted, conflicts)."""
     import csv
     import io
+    from csv_records import read_csv_records
 
-    text_data = data.decode("utf-8-sig")
-    reader = csv.DictReader(io.StringIO(text_data))
-    if not reader.fieldnames:
+    try:
+        text_data = data.decode("utf-8-sig", errors="strict")
+        headers, records = read_csv_records(io.StringIO(text_data, newline=""))
+    except (UnicodeDecodeError, csv.Error) as exc:
+        raise ArchiveObjectConflict(
+            f"archived event CSV is invalid for {source_relative_path}: {exc}"
+        ) from exc
+
+    if not headers:
         return 0, 0
     inserted = 0
     conflicts = 0
-    for idx, row in enumerate(reader, start=2):
-        if idx < minimum_new_record_number:
+    for row in records:
+        # Legacy occurrence keys include the header as record 1.
+        # Blank logical records advance the key but are not event facts.
+        idx = row.csv_record_number
+        if row.is_blank or idx < minimum_new_record_number:
             continue
         fingerprint = hashlib.sha256(
             canonical_csv_row_json(row).encode("utf-8")

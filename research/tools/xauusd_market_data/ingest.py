@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+from csv_records import CsvRecord, read_csv_records
+
 from archive_catalogue import (
     ArchiveObjectConflict,
     ArchivePathError,
@@ -83,17 +85,21 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def read_csv_rows(path: Path) -> tuple[list[str], Iterator[dict[str, str]]]:
+def read_csv_rows(path: Path) -> tuple[list[str], Iterator[CsvRecord]]:
     stream = path.open("r", encoding="utf-8-sig", newline="")
-    reader = csv.DictReader(stream)
-    headers = list(reader.fieldnames or [])
+    try:
+        headers, records = read_csv_records(stream)
+    except Exception:
+        stream.close()
+        raise
+
     if not headers:
         stream.close()
         return [], iter(())
 
-    def rows() -> Iterator[dict[str, str]]:
+    def rows() -> Iterator[CsvRecord]:
         try:
-            yield from reader
+            yield from records
         finally:
             stream.close()
 
@@ -133,8 +139,24 @@ def inspect_csv(path: Path) -> CsvInspection:
     previous_tick_sequence: int | None = None
     previous_bar_time = None
 
-    for line_number, row in enumerate(rows, start=2):
+    for row in rows:
+        line_number = row.csv_record_number
         row_count += 1
+
+        if row.is_blank:
+            issues.append(f"blank_csv_record:{line_number}")
+            continue
+
+        if row.has_missing_fields:
+            issues.append(
+                f"missing_csv_fields:{line_number}:"
+                f"{','.join(row.missing_fields)}"
+            )
+        if row.has_surplus_fields:
+            issues.append(
+                f"surplus_csv_fields:{line_number}:{len(row.surplus_fields)}"
+            )
+
         malformed_row = (
             None in row or any(value is None for value in row.values())
         )
@@ -436,6 +458,8 @@ def insert_symbol_specs(
         return
     _, rows = read_csv_rows(path)
     for row in rows:
+        if row.is_blank:
+            continue
         db.execute(
             """
             INSERT OR IGNORE INTO symbol_specs
@@ -456,7 +480,10 @@ def insert_quality_events(
     if path.name != "events.csv":
         return
     _, rows = read_csv_rows(path)
-    for row_number, row in enumerate(rows, start=2):
+    for row in rows:
+        row_number = row.csv_record_number
+        if row.is_blank:
+            continue
         db.execute(
             """
             INSERT OR IGNORE INTO quality_events
@@ -500,7 +527,8 @@ def inspect_tick_run(
         headers, rows = read_csv_rows(path)
         if not headers:
             continue
-        for row_number, row in enumerate(rows, start=2):
+        for row in rows:
+            row_number = row.csv_record_number
             if None in row or any(value is None for value in row.values()):
                 continue
             symbol = row.get("symbol", "")
@@ -584,7 +612,8 @@ def inspect_tick_run(
         headers, rows = read_csv_rows(metric_path)
         if not headers:
             continue
-        for row_number, row in enumerate(rows, start=2):
+        for row in rows:
+            row_number = row.csv_record_number
             if None in row or any(value is None for value in row.values()):
                 continue
             symbol = row.get("symbol", "")
@@ -692,9 +721,12 @@ def insert_symbol_specs_from_bytes(
 ) -> None:
     if filename != "symbols.csv":
         return
-    import csv, io
-    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
-    for row in reader:
+    import io
+    text_data = data.decode("utf-8-sig", errors="strict")
+    _headers, rows = read_csv_records(io.StringIO(text_data, newline=""))
+    for row in rows:
+        if row.is_blank:
+            continue
         db.execute(
             """
             INSERT OR IGNORE INTO symbol_specs
@@ -716,9 +748,13 @@ def insert_quality_events_from_bytes(
 ) -> None:
     if filename != "events.csv":
         return
-    import csv, io
-    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
-    for row_number, row in enumerate(reader, start=2):
+    import io
+    text_data = data.decode("utf-8-sig", errors="strict")
+    _headers, rows = read_csv_records(io.StringIO(text_data, newline=""))
+    for row in rows:
+        row_number = row.csv_record_number
+        if row.is_blank:
+            continue
         db.execute(
             """
             INSERT OR IGNORE INTO quality_events
