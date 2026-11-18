@@ -77,12 +77,8 @@ class CanonicalOrdinalityExperimentTests(unittest.TestCase):
         )
 
     def test_duckdb_integration_matrix_executes_on_the_pinned_runtime(self) -> None:
-        try:
-            import duckdb
-        except ImportError:
-            self.skipTest("DuckDB is not installed in this interpreter")
+        duckdb = require_duckdb()
         self.assertEqual(duckdb.__version__, "2.0.0")
-        require_duckdb()
         results = run_fixture_matrix()
         self.assertEqual(len(results), 24)
         self.assertTrue(
