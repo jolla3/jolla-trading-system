@@ -347,6 +347,42 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertEqual(run["capture_state"], "STOPPED_TICK_ACCOUNTING_INCOMPLETE")
         self.assertFalse(run["slo_evidence_eligible"])
 
+    def test_final_copyticks_error_is_unresolved_even_when_rows_reconcile(self) -> None:
+        first = metric_row(1, 1_000_000, initialized=False, persisted=2, returned=2)
+        first[3] = "1"
+        final_error = metric_row(2, 1_500_000, initialized=True, persisted=0, returned=-1, outcome="API_ERROR")
+        final_error[3] = "1"
+        final_error[18] = "ERROR"
+        final_error[17] = "4800"
+        self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, final_error]))
+        tick_rows = [tick_row(1, 1_794_830_000_000), tick_row(2, 1_794_830_000_500)]
+        tick_rows[1][2] = "1"
+        self.add_source("ticks_XAUUSD_20261116_11.csv", csv_bytes(TICK_HEADER, tick_rows))
+        self.finalize_stopped(2)
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["row_reconciliation"]["status"], "MATCH")
+        self.assertEqual(run["capture_state"], "STOPPED_WITH_UNRESOLVED_FINAL_POLL")
+        self.assertFalse(run["slo_evidence_eligible"])
+
+    def test_first_recorded_poll_must_show_uninitialized_cursor(self) -> None:
+        first = metric_row(1, 1_000_000, initialized=True, persisted=2, returned=2)
+        first[3] = "1"
+        second = metric_row(2, 1_500_000, initialized=True, persisted=0, returned=0, outcome="NO_NEW_TICKS")
+        second[3] = "1"
+        self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
+        tick_rows = [tick_row(1, 1_794_830_000_000), tick_row(2, 1_794_830_000_500)]
+        tick_rows[1][2] = "1"
+        self.add_source("ticks_XAUUSD_20261116_11.csv", csv_bytes(TICK_HEADER, tick_rows))
+        self.finalize_stopped(2)
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_METRIC_TRACE_INCOMPLETE")
+        self.assertFalse(run["poll_metrics"]["initial_cursor_state_verified"])
+        self.assertFalse(run["slo_evidence_eligible"])
+
     def test_terminal_pause_is_reported_as_capture_not_steady_state_success(self) -> None:
         metrics = csv_bytes(METRIC_HEADER, [
             metric_row(1, 1_000_000, initialized=False, persisted=1),

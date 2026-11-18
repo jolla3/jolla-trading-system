@@ -91,6 +91,11 @@ PAUSE_OUTCOMES = {
     "PARTIAL_API_ERROR_PAUSED",
     "UNVERIFIED_PAUSED",
 }
+UNRESOLVED_TERMINAL_OUTCOMES = PAUSE_OUTCOMES | {
+    "API_ERROR",
+    "EMPTY_WITH_ERROR",
+    "CAP_CONTINUE",
+}
 TICK_PATH_RE = re.compile(r"ticks_XAUUSD_[0-9]{8}_[0-9]{2}\.csv\Z", re.ASCII)
 
 
@@ -675,6 +680,10 @@ def _parse_poll_metrics(
     ) / 1_000_000.0
     configured_excess_count = sum(value > configured_period_ms for value in intervals_ms)
     terminal_pause = parsed[-1]["outcome"] in PAUSE_OUTCOMES
+    terminal_outcome_unresolved = (
+        parsed[-1]["outcome"] in UNRESOLVED_TERMINAL_OUTCOMES
+    )
+    initial_cursor_state_verified = not parsed[0]["cursor_initialized_before"]
 
     return {
         "record_count": len(parsed),
@@ -703,6 +712,8 @@ def _parse_poll_metrics(
         "boundary_status_counts": dict(sorted(boundary_statuses.items())),
         "measured_start_to_final_finish_seconds": total_span_seconds,
         "terminal_pause": terminal_pause,
+        "terminal_outcome_unresolved": terminal_outcome_unresolved,
+        "initial_cursor_state_verified": initial_cursor_state_verified,
         "last_outcome": parsed[-1]["outcome"],
         "first_started_monotonic_us": parsed[0]["started_monotonic_us"],
         "last_finished_monotonic_us": parsed[-1]["finished_monotonic_us"],
@@ -904,7 +915,9 @@ def _audit_one_run(
             raise CadenceAuditError(f"{snapshot.run_id}: manifest poll_count precedes last metric row")
         tail_missing = poll_count - metrics["last_metric_poll_sequence"]
         metric_sequence_complete = (
-            metrics["missing_poll_sequence_count"] == 0 and tail_missing == 0
+            metrics["missing_poll_sequence_count"] == 0
+            and tail_missing == 0
+            and metrics["initial_cursor_state_verified"]
         )
     else:
         tail_missing = None
@@ -936,7 +949,7 @@ def _audit_one_run(
         run_status == "STOPPED"
         and metric_sequence_complete
         and tick_rows_match_metrics
-        and not metrics["terminal_pause"]
+        and not metrics["terminal_outcome_unresolved"]
         and not ticks["tick_sequence_gaps"]
         and not ticks["tick_quality_degraded"]
     )
@@ -944,6 +957,8 @@ def _audit_one_run(
         capture_state = "RUNNING_PARTIAL"
     elif metrics["terminal_pause"]:
         capture_state = "STOPPED_AFTER_TICK_CAPTURE_PAUSE"
+    elif metrics["terminal_outcome_unresolved"]:
+        capture_state = "STOPPED_WITH_UNRESOLVED_FINAL_POLL"
     elif not metric_sequence_complete:
         capture_state = "STOPPED_METRIC_TRACE_INCOMPLETE"
     elif ticks["tick_quality_degraded"]:
