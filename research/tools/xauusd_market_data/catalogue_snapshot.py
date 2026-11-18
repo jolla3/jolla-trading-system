@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from archive_catalogue import header_fingerprint, safe_join, source_object_id
+from csv_records import read_csv_records
 from source_admission import (
     AcceptedCheckpoint,
     ObservedHead,
@@ -694,10 +695,14 @@ def _parse_tick_csv(
     allow_incomplete_tail: bool,
     ends_with_line_terminator: bool,
 ) -> _VerifiedObject:
+    observed_rows = 0
+    complete_records = 0
+
     try:
         with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(stream)
-            headers = reader.fieldnames
+            # Header parsing errors are always integrity failures. Only an error
+            # raised while reading the data iterator can represent a partial tail.
+            headers, records = read_csv_records(stream)
             if not headers:
                 raise CatalogueIntegrityError("CSV_HEADER_MISSING", f"No CSV header in {path}")
             if len(headers) != len(set(headers)):
@@ -708,71 +713,103 @@ def _parse_tick_csv(
                     "CSV_HEADER_INCOMPLETE",
                     f"Tick CSV {path} is missing required headers {sorted(missing)}",
                 )
+
             fingerprint = header_fingerprint(headers)
-            complete_records = 0
-            observed_rows = 0
             sentinel = object()
-            while True:
-                row = next(reader, sentinel)
-                if row is sentinel:
-                    break
-                observed_rows += 1
-                row_number = observed_rows + 1
-                if None in row:
-                    raise CatalogueIntegrityError(
-                        "CSV_ROW_SHAPE_INVALID",
-                        f"CSV record {row_number} has extra fields in {path}",
+
+            try:
+                for row in records:
+                    observed_rows += 1
+                    row_number = row.csv_record_number
+
+                    if row.is_blank:
+                        raise CatalogueIntegrityError(
+                            "CSV_ROW_SHAPE_INVALID",
+                            f"CSV record {row_number} is blank in {path}",
+                        )
+                    if row.has_surplus_fields:
+                        raise CatalogueIntegrityError(
+                            "CSV_ROW_SHAPE_INVALID",
+                            f"CSV record {row_number} has extra fields in {path}",
+                        )
+
+                    has_missing_cells = row.has_missing_fields or any(
+                        value is None for value in row.values()
                     )
-                has_missing_cells = any(value is None for value in row.values())
-                missing_identity = row.get("symbol") is None or row.get("run_id") is None
-                if has_missing_cells or missing_identity:
-                    present_symbol = row.get("symbol")
-                    present_run_id = row.get("run_id")
-                    if present_symbol not in (None, EXPECTED_SYMBOL):
+                    missing_identity = (
+                        row.get("symbol") is None or row.get("run_id") is None
+                    )
+                    if has_missing_cells or missing_identity:
+                        present_symbol = row.get("symbol")
+                        present_run_id = row.get("run_id")
+                        if present_symbol not in (None, EXPECTED_SYMBOL):
+                            raise CatalogueIntegrityError(
+                                "CSV_SYMBOL_MISMATCH",
+                                f"CSV record {row_number} symbol is not XAUUSD in {path}",
+                            )
+                        if present_run_id not in (None, source_run_id):
+                            raise CatalogueIntegrityError(
+                                "CSV_RUN_ID_MISMATCH",
+                                f"CSV record {row_number} run_id does not match catalogue source run",
+                            )
+                        if not allow_incomplete_tail or ends_with_line_terminator:
+                            raise CatalogueIntegrityError(
+                                "CSV_ROW_SHAPE_INVALID",
+                                f"CSV record {row_number} is incomplete outside an unterminated append tail in {path}",
+                            )
+                        if next(records, sentinel) is not sentinel:
+                            raise CatalogueIntegrityError(
+                                "CSV_ROW_SHAPE_INVALID",
+                                f"An incomplete CSV record is not the final logical record in {path}",
+                            )
+                        break
+
+                    if row.get("symbol") != EXPECTED_SYMBOL:
                         raise CatalogueIntegrityError(
                             "CSV_SYMBOL_MISMATCH",
                             f"CSV record {row_number} symbol is not XAUUSD in {path}",
                         )
-                    if present_run_id not in (None, source_run_id):
+                    if row.get("run_id") != source_run_id:
                         raise CatalogueIntegrityError(
                             "CSV_RUN_ID_MISMATCH",
                             f"CSV record {row_number} run_id does not match catalogue source run",
                         )
-                    if not allow_incomplete_tail or ends_with_line_terminator:
-                        raise CatalogueIntegrityError(
-                            "CSV_ROW_SHAPE_INVALID",
-                            f"CSV record {row_number} is incomplete outside an unterminated append tail in {path}",
-                        )
-                    if next(reader, sentinel) is not sentinel:
-                        raise CatalogueIntegrityError(
-                            "CSV_ROW_SHAPE_INVALID",
-                            f"An incomplete CSV record is not the final logical record in {path}",
-                        )
-                    break
-                if row.get("symbol") != EXPECTED_SYMBOL:
+                    complete_records += 1
+
+            except csv.Error as exc:
+                # csv.reader(strict=True) does not yield an unterminated quoted
+                # final record. The old DictReader path counted that tail as an
+                # observed row, so retain that count for catalogue metadata parity
+                # while admitting no fact from it. This narrow EOF case is DEFER
+                # eligible only when the source bytes do not end in CR/LF.
+                if (
+                    str(exc) == "unexpected end of data"
+                    and allow_incomplete_tail
+                    and not ends_with_line_terminator
+                ):
+                    observed_rows += 1
+                else:
                     raise CatalogueIntegrityError(
-                        "CSV_SYMBOL_MISMATCH",
-                        f"CSV record {row_number} symbol is not XAUUSD in {path}",
-                    )
-                if row.get("run_id") != source_run_id:
-                    raise CatalogueIntegrityError(
-                        "CSV_RUN_ID_MISMATCH",
-                        f"CSV record {row_number} run_id does not match catalogue source run",
-                    )
-                complete_records += 1
+                        "CSV_PARSE_OR_GZIP_FAILURE",
+                        f"Cannot parse archived tick CSV {path}: {exc}",
+                    ) from exc
+
     except CatalogueSnapshotError:
         raise
     except PermissionError as exc:
         raise CatalogueUnavailableError(f"CSV archive is not readable: {path}: {exc}") from exc
     except (UnicodeError, csv.Error, gzip.BadGzipFile, EOFError, zlib.error) as exc:
-        raise CatalogueIntegrityError("CSV_PARSE_OR_GZIP_FAILURE", f"Cannot parse archived tick CSV {path}: {exc}") from exc
+        raise CatalogueIntegrityError(
+            "CSV_PARSE_OR_GZIP_FAILURE",
+            f"Cannot parse archived tick CSV {path}: {exc}",
+        ) from exc
     except OSError as exc:
         if exc.errno in (errno.EACCES, errno.EPERM, errno.EIO, errno.ETIMEDOUT):
             raise CatalogueUnavailableError(f"CSV archive I/O failed for {path}: {exc}") from exc
         raise CatalogueIntegrityError("CSV_READ_FAILURE", f"Cannot read archived tick CSV {path}: {exc}") from exc
 
-    # The SQLite ingestor counts every DictReader logical row, including a short
-    # final row. Keep that raw count distinct from complete rows admitted as facts.
+    # The observed count includes a short or unterminated quoted final append
+    # candidate. The complete fact count deliberately excludes that candidate.
     if metadata.record_count is not None and observed_rows != metadata.record_count:
         raise CatalogueIntegrityError(
             "SOURCE_OBJECT_RECORD_COUNT_MISMATCH",
