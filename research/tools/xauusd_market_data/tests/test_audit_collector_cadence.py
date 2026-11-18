@@ -164,7 +164,7 @@ class CadenceAuditTests(unittest.TestCase):
             metric_row(1, 1_000_000, initialized=False, persisted=1),
             metric_row(2, 1_500_000, initialized=True, persisted=1),
         ])
-        self.replace_source_history_for_fixture("tick_poll_metrics.csv", metrics)
+        self.add_source("tick_poll_metrics.csv", metrics)
         self.add_source(
             "ticks_XAUUSD_20261116_11.csv",
             csv_bytes(TICK_HEADER, [
@@ -309,6 +309,16 @@ class CadenceAuditTests(unittest.TestCase):
             metric_row(1, 1_000_000, initialized=False, persisted=1),
         ])
         self.add_source("tick_poll_metrics.csv", shorter)
+        transition = self.db.execute(
+            """
+            SELECT relationship
+            FROM source_file_observations
+            WHERE run_id=? AND relative_path=?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (RUN_ID, "tick_poll_metrics.csv"),
+        ).fetchone()
+        self.assertEqual(transition[0], "SHRUNK")
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
@@ -482,7 +492,7 @@ class CadenceAuditTests(unittest.TestCase):
         headers = list(METRIC_HEADER) + ["unexpected_extension"]
         rows = [metric_row(1, 1_000_000, initialized=False, persisted=1)]
         rows[0].append("unexpected")
-        self.add_source("tick_poll_metrics.csv", csv_bytes(headers, rows))
+        self.replace_source_history_for_fixture("tick_poll_metrics.csv", csv_bytes(headers, rows))
         self.finalize_stopped(2)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
