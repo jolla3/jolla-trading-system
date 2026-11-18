@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,8 @@ if str(TOOL_DIR) not in sys.path:
 from duckdb_csv_ordinality import (  # noqa: E402
     fixtures,
     parse_python_reference,
+    probe_gzip_crc,
+    compressed_fixture,
     require_duckdb,
     run_fixture_matrix,
 )
@@ -27,6 +30,7 @@ class CanonicalOrdinalityExperimentTests(unittest.TestCase):
         self.assertEqual(rows[0].values, ("1", ""))
         self.assertFalse(rows[0].blank)
         self.assertTrue(rows[1].blank)
+        self.assertFalse(rows[1].malformed_width)
         self.assertEqual(rows[1].values, (None, None))
         self.assertFalse(rows[2].blank)
         self.assertEqual(rows[2].values, ("3", ""))
@@ -92,6 +96,25 @@ class CanonicalOrdinalityExperimentTests(unittest.TestCase):
                 "NO_GO_PARITY_MISMATCH",
             } for result in results)
         )
+        statuses = {
+            (result.name, result.parallel): result.status
+            for result in results
+        }
+        self.assertEqual(statuses[("blank_logical_record", False)], "NO_GO_PARITY_MISMATCH")
+        self.assertEqual(statuses[("blank_logical_record", True)], "NO_GO_PARITY_MISMATCH")
+        self.assertEqual(statuses[("unterminated_quote", False)], "NO_GO_ACCEPTED_MALFORMED")
+        self.assertEqual(statuses[("unterminated_quote", True)], "PASS_STRICT_REJECTION")
+
+    def test_python_gzip_detects_corrupt_crc_but_duckdb_scan_does_not(self) -> None:
+        valid, _ = fixtures()
+        payload = valid[0].payload
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "valid.csv.gz"
+            compressed_fixture(path, payload)
+            headers, _ = parse_python_reference(payload)
+            python_rejected, duckdb_rejected = probe_gzip_crc(path, headers)
+        self.assertTrue(python_rejected)
+        self.assertFalse(duckdb_rejected)
 
 
 if __name__ == "__main__":
