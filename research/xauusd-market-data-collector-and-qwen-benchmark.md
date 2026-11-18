@@ -1,6 +1,6 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
-**Status:** Research-only design and implementation record; no broker execution capability. The latest host-verified XAUUSD archive metadata state and next parser/normalization gate are recorded in §11.18. Current active research input is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 missing header fingerprints have since been repaired and independently verified.
+**Status:** Research-only design and implementation record; no broker execution capability. The current pinned-host parser and fixture milestone is recorded in §11.19. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. The complete 257-test research suite and exact eight-file source fixture audit passed on 2026-11-18. DuckDB 2.0.0 native gzip/ordinality parity and cost, complete source-family adapters and the normalized fact writer remain open.
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
 **Date:** 2026-11-17
@@ -1479,11 +1479,11 @@ Do not randomly patch the v1.05 collector. Investigate the slow CopyTicks calls 
 
 #### Immediate work order and challenge
 
-1. Inventory and validate Gold247's provenance, schema, tick ordering, quote validity, bars and timestamps in its isolated engineering dataset.
-2. Implement reusable quality primitives and the first tick-frequency/spread tools, initially using the isolated completed run and synthetic edge fixtures.
-3. In parallel, complete the HFM LIVE logical CSV ordinal and pinned DuckDB 2.0.0 gzip/ordinality experiment. This parser gate controls safe LIVE ingestion, not development of independent analysis functions.
-4. Complete typed adapters for every source family and the one-transaction normalized fact writer; test replaying the same run twice, append, changed prefix, reversion, durable quarantine, failure recovery and multiple runs.
-5. Produce the first LIVE XAUUSD report only after the exact LIVE input passes admission and the report discloses its coverage and quality limits.
+1. **Next task on this branch:** complete the DuckDB 2.0.0 gzip/ordinality parity-and-cost experiment with disposable fixtures, using the accepted strict Python logical-CSV reader as the oracle. Cover UTF-8 BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants.
+2. Measure complete gzip parse/filter cost and compare only safe alternatives. Native DuckDB parsing is acceptable only if logical ordinality and accepted-row behaviour match the canonical reader; otherwise retain strict Python validation and pass verified bounded rows to DuckDB. Never infer physical suffix-only I/O from an ordinal predicate.
+3. Record the result as a go/no-go decision before implementing the normalized fact writer. Do not create production `research.duckdb` during this experiment.
+4. Then implement the narrow tick-only fact writer through the existing source-admission callback and prove atomic facts/quality/admission/checkpoint commits, idempotent replay, append, prefix-change/reversion quarantine, crash recovery and multi-run behaviour.
+5. Continue the separate Gold247 quality/analysis track using its own engineering namespace. Only admitted HFM LIVE XAUUSD data can support a standard-XAUUSD LIVE report.
 
 The architecture should remain local-first and measured: streaming reads, bounded batches, one serialized DuckDB writer, explicit locks/transactions and the current initial host resource limits. Kafka, distributed workers, multiple database writers or a permanent Parquet mirror are not justified before evidence shows the local design cannot handle the target record volume.
 
