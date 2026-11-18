@@ -221,7 +221,6 @@ class CadenceAuditTests(unittest.TestCase):
     def test_append_only_metric_revision_is_verified_as_a_byte_prefix(self) -> None:
         extra = metric_row(3, 2_000_000, initialized=True, persisted=1)
         original = self.previous["tick_poll_metrics.csv"]
-        appended = original + csv_bytes([], []) if False else original
         stream = io.StringIO(newline="")
         stream.write(original.decode("utf-8"))
         writer = csv.writer(stream, lineterminator="\r\n")
@@ -245,6 +244,67 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertEqual(run["capture_state"], "STOPPED_CAPTURE_COMPLETE")
         self.assertEqual(run["verified_source_object_count"], 6)
         self.assertEqual(run["poll_metrics"]["record_count"], 3)
+
+    def test_missing_initial_poll_sequences_are_counted(self) -> None:
+        metrics = csv_bytes(METRIC_HEADER, [
+            metric_row(3, 2_000_000, initialized=True, persisted=2),
+        ])
+        self.add_source("tick_poll_metrics.csv", metrics)
+        self.add_source("manifest.csv", manifest_bytes(poll_count=4))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_METRIC_TRACE_INCOMPLETE")
+        self.assertEqual(run["poll_metrics"]["missing_poll_sequence_prefix_count"], 2)
+        self.assertEqual(run["poll_metrics"]["missing_poll_sequence_count"], 2)
+
+    def test_unsupported_legacy_collector_is_excluded_not_global_blocker(self) -> None:
+        other_id = "LIVE|HFMarketsKE-Live2|legacy_run_002"
+        self.db.execute(
+            """
+            INSERT INTO runs
+            (run_id, source_path, account_mode, server, broker_company,
+             account_currency, collector_version, run_status, first_seen_utc, last_ingested_utc)
+            VALUES (?, ?, 'LIVE', 'HFMarketsKE-Live2', 'HFM', 'USD', '1.04',
+                    'STOPPED', '2026-11-13T00:00:00Z', '2026-11-13T00:00:00Z')
+            """,
+            (other_id, "/fixture/legacy"),
+        )
+        old_manifest = csv_bytes(MANIFEST_HEADER, [
+            ["collector_name", "JollaGoldReadOnlyCollector"],
+            ["collector_version", "1.04"],
+            ["run_id", "legacy_run_002"],
+            ["account_mode", "LIVE"],
+            ["broker_company", "HFM"],
+            ["server", "HFMarketsKE-Live2"],
+            ["configured_symbols", "XAUUSD"],
+            ["run_status", "STOPPED"],
+        ])
+        digest = hashlib.sha256(old_manifest).hexdigest()
+        rel = Path("runs/LIVE/HFMarketsKE-Live2/legacy_run_002")
+        apath = rel / f"manifest.csv.{digest[:16]}.gz"
+        dest = self.archive / apath
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(gzip.compress(old_manifest, mtime=0))
+        plan = plan_source_observation(
+            self.db, run_id=other_id, relative_path="manifest.csv",
+            observed_sha256=digest, observed_size=len(old_manifest),
+            previous_bytes=None, observed_bytes=old_manifest,
+        )
+        commit_source_observation(
+            self.db, plan, run_id=other_id, relative_path="manifest.csv",
+            observed_sha256=digest, observed_size=len(old_manifest),
+            archive_path=str(apath), record_count=8,
+            header_fp=header_fingerprint(MANIFEST_HEADER),
+        )
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_COMPLETE")
+        self.assertEqual(len(report["runs"]), 1)
+        self.assertEqual(len(report["excluded_runs"]), 1)
+        self.assertIn("collector version", report["excluded_runs"][0]["reason"])
 
     def test_poll_sequence_gap_and_final_poll_count_mismatch_are_not_hidden(self) -> None:
         metrics = csv_bytes(METRIC_HEADER, [

@@ -9,11 +9,13 @@ stdout. It does not read active MT5 Common Files or create any output files.
 from __future__ import annotations
 
 import argparse
+import csv
 import gzip
 import hashlib
 import io
 import json
 import math
+import re
 import sqlite3
 import sys
 from collections import Counter
@@ -93,11 +95,15 @@ PAUSE_OUTCOMES = {
     "PARTIAL_API_ERROR_PAUSED",
     "UNVERIFIED_PAUSED",
 }
-TICK_PATH_RE = __import__("re").compile(r"ticks_XAUUSD_[0-9]{8}_[0-9]{2}\.csv\Z", __import__("re").ASCII)
+TICK_PATH_RE = re.compile(r"ticks_XAUUSD_[0-9]{8}_[0-9]{2}\.csv\Z", re.ASCII)
 
 
 class CadenceAuditError(RuntimeError):
     """The requested cadence evidence is incomplete or cannot be trusted."""
+
+
+class CadenceAuditExcluded(RuntimeError):
+    """A run is outside the collector contract and is not a cadence candidate."""
 
 
 @dataclass(frozen=True)
@@ -309,7 +315,7 @@ def _parse_csv_bytes(data: bytes, label: str) -> tuple[list[str], list[dict[str,
         decoded = data.decode("utf-8-sig", errors="strict")
         headers, iterator = read_csv_records(io.StringIO(decoded, newline=""))
         records = list(iterator)
-    except (UnicodeDecodeError, ValueError, csv_error_types()) as exc:  # type: ignore[misc]
+    except (UnicodeDecodeError, ValueError, csv.Error) as exc:
         raise CadenceAuditError(f"{label}: strict UTF-8/CSV parse failed: {exc}") from exc
 
     if not headers:
@@ -324,12 +330,6 @@ def _parse_csv_bytes(data: bytes, label: str) -> tuple[list[str], list[dict[str,
             )
         result.append({str(key): str(value) for key, value in record.items()})
     return list(headers), result
-
-
-def csv_error_types() -> type[BaseException]:
-    # Kept as a function so this module does not expose csv.reader as an API.
-    import csv
-    return csv.Error
 
 
 def _verify_history(
@@ -468,15 +468,16 @@ def _parse_manifest(
         raise CadenceAuditError(f"{snapshot.run_id}: HFM company identity is not verified")
     symbols = [part.strip() for part in values.get("configured_symbols", "").split(",") if part.strip()]
     if symbols != [SYMBOL]:
-        raise CadenceAuditError(
-            f"{snapshot.run_id}: configured_symbols is not exactly {SYMBOL}: {symbols}"
+        raise CadenceAuditExcluded(
+            f"configured_symbols is not exactly {SYMBOL}: {symbols or 'missing'}"
         )
     if values.get("collector_name") != COLLECTOR_NAME:
-        raise CadenceAuditError(f"{snapshot.run_id}: unexpected collector identity")
+        raise CadenceAuditExcluded(
+            f"collector identity is outside the supported contract: {values.get('collector_name')!r}"
+        )
     if values.get("collector_version") != SUPPORTED_COLLECTOR_VERSION:
-        raise CadenceAuditError(
-            f"{snapshot.run_id}: unsupported collector version "
-            f"{values.get('collector_version')!r}"
+        raise CadenceAuditExcluded(
+            f"collector version is outside the supported contract: {values.get('collector_version')!r}"
         )
     if snapshot.collector_version and snapshot.collector_version != values["collector_version"]:
         raise CadenceAuditError(f"{snapshot.run_id}: catalogue/manifest collector version mismatch")
@@ -553,6 +554,7 @@ def _parse_poll_metrics(
     previous_sequence = 0
     previous_started = -1
     gaps: list[dict[str, int]] = []
+    missing_prefix_count = 0
     intervals_ms: list[float] = []
     durations_ms: list[float] = []
     persisted_counts: list[int] = []
@@ -588,6 +590,13 @@ def _parse_poll_metrics(
 
         if poll_sequence <= previous_sequence:
             raise CadenceAuditError(f"{label}: poll_sequence is not strictly increasing")
+        if not previous_sequence and poll_sequence > 1:
+            missing_prefix_count = poll_sequence - 1
+            gaps.append({
+                "after_poll_sequence": 0,
+                "before_poll_sequence": poll_sequence,
+                "missing_count": missing_prefix_count,
+            })
         if previous_sequence:
             delta_sequence = poll_sequence - previous_sequence
             if delta_sequence > 1:
@@ -670,6 +679,7 @@ def _parse_poll_metrics(
         "last_poll_sequence": parsed[-1]["poll_sequence"],
         "poll_sequence_gaps": gaps,
         "missing_poll_sequence_count": sum(gap["missing_count"] for gap in gaps),
+        "missing_poll_sequence_prefix_count": missing_prefix_count,
         "adjacent_start_to_start_interval_ms": _quantiles(intervals_ms),
         "intervals_above_configured_period_count": configured_excess_count,
         "configured_period_ms": configured_period_ms,
@@ -780,6 +790,14 @@ def _parse_tick_sources(
     sequence_gaps: list[dict[str, int]] = []
     previous_sequence = 0
     previous_time = -1
+    initial_tick_sequence_gap = 0
+    if ordered and ordered[0][0] > 1:
+        initial_tick_sequence_gap = ordered[0][0] - 1
+        sequence_gaps.append({
+            "after_tick_sequence": 0,
+            "before_tick_sequence": ordered[0][0],
+            "missing_count": initial_tick_sequence_gap,
+        })
     for sequence, timestamp in ordered:
         if sequence <= previous_sequence:
             raise CadenceAuditError(f"{snapshots.run_id}: duplicate/non-increasing tick_sequence")
@@ -815,8 +833,11 @@ def _parse_tick_sources(
         "logical_record_count": len(tick_times),
         "path_summaries": path_summaries,
         "tick_sequence_gaps": sequence_gaps,
+        "tick_sequence_initial_missing_count": initial_tick_sequence_gap,
         "tick_boundary_status_counts": dict(sorted(boundary_counts.items())),
         "tick_rows_with_copy_error": copy_error_rows,
+        "tick_rows_with_unverified_boundary": boundary_counts.get("UNVERIFIED", 0),
+        "tick_quality_degraded": bool(copy_error_rows or boundary_counts.get("UNVERIFIED", 0)),
         "tick_rows_marked_batch_capped": capped_rows,
         "event_time_minimum_msc": min(sorted_times) if sorted_times else None,
         "event_time_maximum_msc": max(sorted_times) if sorted_times else None,
@@ -890,6 +911,7 @@ def _audit_one_run(
         and tick_rows_match_metrics
         and not metrics["terminal_pause"]
         and not ticks["tick_sequence_gaps"]
+        and not ticks["tick_quality_degraded"]
     )
     if run_status != "STOPPED":
         capture_state = "RUNNING_PARTIAL"
@@ -897,6 +919,8 @@ def _audit_one_run(
         capture_state = "STOPPED_AFTER_TICK_CAPTURE_PAUSE"
     elif not metric_sequence_complete:
         capture_state = "STOPPED_METRIC_TRACE_INCOMPLETE"
+    elif ticks["tick_quality_degraded"]:
+        capture_state = "STOPPED_TICK_DATA_DEGRADED"
     elif not tick_rows_match_metrics or ticks["tick_sequence_gaps"]:
         capture_state = "STOPPED_TICK_ACCOUNTING_INCOMPLETE"
     else:
@@ -960,6 +984,9 @@ def audit_collector_cadence(catalogue_path: Path, archive_root: Path) -> dict[st
             continue
         try:
             run_result = _audit_one_run(snapshot, archive_root.resolve(strict=True))
+        except CadenceAuditExcluded as exc:
+            excluded.append({"run_id": snapshot.run_id, "reason": str(exc)})
+            continue
         except CadenceAuditError as exc:
             blocked.append({"run_id": snapshot.run_id, "reason": str(exc)})
             continue
