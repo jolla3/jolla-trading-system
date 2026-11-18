@@ -145,7 +145,8 @@ class CadenceAuditTests(unittest.TestCase):
             (RUN_ID, "/fixture/run"),
         )
         self.previous: dict[str, bytes] = {}
-        self.add_source("manifest.csv", manifest_bytes())
+        # Model an archived RUNNING manifest followed by the STOPPED append.
+        self.add_source("manifest.csv", manifest_bytes(status="RUNNING"))
         metrics = csv_bytes(METRIC_HEADER, [
             metric_row(1, 1_000_000, initialized=False, persisted=1),
             metric_row(2, 1_500_000, initialized=True, persisted=1),
@@ -158,6 +159,17 @@ class CadenceAuditTests(unittest.TestCase):
                 tick_row(2, 1_794_830_000_500),
             ]),
         )
+        self.db.commit()
+
+    def finalize_stopped(self, poll_count: int) -> None:
+        original = self.previous["manifest.csv"]
+        stream = io.StringIO(newline="")
+        stream.write(original.decode("utf-8"))
+        writer = csv.writer(stream, lineterminator="\r\n")
+        writer.writerow(["run_status", "STOPPED"])
+        writer.writerow(["poll_count", str(poll_count)])
+        writer.writerow(["stop_server_time_calculated", "2026.11.16 12:00:01"])
+        self.add_source("manifest.csv", stream.getvalue().encode("utf-8"))
         self.db.commit()
 
     def tearDown(self) -> None:
@@ -200,6 +212,7 @@ class CadenceAuditTests(unittest.TestCase):
         self.previous[relative_path] = data
 
     def test_complete_stopped_run_reports_measured_intervals_and_reconciles_rows(self) -> None:
+        self.finalize_stopped(2)
         before = hashlib.sha256(self.catalogue.read_bytes()).hexdigest()
         report = audit_collector_cadence(self.catalogue, self.archive)
         after = hashlib.sha256(self.catalogue.read_bytes()).hexdigest()
@@ -236,8 +249,7 @@ class CadenceAuditTests(unittest.TestCase):
                 tick_row(3, 1_794_830_001_000),
             ]),
         )
-        self.add_source("manifest.csv", manifest_bytes(poll_count=3))
-        self.db.commit()
+        self.finalize_stopped(3)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         run = report["runs"][0]
@@ -250,8 +262,7 @@ class CadenceAuditTests(unittest.TestCase):
             metric_row(3, 2_000_000, initialized=True, persisted=2),
         ])
         self.add_source("tick_poll_metrics.csv", metrics)
-        self.add_source("manifest.csv", manifest_bytes(poll_count=4))
-        self.db.commit()
+        self.finalize_stopped(4)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         run = report["runs"][0]
@@ -312,8 +323,7 @@ class CadenceAuditTests(unittest.TestCase):
             metric_row(3, 2_000_000, initialized=True, persisted=1),
         ])
         self.add_source("tick_poll_metrics.csv", metrics)
-        self.add_source("manifest.csv", manifest_bytes(poll_count=4))
-        self.db.commit()
+        self.finalize_stopped(4)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         run = report["runs"][0]
@@ -325,9 +335,9 @@ class CadenceAuditTests(unittest.TestCase):
     def test_batch_level_reconciliation_catches_swapped_batch_labels(self) -> None:
         first = metric_row(1, 1_000_000, initialized=False, persisted=1)
         second = metric_row(2, 1_500_000, initialized=True, persisted=1)
-        first[3], second[3] = second[3], first[3]
+        first[3], second[3] = "9", "10"
         self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
-        self.db.commit()
+        self.finalize_stopped(2)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         run = report["runs"][0]
@@ -346,8 +356,7 @@ class CadenceAuditTests(unittest.TestCase):
             ),
         ])
         self.add_source("tick_poll_metrics.csv", metrics)
-        self.add_source("manifest.csv", manifest_bytes(poll_count=4))
-        self.db.commit()
+        self.finalize_stopped(4)
 
         report = audit_collector_cadence(self.catalogue, self.archive)
         run = report["runs"][0]
@@ -356,9 +365,6 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertFalse(run["slo_evidence_eligible"])
 
     def test_running_capture_is_explicitly_partial(self) -> None:
-        self.add_source("manifest.csv", manifest_bytes(status="RUNNING", poll_count=2))
-        self.db.commit()
-
         report = audit_collector_cadence(self.catalogue, self.archive)
         run = report["runs"][0]
         self.assertEqual(run["capture_state"], "RUNNING_PARTIAL")
