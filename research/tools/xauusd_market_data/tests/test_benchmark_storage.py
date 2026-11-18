@@ -102,9 +102,9 @@ class BenchmarkComparatorTests(unittest.TestCase):
             path = Path(directory) / "ticks_test.csv"
             row = ["x"] * len(benchmark.RAW_FIELDS)
             path.write_text(
-                ",".join(benchmark.RAW_FIELDS) + "\\n"
-                + ",".join(row) + "\\n"
-                + ",".join(row) + "\\n",
+                ",".join(benchmark.RAW_FIELDS) + "\n"
+                + ",".join(row) + "\n"
+                + ",".join(row) + "\n",
                 encoding="utf-8",
                 newline="",
             )
@@ -116,7 +116,7 @@ class BenchmarkComparatorTests(unittest.TestCase):
             path = Path(directory) / "ticks_test.csv"
             row = ",".join(["x"] * len(benchmark.RAW_FIELDS))
             path.write_text(
-                ",".join(benchmark.RAW_FIELDS) + "\\n\\n" + row + "\\n",
+                ",".join(benchmark.RAW_FIELDS) + "\n\n" + row + "\n",
                 encoding="utf-8",
                 newline="",
             )
@@ -135,8 +135,8 @@ class BenchmarkComparatorTests(unittest.TestCase):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "ticks_test.csv"
                 path.write_text(
-                    ",".join(benchmark.RAW_FIELDS) + "\\n"
-                    + ",".join(row) + "\\n",
+                    ",".join(benchmark.RAW_FIELDS) + "\n"
+                    + ",".join(row) + "\n",
                     encoding="utf-8",
                     newline="",
                 )
@@ -149,7 +149,7 @@ class BenchmarkComparatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ticks_test.csv"
             path.write_text(
-                ",".join(benchmark.RAW_FIELDS) + '\\n"unterminated',
+                ",".join(benchmark.RAW_FIELDS) + '\n"unterminated',
                 encoding="utf-8",
                 newline="",
             )
@@ -163,7 +163,7 @@ class BenchmarkComparatorTests(unittest.TestCase):
             path = Path(directory) / "ticks_test.csv"
             row = ",".join(["x"] * len(benchmark.RAW_FIELDS))
             path.write_text(
-                ",".join(benchmark.RAW_FIELDS) + "\\n" + row + "\\n",
+                ",".join(benchmark.RAW_FIELDS) + "\n" + row + "\n",
                 encoding="utf-8",
                 newline="",
             )
