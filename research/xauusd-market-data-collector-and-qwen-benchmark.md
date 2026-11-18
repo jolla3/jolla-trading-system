@@ -1770,3 +1770,18 @@ This is operator-run pinned-host evidence, not CI. It supersedes §11.26's pendi
 The standalone Linux helper is accepted at focused host-test level. It is not yet integrated into an ingestion worker because that worker does not exist. The lock remains advisory and only coordinates cooperating application writers; DuckDB's native file lock is a separate guard.
 
 Still open: baseline/append/unchanged/partial-tail/reconciliation behavior across fresh processes and persistent disposable databases; lock integration into a future worker lifecycle; P1 throughput, peak RSS, Appender/transaction duration, DB/WAL growth, restart cost and external-reader behavior; and full restore/rebuild. Production `research.duckdb` remains prohibited pending all P0/P1 gates and separate review. The real-source scope remains HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD only; synthetic fixtures are for deterministic software tests and failure injection, never market observations.
+
+
+## 11.28 Persistent process-restart/reconciliation matrix added (2026-11-18)
+
+The new `research/tools/xauusd_market_data/tests/test_tick_archive_process_restarts.py` module adds four process-level test methods. A parent test creates one persistent disposable DuckDB file and immutable gzip fixtures in a TemporaryDirectory. Each operation runs in a separate Python subprocess, acquires the actual `locked_duckdb_connection()` lock before opening the DB, performs the state transition and exits. Parent inspection happens only after the writer connection has closed.
+
+Coverage:
+- Baseline, append-only suffix and unchanged NOOP across three independent processes, with checkpoint and occurrence/fact ordinals checked after reopen.
+- Partial append tail DEFERred with no accepted-state change, then completed in a later process and admitted at the original next logical ordinal.
+- Prefix-change quarantine surviving restart; later safe append remaining BLOCKED; explicit full-history reconciliation into a fresh epoch; verification that old epoch facts, values and per-object provenance remain preserved; retry from another process returning NOOP without duplicates.
+- Two different hourly paths under the same run and one identical relative path under a second run, proving independent controls, epochs, checkpoints and fact identity.
+
+All rows are deterministic synthetic fixtures with exact LIVE / HFMarketsKE-Live2 / XAUUSD identity for software failure injection only. No live source, SQLite catalogue, raw archive or production store is accessed. Temporary DB/WAL/sidecar/manifests/archive fixtures are scoped to test teardown.
+
+**Validation pending:** four additional test methods; expected full discovery is 320 tests if no other tests changed. This harness proves clean process/connection restart transitions only. The two SIGKILL crash windows remain separate tests. Production worker integration, every-boundary crash recovery, external reader behavior, P1 throughput/peak RSS/DB-WAL growth/restart cost and full restore/rebuild remain open. Production `research.duckdb` remains prohibited.
