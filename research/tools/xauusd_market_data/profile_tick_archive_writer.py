@@ -482,6 +482,41 @@ def _head_from_manifest(entry: dict[str, Any]) -> CatalogueHead:
     )
 
 
+def _assert_catalogue_head_set_matches_manifest(
+    catalogue_path: Path,
+    manifest: dict[str, Any],
+) -> None:
+    """Fail if tick paths/heads were added, removed or revised after manifest review."""
+    current = _read_catalogue_heads(catalogue_path)
+    actual = [
+        (
+            item.key.run_id,
+            item.key.source_relative_path,
+            item.head_sha256,
+            item.head_source_object_id,
+            item.head_size,
+            item.observation_count,
+        )
+        for item in current
+    ]
+    expected = [
+        (
+            entry["run_id"],
+            entry["source_relative_path"],
+            entry["head"]["sha256"],
+            entry["head"]["source_object_id"],
+            entry["head"]["decompressed_bytes"],
+            entry["head"]["observation_count"],
+        )
+        for entry in manifest["sources"]
+    ]
+    if actual != expected:
+        raise ProfileError(
+            "catalogue XAUUSD tick source-head set changed after manifest review; "
+            "discard this profile and create/review a new dry-run manifest"
+        )
+
+
 def _source_rows_per_second(rows: int, elapsed_ns: int) -> float | None:
     if elapsed_ns <= 0:
         return None
@@ -1388,17 +1423,45 @@ def _profile_real_sources(
 
     results = []
     for repetition in range(1, REAL_REPETITIONS + 1):
-        results.append(
-            _profile_repetition(
-                catalogue_path,
-                archive_root,
-                scratch_root,
-                manifest,
-                repetition,
-            )
+        before_heads_started_ns = time.perf_counter_ns()
+        _assert_catalogue_head_set_matches_manifest(catalogue_path, manifest)
+        before_heads_elapsed_ns = time.perf_counter_ns() - before_heads_started_ns
+
+        repetition_result = _profile_repetition(
+            catalogue_path,
+            archive_root,
+            scratch_root,
+            manifest,
+            repetition,
+        )
+
+        after_heads_started_ns = time.perf_counter_ns()
+        _assert_catalogue_head_set_matches_manifest(catalogue_path, manifest)
+        after_heads_elapsed_ns = time.perf_counter_ns() - after_heads_started_ns
+        repetition_result["catalogue_head_set_preflight_before_elapsed_ns"] = (
+            before_heads_elapsed_ns
+        )
+        repetition_result["catalogue_head_set_preflight_after_elapsed_ns"] = (
+            after_heads_elapsed_ns
+        )
+        results.append(repetition_result)
+
+    final_manifest_started_ns = time.perf_counter_ns()
+    final_manifest = _collect_manifest(catalogue_path, archive_root)
+    final_manifest_revalidation_elapsed_ns = (
+        time.perf_counter_ns() - final_manifest_started_ns
+    )
+    if final_manifest["manifest_sha256"] != manifest["manifest_sha256"]:
+        raise ProfileError(
+            "final verified source manifest changed during the P1 profile; "
+            "discard all measurements and review the new source manifest"
         )
     return {
         "status": "P1_PROFILE_COMPLETED_NOT_YET_SLO_ACCEPTED",
+        "source_manifest_revalidated_after_all_repetitions": True,
+        "final_source_manifest_revalidation_elapsed_ns": (
+            final_manifest_revalidation_elapsed_ns
+        ),
         "provider": "HFM",
         "scope": f"{ACCOUNT_MODE}/{SERVER}/{SYMBOL}",
         "duckdb_version": duckdb.__version__,

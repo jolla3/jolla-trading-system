@@ -92,6 +92,15 @@ class TickArchiveProfileTests(unittest.TestCase):
             archive_before,
         )
 
+    def test_new_tick_head_after_manifest_review_fails_closed(self) -> None:
+        manifest = profile._collect_manifest(self.catalogue, self.archive_root)
+        self._add_head("ticks_XAUUSD_20261118_11.csv")
+        with self.assertRaisesRegex(profile.ProfileError, "head set changed"):
+            profile._assert_catalogue_head_set_matches_manifest(
+                self.catalogue,
+                manifest,
+            )
+
     def test_real_profile_runs_synthetic_gate_before_three_repetitions(self) -> None:
         manifest = profile._collect_manifest(self.catalogue, self.archive_root)
         synthetic_result = {
