@@ -16,7 +16,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator
 
 try:
@@ -142,7 +142,89 @@ class AdmissionResult:
     quarantine_event_id: str | None = None
 
 
-FactWriter = Callable[[duckdb.DuckDBPyConnection], None]
+@dataclass(frozen=True)
+class VerifiedTickSource:
+    """Immutable archive identity established by catalogue_snapshot verification."""
+
+    archive_root: str
+    archive_relative_path: str
+    source_object_id: str
+    sha256: str
+    original_size: int
+    complete_record_count: int
+    observed_record_count: int
+    header_fingerprint: str
+    ends_with_line_terminator: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.archive_root, str) or not Path(self.archive_root).is_absolute():
+            raise ValueError("archive_root must be an absolute path")
+        if not isinstance(self.archive_relative_path, str) or not self.archive_relative_path:
+            raise ValueError("archive_relative_path must be non-empty")
+        relative = PurePosixPath(self.archive_relative_path)
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or "\\" in self.archive_relative_path
+            or relative.as_posix() != self.archive_relative_path
+        ):
+            raise ValueError("archive_relative_path must be a normalized safe relative POSIX path")
+        if not _valid_object_id(self.source_object_id) or not _valid_sha256(self.sha256):
+            raise ValueError("verified source object identity or SHA-256 is invalid")
+        if (
+            not isinstance(self.original_size, int)
+            or isinstance(self.original_size, bool)
+            or self.original_size <= 0
+            or not isinstance(self.complete_record_count, int)
+            or isinstance(self.complete_record_count, bool)
+            or self.complete_record_count < 0
+            or not isinstance(self.observed_record_count, int)
+            or isinstance(self.observed_record_count, bool)
+            or self.observed_record_count < self.complete_record_count
+            or self.observed_record_count > self.complete_record_count + 1
+        ):
+            raise ValueError("verified source size or logical record counts are invalid")
+        if not isinstance(self.header_fingerprint, str) or not self.header_fingerprint:
+            raise ValueError("verified source header fingerprint is required")
+        if not isinstance(self.ends_with_line_terminator, bool):
+            raise ValueError("ends_with_line_terminator must be boolean")
+
+
+@dataclass(frozen=True)
+class FactWriteContext:
+    action: str
+    key: SourcePathKey
+    source_epoch_id: str
+    verified_source: VerifiedTickSource
+    previous_accepted_record_count: int
+    previous_accepted_original_size: int
+    previous_accepted_prefix_sha256: str | None
+    expected_ordinal_start: int
+    expected_ordinal_end: int
+
+    @property
+    def expected_occurrence_count(self) -> int:
+        return max(0, self.expected_ordinal_end - self.expected_ordinal_start + 1)
+
+
+@dataclass(frozen=True)
+class FactWriteResult:
+    source_epoch_id: str
+    source_object_id: str
+    source_sha256: str
+    original_size: int
+    header_fingerprint: str
+    complete_record_count: int
+    committed_ordinal_start: int | None
+    committed_ordinal_end: int | None
+    occurrence_count: int
+    accepted_count: int
+    degraded_count: int
+    rejected_count: int
+    fact_count: int
+
+
+FactWriter = Callable[[duckdb.DuckDBPyConnection, FactWriteContext], FactWriteResult]
 
 
 STATE_DDL = """
@@ -645,6 +727,105 @@ def _persist_quarantine(
     )
 
 
+def _fact_write_context(
+    key: SourcePathKey,
+    snapshot: PathSnapshot,
+    verified_source: VerifiedTickSource,
+    *,
+    action: str,
+    source_epoch_id: str,
+    previous_checkpoint: AcceptedCheckpoint | None,
+) -> FactWriteContext:
+    if not isinstance(verified_source, VerifiedTickSource):
+        raise ValueError("verified_source must come from a successful catalogue snapshot")
+    head = snapshot.head
+    if (
+        head.archive_verified is not True
+        or verified_source.source_object_id != head.source_object_id
+        or verified_source.sha256 != head.sha256
+        or verified_source.original_size != head.original_size
+        or verified_source.complete_record_count != head.record_count
+        or verified_source.header_fingerprint != head.header_fingerprint
+    ):
+        raise ValueError("verified archive descriptor does not match the selected observed head")
+
+    previous_count = previous_checkpoint.record_count if previous_checkpoint else 0
+    previous_size = previous_checkpoint.original_size if previous_checkpoint else 0
+    previous_prefix = previous_checkpoint.prefix_sha256 if previous_checkpoint else None
+    if previous_count > verified_source.complete_record_count:
+        raise ValueError("accepted checkpoint record count exceeds the verified source head")
+
+    return FactWriteContext(
+        action=action,
+        key=key,
+        source_epoch_id=source_epoch_id,
+        verified_source=verified_source,
+        previous_accepted_record_count=previous_count,
+        previous_accepted_original_size=previous_size,
+        previous_accepted_prefix_sha256=previous_prefix,
+        expected_ordinal_start=previous_count + 1,
+        expected_ordinal_end=verified_source.complete_record_count,
+    )
+
+
+def _validate_fact_write_result(
+    result: FactWriteResult,
+    context: FactWriteContext,
+) -> None:
+    if not isinstance(result, FactWriteResult):
+        raise TypeError("fact writer must return a FactWriteResult")
+    source = context.verified_source
+    expected_identity = (
+        context.source_epoch_id,
+        source.source_object_id,
+        source.sha256,
+        source.original_size,
+        source.header_fingerprint,
+        source.complete_record_count,
+    )
+    actual_identity = (
+        result.source_epoch_id,
+        result.source_object_id,
+        result.source_sha256,
+        result.original_size,
+        result.header_fingerprint,
+        result.complete_record_count,
+    )
+    if actual_identity != expected_identity:
+        raise ValueError("fact writer result provenance does not match its write context")
+
+    count_fields = (
+        result.occurrence_count,
+        result.accepted_count,
+        result.degraded_count,
+        result.rejected_count,
+        result.fact_count,
+    )
+    if any(
+        not isinstance(value, int) or isinstance(value, bool) or value < 0
+        for value in count_fields
+    ):
+        raise ValueError("fact writer result contains invalid occurrence/fact counts")
+
+    expected_count = context.expected_occurrence_count
+    if result.occurrence_count != expected_count:
+        raise ValueError(
+            f"fact writer occurrence count mismatch: expected={expected_count} "
+            f"actual={result.occurrence_count}"
+        )
+    if result.accepted_count + result.degraded_count + result.rejected_count != expected_count:
+        raise ValueError("fact writer quality counts do not account for every expected occurrence")
+    if result.fact_count != result.accepted_count + result.degraded_count:
+        raise ValueError("fact writer fact count does not equal ACCEPTED plus DEGRADED occurrences")
+
+    if expected_count == 0:
+        expected_range = (None, None)
+    else:
+        expected_range = (context.expected_ordinal_start, context.expected_ordinal_end)
+    if (result.committed_ordinal_start, result.committed_ordinal_end) != expected_range:
+        raise ValueError("fact writer committed ordinal range does not match the expected range")
+
+
 def apply_snapshot(
     db: duckdb.DuckDBPyConnection,
     key: SourcePathKey,
@@ -654,6 +835,7 @@ def apply_snapshot(
     accepted_prefix_sha256: str | None,
     decision_id: str,
     source_epoch_id: str | None = None,
+    verified_source: VerifiedTickSource | None = None,
     write_facts: FactWriter | None = None,
 ) -> AdmissionResult:
     """Evaluate and atomically persist one candidate snapshot.
@@ -762,6 +944,12 @@ def apply_snapshot(
                 "A baseline/append cannot advance the accepted checkpoint without writing its facts in the same DuckDB transaction",
             )
             return _persist_quarantine(db, key, snapshot, decision, decision_id, control)
+        if decision.action in {AdmissionAction.BASELINE, AdmissionAction.APPEND} and verified_source is None:
+            decision = _quarantine(
+                "VERIFIED_SOURCE_REQUIRED",
+                "A baseline/append requires the verified immutable archive descriptor from catalogue_snapshot",
+            )
+            return _persist_quarantine(db, key, snapshot, decision, decision_id, control)
 
         if accepted_prefix_sha256 is None or not _valid_sha256(accepted_prefix_sha256):
             decision = _quarantine(
@@ -830,7 +1018,13 @@ def apply_snapshot(
                 detail=decision.detail,
             )
             if write_facts is not None:
-                write_facts(db)
+                context = _fact_write_context(
+                    key, snapshot, verified_source,
+                    action="BASELINE",
+                    source_epoch_id=epoch_id,
+                    previous_checkpoint=None,
+                )
+                _validate_fact_write_result(write_facts(db, context), context)
             return AdmissionResult(decision.action, decision.reason_code, decision.detail, epoch_id)
 
         if decision.action == AdmissionAction.APPEND:
@@ -839,7 +1033,13 @@ def apply_snapshot(
             accepted = _checkpoint_from_snapshot(checkpoint.source_epoch_id, snapshot, accepted_prefix_sha256)
             now = _now_utc_naive()
             if write_facts is not None:
-                write_facts(db)
+                context = _fact_write_context(
+                    key, snapshot, verified_source,
+                    action="APPEND",
+                    source_epoch_id=checkpoint.source_epoch_id,
+                    previous_checkpoint=checkpoint,
+                )
+                _validate_fact_write_result(write_facts(db, context), context)
             db.execute(
                 """
                 UPDATE source_path_checkpoints
@@ -1076,6 +1276,7 @@ def reconcile_quarantine(
     evidence_refs: tuple[str, ...],
     prior_quarantine_event_id: str,
     source_epoch_id: str | None = None,
+    verified_source: VerifiedTickSource | None = None,
     write_facts: FactWriter | None = None,
 ) -> AdmissionResult:
     """Explicitly rebase the selected current observed head into a new epoch."""
@@ -1087,6 +1288,8 @@ def reconcile_quarantine(
         raise ValueError("decision_id, operator_id and reason must be non-empty")
     if write_facts is None:
         raise ValueError("reconciliation requires a fact writer in the same DuckDB transaction")
+    if verified_source is None:
+        raise ValueError("reconciliation requires a verified immutable archive descriptor")
     if isinstance(evidence_refs, str) or not evidence_refs or any(not isinstance(item, str) or not item.strip() for item in evidence_refs):
         raise ValueError("evidence_refs must contain at least one non-empty reference")
     if not _valid_sha256(accepted_prefix_sha256):
@@ -1229,7 +1432,13 @@ def reconcile_quarantine(
             (new_epoch_id, snapshot.head.observation_id, now, *_key_tuple(key)),
         )
         if write_facts is not None:
-            write_facts(db)
+            context = _fact_write_context(
+                key, snapshot, verified_source,
+                action="RECONCILIATION",
+                source_epoch_id=new_epoch_id,
+                previous_checkpoint=None,
+            )
+            _validate_fact_write_result(write_facts(db, context), context)
         return AdmissionResult(
             AdmissionAction.BASELINE,
             "RECONCILED_NEW_SOURCE_EPOCH",
