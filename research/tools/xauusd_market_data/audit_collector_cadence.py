@@ -1007,6 +1007,15 @@ def audit_collector_cadence(catalogue_path: Path, archive_root: Path) -> dict[st
     candidate_count = len(snapshots)
 
     for snapshot in snapshots:
+        if snapshot.collector_version and snapshot.collector_version != SUPPORTED_COLLECTOR_VERSION:
+            excluded.append({
+                "run_id": snapshot.run_id,
+                "reason": (
+                    "catalogue collector version is outside the supported contract: "
+                    f"{snapshot.collector_version}"
+                ),
+            })
+            continue
         if "HFM" not in snapshot.broker_company.upper():
             excluded.append({
                 "run_id": snapshot.run_id,

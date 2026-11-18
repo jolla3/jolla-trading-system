@@ -335,7 +335,7 @@ class CadenceAuditTests(unittest.TestCase):
     def test_batch_level_reconciliation_catches_swapped_batch_labels(self) -> None:
         first = metric_row(1, 1_000_000, initialized=False, persisted=1)
         second = metric_row(2, 1_500_000, initialized=True, persisted=1)
-        first[3], second[3] = "9", "10"
+        first[3], second[3] = "1", "10"
         self.add_source("tick_poll_metrics.csv", csv_bytes(METRIC_HEADER, [first, second]))
         self.finalize_stopped(2)
 
