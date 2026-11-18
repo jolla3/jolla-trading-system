@@ -622,3 +622,12 @@ Next: P1 throughput/phase timing, peak RSS, batch/transaction timing, DB/WAL gro
 At test commit `c0945eb`, pinned-host results were **4/4 focused in 4.393 seconds** and **320/320 full suite in 18.219 seconds (OK)**. This is operator-run evidence, not CI. The clean-restart matrix covers baseline/append/NOOP, partial-tail completion, quarantine/reconciliation and multiple-path/run isolation. Two SIGKILL crash windows remain separate tests.
 
 Next: measure throughput, phase/transaction timing, peak RSS, batch counts, DB/WAL growth and restart cost on disposable DBs; verify restore/rebuild into a fresh DB. External-reader lifecycle remains open. No production ingestion worker exists and production `research.duckdb` remains prohibited until P1 acceptance and separate review.
+
+
+## 31. P1 operational profile and restore/rebuild design
+
+P1 is now specified, but not implemented or measured. First validate optional writer metrics and cleanup on synthetic fixtures/disposable databases. Then dry-run and freeze a read-only manifest of exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD immutable heads; real profiling requires explicit opt-in and the matching manifest digest. Use three fresh DBs, DuckDB 2.0.0, two threads, 4 GiB DuckDB memory limit and an 8 GiB process-RSS guard on the local ext4 home filesystem.
+
+Measure catalogue/archive preflight, writer stream, nested quality/fact Appender flushes and batch counts, persisted verification, full admission transaction, rows/s with explicit denominators, peak RSS, DB/WAL before/after CHECKPOINT, spill/scratch size and fresh-process restart. Flush is not COMMIT. Do not manipulate the OS cache or claim cold-disk results. Test external read-only access only after the writer closes.
+
+Export/import into an empty disposable DB and independently rebuild another DB from the frozen archive manifest. Compare exact facts, quality, lineage, checkpoints and admission semantics; verify imported constraints. Throughput has no numeric pass threshold until the real ingestion cadence/backlog/recovery objective is documented. All temporary artifacts must be removed. No production worker or production `research.duckdb` is authorized.

@@ -1800,3 +1800,64 @@ Acceptance evidence covers baseline/append/unchanged replay, partial-tail DEFER 
 This is operator-run local evidence, not CI. **P0 clean process-restart transition matrix accepted at its tested scope.** The separate SIGKILL tests remain necessary for pre-COMMIT rollback and post-COMMIT lost acknowledgement. These results do not prove every-boundary crash recovery, production worker integration, arbitrary external-reader concurrency, P1 resource/throughput limits or restore/rebuild.
 
 **Next acceptance work:** P1 operational profiling on disposable DuckDB files: rows/second, phase and transaction timings, peak RSS, Appender batch counts, DB/WAL growth and restart cost. Then verify full archive-to-fresh-database restore/rebuild with exact ordered facts, quality ledger, checkpoint and source-provenance equivalence. Any real-source profiling must use HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD only after disposable fixture gates. Production `research.duckdb` remains prohibited until P1 and restore/rebuild acceptance plus separate review.
+
+
+## 11.30 P1 operational profile and restore/rebuild protocol (2026-11-18)
+
+**Status: reviewed protocol; implementation and pinned-host measurement pending.** This is a measurement plan for the current HFM LIVE XAUUSD typed archive writer, not a market analysis benchmark. It preserves the product destination: one account-scoped, portfolio-aware AI trader. The data foundation is necessary infrastructure, not the product endpoint.
+
+### P1 question and non-goals
+
+The question is whether the current strict archive-to-typed-facts path can process the current admitted HFM LIVE XAUUSD workload within a bounded local resource envelope and can be reopened, exported/imported and independently rebuilt without changing accepted facts or provenance.
+
+No production `research.duckdb`, ingestion service, active collector/terminal modification, Common Files access, archive/catalogue mutation, other instrument/environment, source-family expansion, market report, Qwen training/authority or broker execution is part of this milestone.
+
+### Staged evidence
+
+**Stage A: instrumentation verification.** Use deterministic synthetic 25-column source-shaped CSV/gzip fixtures only for software tests. Verify that optional metrics are internally consistent, instrumentation on/off produces identical fact/quality/admission state, failures still roll back, the process-RSS guard works, and temporary DB/WAL/sidecar/spill/export files are cleaned. Synthetic rows are never treated as observations.
+
+**Stage B: read-only source-manifest review.** Enumerate only SQLite catalogue source-path heads whose run metadata is exactly LIVE / HFMarketsKE-Live2 and whose safe relative paths match the XAUUSD tick file contract. Sort by run ID/path. Resolve each path with `build_path_snapshot()` using the existing read-only SQLite snapshot and immutable archive verifier. Bind every source to the exact run/path/head observation/object ID/hash/size/complete+observed records/header fingerprint/line terminator. Print a canonical manifest SHA-256. Real profiling requires a separate explicit opt-in and the exact expected manifest digest from the reviewed dry run. Any unexpected identity, partial/unverified tail, missing/corrupt archive, hash/count mismatch or path failure stops the whole run.
+
+The previous audit found 14 immutable tick objects/paths and 285,797 complete logical records with no incomplete tails. This is not a hardcoded source selection: re-audit at run time and treat divergence as a reason to inspect the current catalogue, not as permission to use a smaller hidden denominator.
+
+**Stage C: three measured repetitions.** Every repetition creates a completely fresh disposable database and temporary directory. Use deterministic source path order; never continue a prior run's DB. Pin DuckDB 2.0.0, two threads, 4 GiB DuckDB memory limit, 4,096 maximum occurrence batch size and the verified local ext4 home filesystem. Use one process-level writer lock per database. Do not clear OS page cache; report run order and warm-cache limitations. No persistent logs or result files; output stdout only.
+
+### Timing and resource accounting
+
+The optional `TickArchiveWriteStats` instrumentation should be default-disabled and passed explicitly to the writer. It must be in-memory diagnostics only, not part of facts or checkpoints. Collect:
+- compressed bytes, decompressed bytes, observed/complete logical records;
+- writer-stream wall time for the fused decompression + strict parse + exact conversion + hashing pass;
+- quality and fact Appender batch count, rows, maximum batch and flush time separately;
+- persisted quality/fact range verification query time and verified accepted/degraded/rejected/fact counts.
+
+Appender flush timers are nested within the writer stream timer. Do not sum them as additional elapsed time or describe them as commits. The full `apply_snapshot()` duration covers callback, state mutations and successful COMMIT. Report it separately from the writer stream and source preflight. The preflight timer includes read-only catalogue snapshot work and archive history verification; it must not be hidden inside the writer's second source pass.
+
+Also report:
+- per-path and whole-run source rows/s, occurrence rows/s and typed fact rows/s, each with its precise timing denominator;
+- process `VmHWM` peak RSS and an 8 GiB hard abort ceiling; this is per-process RSS, not total host memory and not a DuckDB allocation guarantee;
+- database and WAL bytes after each path commit, pre/post explicit CHECKPOINT and after close; checkpoint time; temporary spill/export/import footprint;
+- setup/schema time, total elapsed time, process startup + lock + reopen + invariant verification time;
+- a separate read-only child after the writer process closes, followed by writer reacquisition only after that reader exits.
+
+The Appender writes buffered rows into the caller's transaction when one is active. DuckDB's documented concurrency rule does not support a simultaneous independent read-only process beside the in-process read-write owner; this acceptance tests sequential ownership handoff only. References: [Appender 2.0](https://duckdb.org/docs/2.0/clients/python/appender), [concurrency](https://duckdb.org/docs/current/connect/concurrency), [CHECKPOINT 2.0](https://duckdb.org/docs/2.0/sql/statements/checkpoint).
+
+### Restore/rebuild acceptance
+
+After a successful full disposable ingest, checkpoint and close. Export via DuckDB 2.0.0 `EXPORT DATABASE ... (FORMAT parquet)`; import into a new empty DB. Independently create a second fresh DB by rebuilding from the frozen manifest and source archives through the same source snapshot/admission/writer APIs.
+
+Compare ordered values and counts across all `tick_facts` and `tick_occurrence_quality` columns, plus epochs, controls, accepted checkpoints and admission event semantics. Compare Decimal values exactly. Verify source run/path, source-object ID/hash, header fingerprint and logical row ordinal. Any exception for generated event IDs or wall-clock fields must be named at column level; all semantic/source identity fields remain exact. Verify imported schema, primary/foreign keys and CHECK constraints with negative probes. Time export, import, rebuild and comparisons separately. Retain no export/database after test cleanup. See [DuckDB 2.0 EXPORT/IMPORT](https://duckdb.org/docs/2.0/sql/statements/export).
+
+### Adversarial review and decision rule
+
+- Do not use the previous 183,273-row parser benchmark as a throughput target. It did not measure this two-table typed writer, row re-verification and complete admission transaction.
+- Do not time just CSV parsing or Appender flush and call it ingestion throughput. Report the full source-preflight → writer → transaction path as well as nested phases.
+- Do not label Appender flush as COMMIT. The transaction completes only after `apply_snapshot()` returns successfully.
+- Do not treat database file size before CHECKPOINT as the final footprint; report database and WAL separately before and after checkpoint.
+- Do not claim a cold-cache benchmark. Kernel cache is left alone and repeat order is reported.
+- Do not infer system-wide memory from a single process's high-water RSS.
+- Do not claim concurrent read-only access during writes. Test only a separate reader after writer close.
+- Do not silently skip a source file that fails verification. The frozen manifest denominator is all-or-fail.
+
+**There is no numeric rows/second acceptance target yet.** First establish the reproducible three-run baseline. Then calculate a catch-up SLO from actual collection frequency, outstanding backlog and an acceptable recovery window, freeze the threshold before a distinct confirmatory run, and do not tune against that run.
+
+P1 operational acceptance requires three complete fresh-DB repetitions with exact source/ordinal/fact/quality accounting, no RSS guard breach, successful process restart and sequential reader handoff, complete temporary-file cleanup, and successful export/import plus independent rebuild equivalence. No acceptance result is claimed until the operator runs the profiler on the pinned host. Production `research.duckdb` remains prohibited pending P1 and separate review.

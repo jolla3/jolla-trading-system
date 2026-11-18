@@ -2748,3 +2748,59 @@ The four test methods cover baseline → append → unchanged NOOP across separa
 **P0 clean process-restart transitions accepted at the tested scope.** Existing SIGKILL-before-COMMIT and SIGKILL-after-COMMIT tests remain independent crash-window evidence. Neither this matrix nor the SIGKILL tests cover every possible crash point. There is still no production ingestion worker to integrate with the lock.
 
 **Remaining P1 / operational acceptance:** measure phase timing and throughput, peak RSS, batch counts, transaction duration, DB/WAL growth and restart cost on disposable databases; exercise fresh-database restore/rebuild and prove exact fact/quality/checkpoint/provenance equivalence. External read-only reader lifecycle and actual-filesystem behavior also remain to be accepted. Production `research.duckdb` remains prohibited until those gates pass and receive separate review.
+
+
+### 16.8.29 P1 operational profile instrumentation and restore/rebuild design (2026-11-18)
+
+**Status: design reviewed; no benchmark instrumentation or profiler is implemented by this section.** The profiler remains an isolated research tool. All database writes target fresh disposable DuckDB files under an operator-selected temporary scratch directory. Production `research.duckdb` remains prohibited.
+
+#### Source selection and two-stage authorization
+
+The real-source profile must first produce a read-only source manifest from the SQLite catalogue, filtering exact `LIVE`, `HFMarketsKE-Live2` and safe `ticks_XAUUSD_*.csv` paths. Each source path is resolved through the current catalogue snapshot adapter, which reads SQLite with query-only access, closes the catalogue transaction, then verifies the immutable archive objects. The active collector and MT5 Common Files are outside the tool's dependency graph.
+
+The dry-run manifest binds every sorted path to run ID, relative path, current head observation/object ID, decompressed SHA-256 and size, complete/observed record count, header fingerprint and line-terminator state. Its canonical digest is printed. Real profiling requires an explicit scope opt-in and the same expected manifest digest; a changed or unverified source set fails closed. The historical 14-object / 285,797-record audit is a comparison point only. Current values are discovered, reverified and reported, never hardcoded.
+
+Synthetic fixture profiling must run first. It exercises the profiler and the same writer callback with disposable gzip fixtures and databases, but synthetic rows are never market data or coverage. Real data is profiled only after the operator has reviewed the source manifest. Three real repetitions each use a fresh database and temporary directory, with deterministic path order and no reuse between runs.
+
+#### Writer instrumentation contract
+
+Add an optional, default-disabled stats collector to `write_tick_archive_facts()`; no stats object means the normal writer behavior and result contract are unchanged. Stats are in-memory diagnostics only and are not persisted into source facts or admission tables. Use monotonic nanosecond timers.
+
+The per-source stats object should expose:
+- compressed archive size from the safely opened file descriptor;
+- decompressed byte count and full logical observed/complete record counts from the existing hashing stream;
+- writer streaming elapsed nanoseconds, covering decompression, strict logical CSV parsing, exact conversion, full/prefix hashing and in-loop Appender calls;
+- quality Appender flush count, rows and maximum rows per batch, plus total flush elapsed nanoseconds;
+- fact Appender flush count, rows and maximum rows per batch, plus total flush elapsed nanoseconds;
+- persisted quality/fact range verification elapsed nanoseconds and verified ACCEPTED, DEGRADED, REJECTED and fact counts.
+
+The two Appender timers are nested within the streaming elapsed timer, not independent additive phases. Do not claim parser-only or decompressor-only time from the current fused stream. The instrumentation must not alter batch boundaries, object-read order, transaction scope, quality classification, exact values or rollback behavior. It is opt-in so existing callers/tests can exercise the unchanged default path.
+
+The profiler wrapper separately measures:
+- `build_path_snapshot()` archive/catalogue preflight per path;
+- full `apply_snapshot()` call/transaction through successful return after COMMIT;
+- connection/schema setup, explicit CHECKPOINT, close, subprocess restart/reopen/verify, external sequential read-only handoff, export/import, independent rebuild and exact comparison.
+The transaction timer includes the callback and COMMIT. It is not a COMMIT-only timer. Capture file sizes before checkpoint, after checkpoint and after close to distinguish database growth from WAL bytes and transient scratch/spill.
+
+#### Host and repeat controls
+
+- DuckDB client pinned to `2.0.0`; two worker threads; DuckDB `memory_limit='4GB'`; Appender maximum remains 4,096 occurrences.
+- Enforce an 8 GiB Linux process peak-RSS abort ceiling. This is a resource guard with 16 GiB host headroom, not a product SLA or a claim about total system memory.
+- Use the verified local ext4 home filesystem; report filesystem and mount. Do not use a network filesystem or the NTFS-backed workspace for this acceptance run.
+- Use one writer process per database and the existing lock-before-connect helper. Keep external read-only work in a separate process only after writer close; no concurrent external reader/writer claim.
+- Run three deterministic repetitions against distinct fresh database paths. Do not clear the kernel page cache; report run order and state that later repetitions may be warm-cache measurements.
+- All databases, WALs, sidecars, spills, gzip fixtures, export trees and import/rebuild databases must live under temporary directories and be removed on success and failure. Results go to stdout only.
+
+#### Storage, restart and restore/rebuild proof
+
+After each path commit, capture database and WAL bytes. Run explicit CHECKPOINT, record both sizes again, close the owner process, and measure a fresh process's startup + lock + open + schema/state validation + close time. Then test a separate read-only process after writer exit; close it before reacquiring write ownership in another process.
+
+For each full data set, export with DuckDB 2.0.0 `EXPORT DATABASE ... (FORMAT parquet)`, import into a new empty database, and independently rebuild a second empty database from the frozen source manifest through the same canonical source snapshot and transaction path. Compare exact ordered fact/quality data and all stable source lineage, epoch, control, checkpoint and admission-event semantics. Decimal values are compared exactly. Any volatile timestamp/surrogate identifier exception is explicitly field-listed; no other field may be omitted. Verify imported table schema and constraints with negative probes. Record export/import/rebuild/equivalence time independently.
+
+#### Acceptance and known limits
+
+The first P1 run establishes the typed writer's operational baseline; it does not inherit thresholds from the older 183,273-row parser experiment. No numerical throughput SLO is set until observed collection cadence, maximum acceptable backlog and recovery window are specified. Once those are documented, freeze a throughput/catch-up threshold before a separate confirmatory run.
+
+P1 passes only if three fresh DB repetitions preserve exact source/ordinal and fact/quality accounting, satisfy the RSS guard, close/reopen cleanly, support sequential read-only handoff, clean every temporary artifact and pass both export/import and independent rebuild equivalence. A source-set or object verification failure aborts the whole profile.
+
+Official behavior references: [DuckDB 2.0 Python Appender](https://duckdb.org/docs/2.0/clients/python/appender), [DuckDB concurrency](https://duckdb.org/docs/current/connect/concurrency), [DuckDB 2.0 CHECKPOINT](https://duckdb.org/docs/2.0/sql/statements/checkpoint), and [DuckDB 2.0 EXPORT/IMPORT](https://duckdb.org/docs/2.0/sql/statements/export). Appender flushes participate in the caller's explicit transaction; they do not commit it. DuckDB's supported process model is one read-write process or multiple read-only processes with no writer active.
