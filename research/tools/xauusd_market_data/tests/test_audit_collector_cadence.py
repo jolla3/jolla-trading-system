@@ -76,8 +76,9 @@ def manifest_bytes(status: str = "STOPPED", poll_count: int = 2) -> bytes:
         ("initial_tick_lookback_minutes", "15"),
         ("run_status", "STARTING"),
         ("run_status", "RUNNING"),
-        ("run_status", status),
     ]
+    if status == "STOPPED":
+        fields.append(("run_status", "STOPPED"))
     if status == "STOPPED":
         fields.extend([
             ("poll_count", str(poll_count)),
