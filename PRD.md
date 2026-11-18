@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained. The current HFM LIVE / HFMarketsKE-Live2 / XAUUSD research milestone is recorded in §17.20. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were backfilled from verified immutable archives and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed all 257 research tests (12 modules, 24.637 seconds), and the exact closed eight-file HFM LIVE fixture passed a read-only hash/record audit (183,273 source rows; 183,272 eligible benchmark-prefix rows). The strict Python logical-CSV reader and pinned fixture are accepted. The DuckDB 2.0.0 scratch-runner experiment rejected native CSV ordinality as source identity because blank records are skipped and serial parsing does not consistently reject unterminated quotes; DuckDB also accepted a corrupted gzip CRC trailer. Scratch-runner cost figures are not pinned-host acceptance. The pinned-host cost benchmark, typed source-family adapters, normalized DuckDB facts and descriptive toolkit remain unfinished. The broader portfolio-aware AI trading product and its separate authorization stages remain the destination.
+**Status:** Long-term product destination retained. The current HFM LIVE / HFMarketsKE-Live2 / XAUUSD research milestone is recorded in §17.20–§17.21. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were backfilled from verified immutable archives and independently recomputed. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed all 264 research tests in 20.931 seconds with DuckDB 2.0.0. The exact closed eight-file HFM LIVE fixture remains accepted at 183,273 source rows and 183,272 eligible benchmark-prefix rows. The DuckDB native CSV ordinality path is NO-GO: blank records shift identity, serial malformed-quote handling is inconsistent, and the native reader accepted a corrupted gzip CRC. The canonical strict Python logical-CSV reader remains the source-identity authority, with full-stream gzip EOF/CRC, decompressed-size and SHA-256 verification required separately. The pinned-host synthetic cost medians and limitations are recorded in §17.21. Strict Python parsing plus bounded DuckDB Appender is the correctness-first candidate, but production-normalizer throughput is not yet accepted. Typed source-family adapters, the transactional tick fact writer, normalized DuckDB facts and the descriptive toolkit remain unfinished. The broader portfolio-aware AI trading product and its separate authorization stages remain the destination.
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -1803,9 +1803,9 @@ The main risks are (a) silently mixing instrument or environment identities, (b)
 
 Avoid overengineering a distributed pipeline. The current target is a local-first pipeline on the existing host: streaming/iterative reads, bounded batches, immutable compressed archives, one serialized DuckDB writer, explicit transactions and measured memory/thread limits. Do not add a server, Kafka, permanent Parquet mirror or multi-writer architecture without measured evidence that the local design cannot meet the workload.
 
-After the document review, work in parallel on two bounded tracks: (1) isolated engineering data/tool development and the historical quality engine; (2) the HFM LIVE logical-record/DuckDB gzip-ordinality and source-admission gates. The analysis functions should be designed around typed, provenance-bearing observations and can be exercised using the separate engineering dataset and synthetic fixtures. Do not wait for the entire normalized LIVE loader to exist before developing pure analytical calculations; equally, do not label those test outputs as LIVE research.
+After the document review, continue two bounded tracks: (1) isolated engineering-data/tool development and the historical quality engine; (2) the HFM LIVE source-admission and normalized-fact path. Analytical calculations should use typed, provenance-bearing observations and may be exercised against the separate engineering dataset and synthetic fixtures. Do not wait for the normalized LIVE loader before developing pure calculations, but never label engineering-fixture outputs as LIVE research.
 
-**Next implementation gate for this branch:** complete the pinned DuckDB 2.0.0 gzip/ordinality parity-and-cost experiment using disposable fixtures and the strict Python logical-CSV reader as the reference. Prove one-based logical data-record identity after the header across BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants. Measure full gzip parse/filter cost against only safe alternatives; do not assume ordinal filtering avoids decompression. Record a go/no-go decision before writing the normalized fact loader. Independent analysis calculations may be developed in a separate engineering lane, but they must not bypass the HFM LIVE admission boundary or be presented as LIVE findings.
+**The DuckDB 2.0.0 gzip/ordinality gate is complete; see §17.21.** Native `read_csv ... WITH ORDINALITY` is rejected as source identity, and the host synthetic benchmark has quantified the cost of the strict Python parser plus bounded Appender candidate. The next gate is a docs-first, challenged design for a narrow tick-only transactional fact writer against the existing source-admission state machine. Define its typed schema, occurrence identity, bounded parser-to-Appender flow, source-path checkpoints, archive-integrity preconditions, transaction contents, rollback/recovery behaviour and acceptance tests before implementation. Pure analytical calculations may continue separately, without bypassing HFM LIVE admission.
 
 
 ## 17.21 DuckDB gzip/ordinality experiment: native parser NO-GO (2026-11-18)
@@ -1834,7 +1834,7 @@ Result: ORDINALITY_CASES=24, ORDINALITY_NO_GO_CASES=3, DUCKDB_ORDINALITY_PARITY=
 
 A disposable gzip fixture had one CRC32 trailer byte changed. Python's gzip reader rejected it when read through EOF. DuckDB 2.0.0's native CSV read returned rows without rejecting the corrupted trailer. Therefore DuckDB's native gzip CSV reader must not replace the existing immutable archive verifier. Full-stream decompression, CRC, decompressed-size and SHA-256 verification remain mandatory before source admission.
 
-### Provisional scratch-runner cost comparison
+### Historical scratch-runner cost comparison
 
 A synthetic 25-column gzip fixture with 183,273 data records and an accepted prefix of 164,945 records was run three times in the scratch runner. The 18,328-row suffix comparisons produced these medians:
 
@@ -1845,22 +1845,42 @@ A synthetic 25-column gzip fixture with 183,273 data records and an accepted pre
 | DuckDB native ordinal filter plus suffix table/checkpoint | 0.261583 |
 | Canonical Python strict parser plus bounded DuckDB Appender/store | 1.653053 |
 
-The filtered scan was 0.837 of the full-scan time despite returning only 10% of records. This is consistent with the gzip source still needing to be decompressed and parsed from its beginning; it is not proof of a physical implementation detail. The synthetic file was highly compressible and ran on different hardware. These times are only a harness sanity check, not the performance decision for Jolla's host or a throughput estimate for real LIVE files.
+The filtered scan was 0.837 of the full-scan time despite returning only 10% of records. These are historical scratch-runner measurements on different hardware and are superseded for host-cost discussion by the pinned-host results below. They remain a harness sanity check, not a production throughput estimate.
 
-Both native SQL and the Python Appender path wrote matching suffix counts and source-record numbers in the SQL smoke check. The host must still run the exact 183,273-row benchmark before choosing an optimization strategy.
+The initial SQL smoke check found matching suffix counts and source-record numbers for the two disposable storage paths. That did not override the semantic NO-GO findings.
+
+### Pinned-host acceptance and cost results (2026-11-18)
+
+The operator ran the experiment on the pinned research host at exact branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9` with DuckDB `2.0.0`:
+
+- Complete research suite: **264 tests passed** in **20.931 seconds**, exit status 0.
+- Ordinality matrix: **24 cases**, **3 documented NO-GO cases**, exit status 3 as expected. Blank logical records were skipped in serial and parallel modes; unterminated-quote handling failed closed only in parallel mode.
+- CRC probe: Python gzip rejected the corrupted trailer; DuckDB native CSV read did not.
+- Three-repeat synthetic benchmark: exit status 0; 183,273 rows, 164,945-row prefix, 18,328-row suffix, 25 columns and 1,083,634 compressed bytes.
+
+| Path | Pinned-host median |
+|---|---:|
+| DuckDB native full scan | 0.327590 s |
+| DuckDB native ordinal-filter scan | 0.303520 s |
+| DuckDB native ordinal-filter plus suffix store | 0.652322 s |
+| Strict Python parser plus bounded DuckDB Appender/store | 3.592350 s |
+
+The native filter/full-scan ratio was `0.927`, only about a 7.3% scan-time reduction despite retaining about 10% of rows. The strict Python plus Appender path took about 5.5 times as long as the native filtered-store path on this synthetic fixture. That is a real optimization target, but the native path is semantically invalid and cannot be treated as a valid faster alternative. No performance threshold has yet been established for the complete typed normalizer.
+
+This remains a synthetic 25-column parser-path comparison, not a measurement of the actual HFM LIVE gzip objects or the production normalizer. The experiment used disposable fixtures and temporary databases; it did not read or modify the real HFM LIVE archive, SQLite catalogue, active collector or production `research.duckdb`.
 
 ### Interim architecture decision
 
 1. Do not use DuckDB native CSV ordinality as source occurrence identity. The observed blank-record omission makes ordinals diverge from the canonical parser, and parser strictness differed by parallel mode.
 2. Keep csv_records.py as the source of logical CSV identity. Preserve blank records and malformed rows as explicit outcomes. For valid rows, derive the header-inclusive source_record_number as data_record_ordinal + 1.
 3. Keep archive verification separate from parsing/loading. The archive verifier must read gzip through EOF and independently verify CRC, decompressed size and SHA-256 before any normalized facts are eligible.
-4. Use strict Python parsing plus bounded DuckDB Appender as the correctness-first candidate, not yet an accepted throughput choice. Run the same benchmark on the pinned host; optimize only after measuring. Do not split compressed CSV by physical newline and do not invent byte offsets from row ordinality.
+4. Use strict Python logical-record parsing to assign source identity, then pass verified valid rows to DuckDB through bounded Appender batches. The pinned-host synthetic benchmark measured this path at 3.592350 seconds for 183,273 rows. This establishes a cost baseline, not production throughput acceptance; optimize only while preserving the canonical parser and archive-integrity contract. Do not split compressed CSV by physical newline or invent byte offsets from row ordinality.
 5. This is not a rejection of DuckDB as the storage engine. DuckDB remains the selected target for typed facts, transactions, queries and reproducible derived datasets; only the native gzip CSV parser/ordinality shortcut is rejected as the source identity authority.
-6. No production database or tick fact writer is authorized by this interim result. The next gate is pinned-host test and cost acceptance, followed by a reviewed tick-only transactional fact writer.
+6. No production database or tick fact writer is authorized by this result. The parser decision and pinned-host synthetic cost measurement are complete. The next gate is a documented and adversarially reviewed tick-only transactional fact-writer design; implementation follows only after its schema, transaction, rollback, replay and recovery contracts are settled.
 
-### Pinned-host command sequence
+### Reproduction commands (pinned-host acceptance completed 2026-11-18)
 
-After pulling this branch on the pinned host, run the complete suite first. Run the parity command and the benchmark as separate commands because the expected NO-GO parity result exits with status 3:
+The following commands reproduce the already completed host acceptance. Run the parity command and benchmark as separate commands because the expected NO-GO parity result exits with status 3:
 
     REPO="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
     PY="$HOME/.venvs/jolla-xauusd-research/bin/python"

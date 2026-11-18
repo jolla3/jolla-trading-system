@@ -164,7 +164,7 @@ The final hardening implementation was published in commits c88f74bb6b5b61882113
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship and advances `source_path_heads` even for REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have `chunks.validation_status='valid'`. These fields preserve raw observations; neither is an admission authority.
 2. **The isolated DuckDB admission-state prototype is host-accepted at f136fa0: 25/25 focused admission tests and 142/142 full research tests passed. The SQLite snapshot adapter, streamed archive verifier and fact loader remain unimplemented.** `source_admission.py` evaluates bounded observation snapshots and persists epochs, checkpoints, quarantine and admission events in the supplied DuckDB connection. It does not read SQLite/archive files, parse CSV or load market facts. The SQLite snapshot adapter and production normalizer remain unimplemented. See `architecture.md` §16.8.8.
 3. **Snapshot archival is opt-in and coverage remains unproven.** `publish_snapshots.py` archives/registers JSON only when `--archive-root` is provided. A failure can leave published JSON without a catalogue row; orphan scanning does not infer/register snapshot identity.
-4. **Gzip suffix cost and record numbering remain open until the pinned experiment is run.** DuckDB 2.0.0 may parse/decompress a complete gzip file despite ordinal filtering. BOM, LF/CRLF, quoted fields, blank records and terminal-newline behavior must match the canonical logical-record contract or native CSV ingestion is not eligible.
+4. **Native DuckDB gzip CSV ordinality is now a documented NO-GO.** The pinned-host matrix proved that blank logical records are skipped in both reader modes and serial unterminated-quote handling is not reliably strict. Python gzip rejected the CRC-corrupted fixture while DuckDB native CSV read accepted it. Keep Python logical-record identity and full-stream gzip integrity verification mandatory. The strict Python plus bounded Appender path is the correctness-first candidate; its pinned-host synthetic median was 3.592350 seconds, so production-normalizer throughput still needs measurement and safe optimization.
 
 ### DuckDB 2.0.0 gzip / logical-ordinality experiment
 
@@ -191,7 +191,20 @@ The fixture matrix compares DuckDB gzip `read_csv ... WITH ORDINALITY` with the 
 
 The cost comparison creates a synthetic 25-column gzip fixture with the requested row count and measures (a) a native full scan, (b) native gzip parsing plus a `WITH ORDINALITY` suffix filter stored in a disposable DuckDB database, and (c) a full strict Python logical-record scan with only the verified suffix passed in bounded batches through the DuckDB Appender. The default fixture size matches the pinned audit's 183,273 source records; it is synthetic and is not a timing claim about the eight real LIVE files or the future typed normalizer. Each repetition uses disposable file-backed databases. All temporary source files, databases and spill files are removed automatically. No LIVE source, archive catalogue, active collector or production `research.duckdb` is read or modified.
 
-Treat any `NO_GO` fixture as a native-reader parity failure, not a test to work around with physical-line splitting. Native DuckDB parsing is eligible only if accepted rows and one-based logical data-record ordinals match the canonical reader and malformed structures fail closed. Otherwise retain strict Python parsing and feed verified bounded rows to DuckDB. The experiment's printed medians and parity result must be recorded in the dated milestone before implementing the normalized fact writer.
+Treat any `NO_GO` fixture as a native-reader parity failure, not a test to work around with physical-line splitting. Native DuckDB parsing is not eligible for source identity under the observed DuckDB 2.0.0 behavior. Retain strict Python logical-record parsing and feed verified bounded rows to DuckDB. The gzip verifier must independently read through EOF and validate CRC, decompressed size and SHA-256 before source admission.
+
+**Pinned-host acceptance (2026-11-18, branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`):** DuckDB `2.0.0`; complete research suite **264/264 passed** in **20.931 seconds**; ordinality matrix **24 cases / 3 NO-GO cases** (expected exit 3); synthetic three-repeat benchmark exit 0.
+
+| Synthetic parser path | Median |
+|---|---:|
+| DuckDB native full gzip scan | 0.327590 s |
+| DuckDB native ordinal-filter scan | 0.303520 s |
+| DuckDB native ordinal-filter plus suffix store | 0.652322 s |
+| Strict Python parser plus bounded DuckDB Appender/store | 3.592350 s |
+
+Fixture: 183,273 rows, 164,945-row prefix, 18,328 suffix rows, 25 columns and 1,083,634 compressed bytes. The filter/full-scan ratio was 0.927. The native path is invalid for source identity/integrity, so its faster store timing is not an eligible alternative. The Python path's timing is a synthetic cost baseline, not production-normalizer throughput or a measurement of the real HFM LIVE gzip objects. The experiment used disposable fixtures and temporary databases; no live archive, SQLite catalogue, active collector or production `research.duckdb` was touched.
+
+The next step is to design and adversarially review the narrow tick-only transactional fact writer before implementation. Preserve bounded batches and one DuckDB transaction for facts, quality occurrences, admission events and accepted checkpoints.
 
 ### Isolated admission-state prototype (not connected to ingestion)
 

@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Section 20. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed 257/257 research tests across 12 modules in 24.637 seconds. The exact closed eight-file HFM LIVE fixture passed a read-only audit: all hashes matched, with 183,273 source rows and 183,272 eligible benchmark rows. Strict Python logical-record parsing and the pinned fixture are accepted. The DuckDB 2.0.0 experiment rejects native CSV ordinality as source identity because blank records shift subsequent ordinals and serial malformed-quote handling is inconsistent; a corrupted gzip CRC was also accepted. Pinned-host cost measurements, typed source-family adapters and normalized facts remain pending. Future Qwen shadow evaluation and execution authorization remain separately gated.
+**Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Sections 20–21. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. The exact closed eight-file HFM LIVE fixture passed a read-only audit with 183,273 source rows and 183,272 eligible benchmark rows. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed 264/264 research tests in 20.931 seconds using DuckDB 2.0.0. Native DuckDB CSV ordinality is NO-GO as source identity; Python strict logical-record parsing remains authoritative, and full gzip EOF/CRC, decompressed-size and SHA-256 verification remain mandatory. Pinned-host synthetic cost results are recorded in Section 21. The tick fact writer and normalized facts remain unfinished. Future Qwen shadow evaluation and execution authorization remain separately gated.
 **Version:** 0.9  
 **Last updated:** 2026-11-18  
 **Full design:** architecture.md  
@@ -394,9 +394,9 @@ The raw archive preserves the STOPPED-run CopyTicks error 4403 interval and the 
 
 ### Next gate
 
-The canonical strict Python logical-CSV reader and exact pinned eight-file source fixture audit are accepted. The remaining gate is to prove DuckDB 2.0.0 native gzip `read_csv ... WITH ORDINALITY` parity with canonical one-based logical data-record ordinals across BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants, then measure gzip/ordinality cost using disposable fixtures. Do not create production `research.duckdb` for this experiment.
+The canonical strict Python logical-CSV reader, exact pinned eight-file fixture audit and DuckDB 2.0.0 parser experiment are complete. Native `read_csv ... WITH ORDINALITY` is NO-GO as source identity. The pinned-host synthetic comparison measured the strict Python parser plus bounded Appender path at 3.592350 seconds for 183,273 rows; this is a baseline, not production-normalizer throughput acceptance. Full gzip integrity verification remains a separate admission prerequisite.
 
-After that, complete typed source-family adapters and integrate them with the DuckDB admission/checkpoint state machine through one transactional fact-writer callback. Only after append/reversion/quarantine/crash-recovery and multi-run tests pass should production normalized-store creation be considered.
+The remaining gate is a docs-first design and adversarial review of the narrow tick-only transactional fact writer. Define typed tick conversions, `(source_epoch_id, source_record_number)` identity, accepted-prefix checkpoints, verified archive input, bounded Appender batches, atomic facts/quality/admission/checkpoint commits, rollback and restart/replay semantics. Only after that design is challenged and settled should implementation begin against disposable databases. Production `research.duckdb` remains blocked until the writer passes append/reversion/quarantine/crash-recovery and multi-run tests.
 
 ### Explicitly not complete
 
@@ -452,11 +452,11 @@ Four weeks is a review horizon, not an automatic sufficiency threshold. Tool dev
 
 ### Immediate next work
 
-1. **Current branch gate:** complete the DuckDB 2.0.0 gzip/ordinality parity-and-cost experiment against the accepted strict Python logical-CSV reader, using disposable fixtures only. Cover BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants.
-2. Decide from measured results whether native DuckDB parsing is safe or whether strict Python parsing must feed verified bounded rows to DuckDB. Record the evidence and do not split gzip CSV on physical newlines.
-3. After that decision, build the narrow tick-only transactional fact writer and prove idempotent replay, append, prefix-change/reversion quarantine, crash recovery and multi-run behaviour before creating any production database.
-4. Continue the separate Gold247 engineering audit and pure tick-frequency/spread calculations without mixing that dataset into HFM LIVE.
-5. Add the remaining typed source-family adapters and only later consider LIVE reports from admitted HFM LIVE XAUUSD facts.
+1. **Completed:** pinned-host DuckDB 2.0.0 ordinality matrix and synthetic cost benchmark. Native ordinality is NO-GO; strict Python record identity and separate full-stream gzip verification remain mandatory. See Section 21.
+2. **Next, design before code:** specify and challenge the tick-only transactional fact writer. Freeze its typed schema/conversions, occurrence identity, accepted-prefix checkpoint rules, verified archive input, bounded Appender interface, transaction boundary and restart/replay behavior.
+3. Stress the design against malformed/incomplete records, blank-record identity, duplicate sightings, prefix mismatch, A→B→A reversion, failed Appender batches, DuckDB transaction invalidation, process interruption before/after commit, restart and multi-run isolation. Quantify memory/batch bounds and decide whether the synthetic 3.592350-second strict-parser baseline needs safe optimization.
+4. Implement only after the design review, initially against disposable databases. Do not create production `research.duckdb` until append, quarantine/reconciliation, crash recovery and multi-run tests pass.
+5. Continue Gold247 analysis only in its separate engineering namespace; do not mix it with HFM LIVE or present it as standard-XAUUSD research.
 
 ### Operational boundaries
 
@@ -465,12 +465,14 @@ Do not patch/restart/reconfigure the functioning v1.05 collector for opportunist
 
 ## 21. DuckDB 2.0.0 parser experiment result (2026-11-18)
 
-- **Native gzip CSV ordinality: NO-GO as source identity.** The scratch-runner 24-case matrix found blank logical records are skipped in both serial and parallel mode, shifting subsequent ordinals. An unterminated quote was silently treated as an empty result in serial mode but rejected in parallel mode.
-- **Gzip integrity:** Python gzip rejected a deliberately damaged CRC trailer; DuckDB native CSV read accepted it. The existing full-stream archive verifier remains mandatory.
-- **Good cases:** BOM, LF/CRLF, quoted commas, quoted multiline records, empty fields and terminal-newline variants matched. Short and over-wide rows were rejected in both modes.
-- **Safe candidate:** canonical strict Python parser assigns source ordinals, then verified rows flow into DuckDB through bounded Appender batches. Pinned-host throughput still must be measured.
-- **Provisional cost only:** scratch-runner medians for 183,273 synthetic 25-column rows: native full scan 0.131610 s; filtered scan 0.110109 s; filtered store 0.261583 s; Python strict parser+Appender store 1.653053 s. Filter/full scan ratio 0.837. These are not the pinned laptop timings.
-- **Next:** pull branch; run the complete research suite, the parity self-test (exit 3 is the expected recorded NO-GO), and the three-repeat benchmark. No production DB or collector changes.
+- **Native gzip CSV ordinality: NO-GO as source identity.** In the pinned-host 24-case matrix, blank logical records were skipped in both serial and parallel modes, shifting later ordinals. An unterminated quote was silently accepted as an empty result in serial mode but rejected in parallel mode.
+- **Gzip integrity:** Python gzip rejected a deliberately damaged CRC trailer; DuckDB native CSV read accepted it. Full-stream EOF/CRC, decompressed-size and SHA-256 verification remain mandatory.
+- **Good cases:** BOM, LF/CRLF, quoted delimiters, quoted multiline records, empty fields and terminal-newline variants matched. Short and over-wide records were rejected in both modes.
+- **Pinned-host test result:** 264/264 complete research tests passed in 20.931 seconds with DuckDB 2.0.0. The matrix completed 24 cases with 3 expected NO-GO cases (exit status 3).
+- **Pinned-host synthetic medians:** native full scan 0.327590 s; native ordinal-filter scan 0.303520 s; native filtered-store path 0.652322 s; strict Python parser plus bounded Appender/store 3.592350 s. The filter/full ratio was 0.927. The strict path is about 5.5× slower than the native filtered-store path in this synthetic comparison, but the native path is invalid for source identity and cannot be selected.
+- **Scope:** 183,273 synthetic rows, 164,945-row prefix, 18,328 suffix rows, 25 columns, 1,083,634 compressed bytes, three repetitions. This is not a benchmark of actual HFM LIVE archives or the complete typed normalizer.
+- **Decision:** canonical strict Python parsing remains the source-identity authority; bounded DuckDB Appender is the correctness-first writer candidate. Its measured cost is a baseline requiring review, not production throughput acceptance. DuckDB remains the selected analytical store.
+- **Next:** design and adversarially review the narrow tick-only transactional fact writer before implementation. No production DB, collector/runtime change, LIVE report, Qwen authority/training or broker execution is authorized.
 
-The harness and commands are documented in research/tools/README.md. The long-term AI trader destination, separate Gold247 engineering lane and HFM LIVE-only baseline remain unchanged.
+The harness and reproduction commands are documented in research/tools/README.md. The long-term AI trader destination, separate Gold247 engineering lane and HFM LIVE-only baseline remain unchanged.
 

@@ -1,6 +1,6 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
-**Status:** Research-only design and implementation record; no broker execution capability. The current pinned-host parser and fixture milestone is recorded in §11.19. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. The complete 257-test research suite and exact eight-file source fixture audit passed on 2026-11-18. DuckDB 2.0.0 native gzip/ordinality is NO-GO as the authoritative source-record parser. The exact scratch-runner matrix and CRC result are recorded in §11.20; the performance comparison must still be repeated on the pinned host. Complete source-family adapters and the normalized fact writer remain open.
+**Status:** Research-only design and implementation record; no broker execution capability. The current HFM LIVE parser, archive and pinned-host experiment milestones are recorded in §§11.19–11.20. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, DuckDB 2.0.0 and the complete 264-test research suite passed on the pinned host. Native gzip CSV ordinality is NO-GO as source identity; strict Python logical-record parsing and separate full-stream gzip integrity verification remain mandatory. Pinned-host synthetic parser-path costs are recorded in §11.20; the complete typed normalizer and production fact writer remain unimplemented.
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
 **Date:** 2026-11-18
@@ -1496,7 +1496,7 @@ The long-term AI-trader destination remains intact. This milestone builds trustw
 
 Added research/tools/xauusd_market_data/duckdb_csv_ordinality.py and focused regression coverage in tests/test_duckdb_csv_ordinality.py. The harness compares the pinned DuckDB 2.0.0 native gzip CSV reader with the canonical csv_records.read_csv_records parser, using explicit VARCHAR columns, explicit empty-field handling, and both serial and parallel CSV modes.
 
-The exact harness was exercised on an isolated scratch runner running DuckDB 2.0.0. Its seven focused tests passed there. This did not run the full 257-test research suite on the user's pinned host. The real HFM LIVE fixture, SQLite catalogue, active MT5 collector and production research.duckdb were not accessed or modified.
+The harness was first exercised on an isolated scratch runner; those seven focused test passes were preliminary and did not establish pinned-host acceptance. The operator then ran the exact branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9` on the pinned research host with DuckDB `2.0.0`. The full research suite passed **264/264 tests in 20.931 seconds**. The real HFM LIVE archive, SQLite catalogue, active MT5 collector and production `research.duckdb` were not read or modified by the experiment.
 
 #### Semantic matrix
 
@@ -1512,7 +1512,7 @@ The harness summary was ORDINALITY_CASES=24, ORDINALITY_NO_GO_CASES=3, DUCKDB_OR
 
 A disposable gzip file had a CRC32 trailer byte deliberately changed. Python gzip rejected it when consumed through EOF. DuckDB 2.0.0 native CSV read returned rows without rejecting the damaged CRC. Full gzip EOF/CRC, decompressed-size and SHA-256 verification must therefore remain mandatory before admission; the CSV reader is not an archive verifier.
 
-#### Provisional cost numbers
+#### Historical scratch-runner cost numbers
 
 A synthetic 25-column gzip fixture with 183,273 data rows and 164,945 prefix rows was processed three times in the scratch runner. Medians:
 - Native full gzip scan: 0.131610 s.
@@ -1521,13 +1521,28 @@ A synthetic 25-column gzip fixture with 183,273 data rows and 164,945 prefix row
 - Strict Python parse plus bounded DuckDB Appender and store: 1.653053 s.
 - Native filtered-scan/full-scan ratio: 0.837, even though only 10% of rows were retained.
 
-The generated gzip was highly compressible and the runner hardware was not the pinned host. Do not treat these values as laptop throughput or production ingestion estimates. They only confirm that the harness works and that an ordinal filter does not provide evidence of suffix-only compressed I/O. The pinned-host cost run remains mandatory.
+The generated gzip was highly compressible and the runner hardware was not the pinned host. These values remain only as historical scratch-runner evidence and are superseded for host-cost discussion by the pinned result below.
+
+#### Pinned-host validation and cost numbers
+
+The pinned-host ordinality matrix reported 24 cases and 3 NO-GO cases; the self-test exited with status 3 as designed. Blank logical records were skipped in serial and parallel modes, and an unterminated quoted record was silently accepted in serial mode but rejected in parallel mode. Python gzip rejected a corrupted CRC trailer that DuckDB's native CSV reader accepted.
+
+The three-repeat synthetic benchmark used 183,273 rows, a 164,945-row prefix, an 18,328-row suffix, 25 columns and 1,083,634 compressed bytes. It exited 0 and returned these medians:
+
+| Path | Median |
+|---|---:|
+| DuckDB native full scan | 0.327590 s |
+| DuckDB native ordinal-filter scan | 0.303520 s |
+| DuckDB native ordinal-filter plus suffix store | 0.652322 s |
+| Strict Python logical parser plus bounded DuckDB Appender/store | 3.592350 s |
+
+The native filter/full-scan ratio was 0.927, only about 7.3% less scan time. The strict Python path was about 5.5× slower than the native filtered-store path on this fixture, but the native path is invalid for identity/integrity and is not an eligible alternative. The result establishes a concrete synthetic cost baseline; it does not qualify production-normalizer throughput or prove how the path performs against the actual eight LIVE gzip objects.
 
 #### Decision and next steps
 
-Native DuckDB gzip CSV parsing is not accepted as the authority for source-record ordinal or malformed-input acceptance. Use the canonical strict Python reader for logical source identities and keep archive integrity verification separate. Python parsing plus bounded DuckDB Appender is the correctness-first candidate, subject to the pinned-host performance result. DuckDB remains the chosen normalized analytical store; this is not a database-engine reversal.
+Native DuckDB gzip CSV parsing is rejected as the authority for source-record ordinal or malformed-input acceptance. The canonical strict Python reader remains responsible for logical source identity. Full gzip EOF/CRC, decompressed-size and SHA-256 verification remain separate mandatory admission checks. Python parsing plus bounded DuckDB Appender is the correctness-first writer candidate; its 3.592350-second synthetic median is a baseline, not production throughput acceptance. DuckDB remains the chosen normalized analytical store.
 
-After pulling the branch, the pinned-host acceptance sequence is the complete research suite, the parity matrix, then the cost benchmark. The parity command intentionally exits 3 while the three known native-reader no-go cases reproduce. Run it separately from the benchmark. The exact commands and temporary-file scope are in research/tools/README.md.
+Pinned-host acceptance is complete: 264/264 research tests passed, the 24-case matrix reproduced the 3 documented NO-GO cases (expected exit 3), and the synthetic cost benchmark passed (exit 0). Reproduction commands and temporary-file scope are in research/tools/README.md.
 
-No production normalized store or tick fact writer is implemented by this experiment. No active collector/runtime change, LIVE descriptive report, Qwen shadow authority, model training or broker execution is authorized.
+The next gate is a documented, adversarially reviewed tick-only transactional fact-writer design. It must settle schema/types, source-occurrence identity, accepted-prefix/checkpoint semantics, bounded Appender batches, transaction contents, rollback, idempotent replay, reversion/quarantine and crash recovery before implementation. No production normalized store or fact writer is implemented by this experiment. No active collector/runtime change, LIVE descriptive report, Qwen shadow authority, model training or broker execution is authorized.
 
