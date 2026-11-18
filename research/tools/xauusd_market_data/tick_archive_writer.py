@@ -315,20 +315,22 @@ def write_tick_archive_facts(
                                 "streamed tick header fingerprint differs from verified descriptor"
                             )
 
-                        with db.appender("tick_occurrence_quality") as quality_appender:
-                            with db.appender("tick_facts") as fact_appender:
+                        def flush_batch() -> None:
+                            # Do not keep two Appenders active on one connection.
+                            # Each Appender is scoped to one table; sequential
+                            # open/flush/close preserves the caller's transaction.
+                            if occurrence_rows:
+                                with db.appender("tick_occurrence_quality") as quality_appender:
+                                    quality_appender.append_rows(occurrence_rows)
+                                    quality_appender.flush()
+                            if fact_rows:
+                                with db.appender("tick_facts") as fact_appender:
+                                    fact_appender.append_rows(fact_rows)
+                                    fact_appender.flush()
+                            occurrence_rows.clear()
+                            fact_rows.clear()
 
-                                def flush_batch() -> None:
-                                    if occurrence_rows:
-                                        quality_appender.append_rows(occurrence_rows)
-                                        quality_appender.flush()
-                                    if fact_rows:
-                                        fact_appender.append_rows(fact_rows)
-                                        fact_appender.flush()
-                                    occurrence_rows.clear()
-                                    fact_rows.clear()
-
-                                row_iterator = iter(records)
+                        row_iterator = iter(records)
                                 while True:
                                     try:
                                         row = next(row_iterator)
