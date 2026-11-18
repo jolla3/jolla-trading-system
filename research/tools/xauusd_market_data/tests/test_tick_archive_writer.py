@@ -347,6 +347,106 @@ class TickArchiveWriterTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tick_occurrence_quality").fetchone()[0], 5)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tick_facts").fetchone()[0], 5)
 
+    def test_optional_write_stats_match_batches_and_preserve_persisted_rows(self) -> None:
+        rows = [valid_row(tick_sequence=index + 1) for index in range(5)]
+        raw = self.csv_bytes(rows)
+        source = self.archive_object(raw, complete_records=5, observed_records=5)
+        snapshot = self.path_snapshot(
+            source,
+            observation_id=1,
+            observation_count=1,
+            relationship="FIRST_SEEN",
+            previous_sha256=None,
+        )
+
+        stats = writer.TickArchiveWriteStats()
+        callback = lambda db, context: writer.write_tick_archive_facts(
+            db,
+            context,
+            batch_size=2,
+            stats=stats,
+        )
+        self.apply_baseline(source, snapshot, callback=callback)
+
+        self.assertEqual(stats.compressed_bytes, (self.archive_root / source.archive_relative_path).stat().st_size)
+        self.assertEqual(stats.decompressed_bytes, len(raw))
+        self.assertEqual(stats.observed_records, 5)
+        self.assertEqual(stats.complete_records, 5)
+        self.assertEqual(stats.appended_occurrences, 5)
+        self.assertEqual(stats.quality_appender_batch_rows, [2, 2, 1])
+        self.assertEqual(stats.fact_appender_batch_rows, [2, 2, 1])
+        self.assertEqual(stats.quality_rows_appended, 5)
+        self.assertEqual(stats.fact_rows_appended, 5)
+        self.assertEqual(stats.max_quality_batch_rows, 2)
+        self.assertEqual(stats.max_fact_batch_rows, 2)
+        self.assertEqual(stats.persisted_occurrence_rows, 5)
+        self.assertEqual(stats.persisted_accepted_rows, 5)
+        self.assertEqual(stats.persisted_degraded_rows, 0)
+        self.assertEqual(stats.persisted_rejected_rows, 0)
+        self.assertEqual(stats.persisted_fact_rows, 5)
+        self.assertGreater(stats.stream_elapsed_ns, 0)
+        self.assertGreater(stats.quality_appender_flush_ns, 0)
+        self.assertGreater(stats.fact_appender_flush_ns, 0)
+        self.assertGreater(stats.persisted_range_verify_ns, 0)
+        self.assertGreaterEqual(
+            stats.stream_elapsed_ns,
+            stats.quality_appender_flush_ns + stats.fact_appender_flush_ns,
+        )
+
+        uninstrumented_path = self.root / "uninstrumented.duckdb"
+        uninstrumented_db = duckdb.connect(str(uninstrumented_path))
+        try:
+            initialize_state(uninstrumented_db)
+            initialize_tick_fact_schema(uninstrumented_db)
+            uninstrumented_result = apply_snapshot(
+                uninstrumented_db,
+                self.key,
+                snapshot,
+                exact_prefix_matches_checkpoint=None,
+                accepted_prefix_sha256=snapshot.head.sha256,
+                decision_id="baseline-1",
+                source_epoch_id="epoch-1",
+                verified_source=source,
+                write_facts=writer.write_tick_archive_facts,
+            )
+            self.assertEqual(uninstrumented_result.action, AdmissionAction.BASELINE)
+            self.assertEqual(
+                uninstrumented_db.execute(
+                    "SELECT * FROM tick_occurrence_quality ORDER BY source_epoch_id, data_record_ordinal"
+                ).fetchall(),
+                self.db.execute(
+                    "SELECT * FROM tick_occurrence_quality ORDER BY source_epoch_id, data_record_ordinal"
+                ).fetchall(),
+            )
+            self.assertEqual(
+                uninstrumented_db.execute(
+                    "SELECT * FROM tick_facts ORDER BY source_epoch_id, data_record_ordinal"
+                ).fetchall(),
+                self.db.execute(
+                    "SELECT * FROM tick_facts ORDER BY source_epoch_id, data_record_ordinal"
+                ).fetchall(),
+            )
+            self.assertEqual(
+                uninstrumented_db.execute(
+                    """
+                    SELECT source_epoch_id, source_object_id, source_sha256, original_size,
+                           record_count, header_fingerprint, prefix_sha256,
+                           accepted_observation_id, accepted_observation_count
+                    FROM source_path_checkpoints
+                    """
+                ).fetchall(),
+                self.db.execute(
+                    """
+                    SELECT source_epoch_id, source_object_id, source_sha256, original_size,
+                           record_count, header_fingerprint, prefix_sha256,
+                           accepted_observation_id, accepted_observation_count
+                    FROM source_path_checkpoints
+                    """
+                ).fetchall(),
+            )
+        finally:
+            uninstrumented_db.close()
+
     def test_append_skips_accepted_prefix_and_writes_only_new_ordinals(self) -> None:
         first_raw = self.csv_bytes([valid_row(tick_sequence=1)])
         first_source = self.archive_object(first_raw, complete_records=1, observed_records=1)

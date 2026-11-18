@@ -14,7 +14,9 @@ import hashlib
 import io
 import os
 import stat
+import time
 import zlib
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
@@ -35,6 +37,32 @@ EXPECTED_SERVER = "HFMarketsKE-Live2"
 EXPECTED_NAMESPACE = "hfm-mt5-ticks-v1"
 APPENDER_BATCH_SIZE = 4096
 HASH_BLOCK_SIZE = 1024 * 1024
+
+
+@dataclass
+class TickArchiveWriteStats:
+    """Opt-in in-memory timing and row accounting for one archive write."""
+
+    compressed_bytes: int = 0
+    decompressed_bytes: int = 0
+    observed_records: int = 0
+    complete_records: int = 0
+    appended_occurrences: int = 0
+    stream_elapsed_ns: int = 0
+    quality_appender_flush_ns: int = 0
+    quality_appender_batch_rows: list[int] = field(default_factory=list)
+    quality_rows_appended: int = 0
+    max_quality_batch_rows: int = 0
+    fact_appender_flush_ns: int = 0
+    fact_appender_batch_rows: list[int] = field(default_factory=list)
+    fact_rows_appended: int = 0
+    max_fact_batch_rows: int = 0
+    persisted_range_verify_ns: int = 0
+    persisted_occurrence_rows: int = 0
+    persisted_accepted_rows: int = 0
+    persisted_degraded_rows: int = 0
+    persisted_rejected_rows: int = 0
+    persisted_fact_rows: int = 0
 
 
 class TickArchiveWriteError(RuntimeError):
@@ -223,6 +251,7 @@ def write_tick_archive_facts(
     context: FactWriteContext,
     *,
     batch_size: int = APPENDER_BATCH_SIZE,
+    stats: TickArchiveWriteStats | None = None,
 ) -> FactWriteResult:
     """Stream one verified gzip object into quality/fact tables within caller txn.
 
@@ -237,6 +266,8 @@ def write_tick_archive_facts(
         or batch_size > APPENDER_BATCH_SIZE
     ):
         raise ValueError(f"batch_size must be between 1 and {APPENDER_BATCH_SIZE}")
+    if stats is not None and not isinstance(stats, TickArchiveWriteStats):
+        raise TypeError("stats must be a TickArchiveWriteStats instance or None")
 
     expected_run_id, archive_path = _validate_context_source(context)
     source = context.verified_source
@@ -267,6 +298,9 @@ def write_tick_archive_facts(
     incomplete_tail = False
     new_occurrence_count = 0
     sentinel = object()
+    opened_compressed_bytes: int | None = None
+    stream_started_ns: int | None = None
+    hashing_reader: _HashingRawReader | None = None
 
     try:
         with os.fdopen(file_descriptor, "rb", closefd=True) as raw_file:
@@ -285,6 +319,10 @@ def write_tick_archive_facts(
                 raise TickArchiveWriteError(
                     "archive object changed between safe path validation and open"
                 )
+
+            opened_compressed_bytes = opened_stat.st_size
+            if stats is not None:
+                stream_started_ns = time.perf_counter_ns()
 
             gzip_stream = gzip.GzipFile(fileobj=raw_file, mode="rb")
             hashing_reader = _HashingRawReader(
@@ -320,13 +358,39 @@ def write_tick_archive_facts(
                             # Each Appender is scoped to one table; sequential
                             # open/flush/close preserves the caller's transaction.
                             if occurrence_rows:
+                                batch_rows = len(occurrence_rows)
+                                flush_started_ns = (
+                                    time.perf_counter_ns() if stats is not None else 0
+                                )
                                 with db.appender("tick_occurrence_quality") as quality_appender:
                                     quality_appender.append_rows(occurrence_rows)
                                     quality_appender.flush()
+                                if stats is not None:
+                                    stats.quality_appender_flush_ns += (
+                                        time.perf_counter_ns() - flush_started_ns
+                                    )
+                                    stats.quality_appender_batch_rows.append(batch_rows)
+                                    stats.quality_rows_appended += batch_rows
+                                    stats.max_quality_batch_rows = max(
+                                        stats.max_quality_batch_rows, batch_rows
+                                    )
                             if fact_rows:
+                                batch_rows = len(fact_rows)
+                                flush_started_ns = (
+                                    time.perf_counter_ns() if stats is not None else 0
+                                )
                                 with db.appender("tick_facts") as fact_appender:
                                     fact_appender.append_rows(fact_rows)
                                     fact_appender.flush()
+                                if stats is not None:
+                                    stats.fact_appender_flush_ns += (
+                                        time.perf_counter_ns() - flush_started_ns
+                                    )
+                                    stats.fact_appender_batch_rows.append(batch_rows)
+                                    stats.fact_rows_appended += batch_rows
+                                    stats.max_fact_batch_rows = max(
+                                        stats.max_fact_batch_rows, batch_rows
+                                    )
                             occurrence_rows.clear()
                             fact_rows.clear()
 
@@ -503,6 +567,16 @@ def write_tick_archive_facts(
             else:
                 committed_start = committed_end = None
 
+            if stats is not None:
+                if stream_started_ns is None or hashing_reader is None:
+                    raise RuntimeError("writer metrics timing state was not initialized")
+                stats.stream_elapsed_ns += time.perf_counter_ns() - stream_started_ns
+                stats.compressed_bytes += opened_compressed_bytes or 0
+                stats.decompressed_bytes += hashing_reader.total_bytes
+                stats.observed_records += observed_records
+                stats.complete_records += complete_records
+                stats.appended_occurrences += new_occurrence_count
+
     except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
         raise TickArchiveWriteError(f"gzip integrity/CRC failure: {exc}") from exc
     except UnicodeError as exc:
@@ -510,11 +584,19 @@ def write_tick_archive_facts(
     except OSError as exc:
         raise TickArchiveWriteError(f"cannot read immutable tick archive: {exc}") from exc
 
+    verify_started_ns = time.perf_counter_ns() if stats is not None else 0
     occurrence_count, accepted_count, degraded_count, rejected_count = _verify_persisted_range(
         db,
         context,
     )
     fact_count = accepted_count + degraded_count
+    if stats is not None:
+        stats.persisted_range_verify_ns += time.perf_counter_ns() - verify_started_ns
+        stats.persisted_occurrence_rows += occurrence_count
+        stats.persisted_accepted_rows += accepted_count
+        stats.persisted_degraded_rows += degraded_count
+        stats.persisted_rejected_rows += rejected_count
+        stats.persisted_fact_rows += fact_count
     return FactWriteResult(
         source_epoch_id=context.source_epoch_id,
         source_object_id=source.source_object_id,
