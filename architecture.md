@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture
 
-**Status:** The long-term account-scoped AI trader architecture remains the target; implementation and authorization are staged behind research/data gates. The current HFM LIVE-only / HFMarketsKE-Live2 / XAUUSD foundation status is recorded in §§16.8.18–16.8.22. No other instrument/environment dataset is permitted in this workstream; synthetic fixtures are software tests only. The 271-object LIVE archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. On earlier baseline commit `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed the complete 264-test research suite in 20.931 seconds with DuckDB 2.0.0. The exact closed eight-file HFM LIVE fixture remains accepted at 183,273 source rows and 183,272 eligible benchmark rows. Native DuckDB CSV ordinality is NO-GO as source identity; the strict Python logical-CSV reader remains authoritative, and full gzip EOF/CRC, decompressed-size and SHA-256 verification remain mandatory. Pinned-host synthetic parser-path medians are recorded in §16.8.19; they quantify a performance concern without establishing production-normalizer throughput. The reviewed transactional tick-writer contract is recorded in §16.8.21. The typed XAUUSD v1 schema/converter, verified archive descriptor, transactional callback contract and streaming archive writer passed the complete 303-test research unit suite on the pinned host for implementation commit `c606e26fe18e15d6890719dc879581ca26e69372` (13.134 seconds, 2026-11-18). Persistent-process crash/restart, lost-commit-ack replay, writer-lock and P1 resource/performance acceptance remain open. No production normalized fact store has been created; the descriptive toolkit remains unfinished.
+**Status:** The long-term account-scoped AI trader architecture remains the target; implementation and authorization are staged behind research/data gates. The current HFM LIVE-only / HFMarketsKE-Live2 / XAUUSD foundation status is recorded in §§16.8.18–16.8.22. No other instrument/environment dataset is permitted in this workstream; synthetic fixtures are software tests only. The 271-object LIVE archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. On earlier baseline commit `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed the complete 264-test research suite in 20.931 seconds with DuckDB 2.0.0. The exact closed eight-file HFM LIVE fixture remains accepted at 183,273 source rows and 183,272 eligible benchmark rows. Native DuckDB CSV ordinality is NO-GO as source identity; the strict Python logical-CSV reader remains authoritative, and full gzip EOF/CRC, decompressed-size and SHA-256 verification remain mandatory. Pinned-host synthetic parser-path medians are recorded in §16.8.19; they quantify a performance concern without establishing production-normalizer throughput. The reviewed transactional tick-writer contract is recorded in §16.8.21. The typed XAUUSD v1 schema/converter, verified archive descriptor, transactional callback contract and streaming archive writer passed the complete 303-test research unit suite on the pinned host for implementation commit `c606e26fe18e15d6890719dc879581ca26e69372` (13.134 seconds, 2026-11-18). Persistent-process crash/restart, lost-commit-ack replay, writer-lock and P1 resource/performance acceptance remain open. No production normalized fact store has been created; the descriptive toolkit remains unfinished. The P0 persistent-file subprocess crash harness is committed in test commit 2296b1510c9b39339e2f32940f472214a9df3527 and awaits pinned-host execution.
 **Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
@@ -2637,3 +2637,28 @@ This is the first pinned-host full-suite result that includes the typed tick sch
 The unit-suite result does **not** establish end-to-end process-crash recovery, commit-acknowledgement recovery, writer-lock safety under contention, production-normalizer throughput, market-data quality/coverage, or full archive restore/rebuild. It does not authorize creation of production `research.duckdb`.
 
 The next engineering milestone is the persistent-file subprocess crash/restart harness, not the production database. The raw archive, SQLite source catalogue and active collector/runtime remain immutable/out of scope; no additional data family, LIVE report, Qwen training/authority or broker execution is authorized.
+
+### 16.8.23 Persistent-file crash/restart harness (2026-11-18)
+
+A new test module, research/tools/xauusd_market_data/tests/test_tick_archive_crash_recovery.py, exercises the real source_admission.apply_snapshot() and tick_archive_writer.write_tick_archive_facts() against a persistent disposable DuckDB database. It uses only a deterministic synthetic exact-XAUUSD v1 fixture for test/failure injection.
+
+The pre-COMMIT case configures the real writer with one-row Appender batches for three occurrences. A callback wrapper pauses after the writer has flushed every quality/fact batch and verified transaction-visible rows, but while the real admission transaction is still open. The parent sends SIGKILL. A new process reopens the same database and asserts that epochs, checkpoints, control, admission events, occurrence quality and facts are all absent. The test then replays the baseline through the real writer, requires BASELINE, and confirms an unchanged replay is NOOP with no duplicates.
+
+The lost-acknowledgement case wraps the original transaction context manager without replacing its behavior. It blocks only after the original COMMIT has returned and before apply_snapshot() can return its result. The parent sends SIGKILL, a new connection reopens the file and verifies the full committed state (one epoch/checkpoint/control/event and three quality/fact rows), then retries the unchanged snapshot and requires NOOP with unchanged counts.
+
+The tests use a child process, a marker file and SIGKILL rather than a Python exception or graceful rollback. Database, archive fixture, synchronization marker and any WAL/recovery artefacts are scoped to a TemporaryDirectory. The test module is committed at 2296b1510c9b39339e2f32940f472214a9df3527.
+
+**Status: implementation added, pinned-host run pending.** The 303/303 result at c606e26 does not include this new test module and must not be used as evidence for it.
+
+Focused pinned-host command:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 \
+"$HOME/.venvs/jolla-xauusd-research/bin/python" -B \
+-m unittest discover \
+-s research/tools/xauusd_market_data/tests \
+-p test_tick_archive_crash_recovery.py \
+-v
+```
+
+After both crash cases pass, rerun the complete research suite. This harness does not establish writer-lock contention/release, reconciliation across restarts, full restore/rebuild, throughput, peak memory or WAL growth. The production database remains prohibited until these and the other documented gates have been reviewed.
