@@ -2764,7 +2764,7 @@ Synthetic fixture profiling must run first. It exercises the profiler and the sa
 
 #### Writer instrumentation contract
 
-Add an optional, default-disabled stats collector to `write_tick_archive_facts()`; no stats object means the normal writer behavior and result contract are unchanged. Stats are in-memory diagnostics only and are not persisted into source facts or admission tables. Use monotonic nanosecond timers.
+The optional, default-disabled `TickArchiveWriteStats` collector is implemented in `tick_archive_writer.py`; no stats object means the normal writer behavior and result contract are unchanged. Stats are in-memory diagnostics only and are not persisted into source facts or admission tables. The implementation uses monotonic nanosecond timers. Its focused host test and the full research suite still require pinned-host execution.
 
 The per-source stats object should expose:
 - compressed archive size from the safely opened file descriptor;

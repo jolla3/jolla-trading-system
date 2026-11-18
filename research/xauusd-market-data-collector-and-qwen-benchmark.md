@@ -1824,7 +1824,7 @@ The previous audit found 14 immutable tick objects/paths and 285,797 complete lo
 
 ### Timing and resource accounting
 
-The optional `TickArchiveWriteStats` instrumentation should be default-disabled and passed explicitly to the writer. It must be in-memory diagnostics only, not part of facts or checkpoints. Collect:
+The committed `TickArchiveWriteStats` instrumentation is default-disabled and passed explicitly to the writer. It is in-memory diagnostics only, not part of facts or checkpoints. The focused metrics test and full research suite await pinned-host execution. It collects:
 - compressed bytes, decompressed bytes, observed/complete logical records;
 - writer-stream wall time for the fused decompression + strict parse + exact conversion + hashing pass;
 - quality and fact Appender batch count, rows, maximum batch and flush time separately;
