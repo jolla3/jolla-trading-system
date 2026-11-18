@@ -522,11 +522,47 @@ The full research test suite was also run by the operator on commit `f1119aaea40
 
 ### Implementation progress after the 2026-11-18 Decimal audit
 
-The first typed-storage implementation slice is present at branch HEAD `5743e0df2ea3775b6e709a2f1fd46f21becf602e`:
+#### Verified archive evidence and numeric schema
 
-- `research/tools/xauusd_market_data/tick_fact_storage.py` defines the v1 DuckDB DDL for `tick_occurrence_quality` and `tick_facts`, with the audited `DECIMAL(18,10)` and `DECIMAL(18,8)` columns, one-based BIGINT logical ordinals, and composite occurrence identity. Facts have a foreign key to the quality occurrence; quality occurrences reference the source epoch.
-- The converter requires the exact ordered 25-column schema, checks the catalogued source run and XAUUSD identity, parses integers and Decimal tokens without float conversion, preserves all five raw time strings, validates their collector syntax, and emits deterministic sorted quality codes.
-- Complete rows with invalid values become REJECTED occurrences with no fact values. Verified rows become ACCEPTED; usable rows with degraded boundary, CopyTicks error, capped-batch or unknown clock/boundary evidence become DEGRADED. Structural shape or source-identity mismatches block the path.
-- `tests/test_tick_fact_storage.py` adds 17 focused tests for conversion, bounds, identity, quality classification, schema types and foreign-key integrity.
+The operator's read-only audit against `/home/jolla/jolla-market-research/archive/index.sqlite3` and its immutable archive passed on 2026-11-18:
 
-**This slice is not yet host-tested.** The earlier 272/272 result applies to commit `f1119aaea402bc8a7a05c1309fc77bb2e7cec698`, before this module and its tests were added. No archive streaming writer, strengthened admission callback result contract, fact/checkpoint integration or production DuckDB database has been implemented. The next host test must include the entire research test suite before the writer layer proceeds.
+- Exact scope: LIVE / HFMarketsKE-Live2 / XAUUSD.
+- 14 immutable tick objects/source paths scanned; 285,797 complete logical tick records.
+- Zero objects with deferred incomplete tails.
+- Gzip EOF/CRC, decompressed SHA-256/size, exact ordered 25-column v1 header, run identity and symbol identity checks passed for the scanned objects.
+- bid range: 3,841.19–3,889.25; ask range: 3,841.55–3,889.61. Both had four integer digits and two decimal places.
+- last was literal 0.00 in all 285,797 rows; volume_real was literal zero at eight decimal places in all rows.
+
+The read-only scanner used Python Decimal directly on source tokens and did not mutate SQLite or archive files. The observed lossless minimums were DECIMAL(6,2) for bid/ask/last and DECIMAL(9,8) for volume_real. V1 therefore retains headroom with `DECIMAL(18,10)` for bid/ask/last and `DECIMAL(18,8)` for volume_real. All later values must fit exactly; excess scale or integer width is rejected without rounding, clipping or binary-float conversion. This clears the historical numeric-representability gate only, not data-quality, coverage or future-range gates.
+
+#### Typed schema and source conversion
+
+`research/tools/xauusd_market_data/tick_fact_storage.py` defines `tick_occurrence_quality` and `tick_facts` using one-based logical `data_record_ordinal` identity. The composite key is `(source_epoch_id, data_record_ordinal)`; facts reference their quality occurrence. The converter enforces the exact ordered 25-column header, catalogued run and XAUUSD identity, strict signed-BIGINT integers, exact Decimal scale/width, collector timestamp syntax, exact lowercase boolean spelling and non-empty fields. Zero last/volume values remain zero.
+
+Complete but semantically invalid rows become REJECTED quality occurrences and produce no fact. Verified rows are ACCEPTED. Usable rows with degraded boundary/copy/batch/unknown clock evidence are DEGRADED and retain a fact. Structural CSV or source-identity failures block the source path.
+
+#### Verified archive descriptor and transactional callback contract
+
+`catalogue_snapshot.SnapshotBundle` now exposes `verified_tick_source`: archive root and safe relative archive path, source object ID, decompressed SHA-256/size, complete and observed logical record counts, header fingerprint and final-line-terminator state.
+
+`source_admission.apply_snapshot()` and `reconcile_quarantine()` pass a `FactWriteContext` to the callback. It contains the exact epoch/object identity, action, prior accepted record count/size/prefix digest and expected inclusive logical ordinal range. The callback must return `FactWriteResult` with matching provenance, committed range, occurrence counts by ACCEPTED/DEGRADED/REJECTED and usable fact count. The state machine rejects zero/short results, inconsistent quality/fact accounting, wrong provenance and invalid result types inside the same DuckDB transaction. A failed validation rolls back the event, epoch/control/checkpoint changes and callback writes together.
+
+#### Streaming archive writer
+
+`research/tools/xauusd_market_data/tick_archive_writer.py` implements `write_tick_archive_facts()` for that callback seam:
+
+- Re-resolves the immutable object under the archive root with the existing no-symlink safe path resolver, checks the opened file identity and streams the decompressed gzip through the strict Python logical CSV reader.
+- Hashes the same decompressed stream the parser consumes; checks EOF/CRC, full SHA-256/size, exact v1 header fingerprint, terminal-line state and catalogue complete/observed row counts.
+- Independently hashes the previously accepted raw-byte prefix for APPEND and refuses any prefix mismatch even if the caller's preflight flag claims it matched.
+- Parses and validates all complete rows, validates old accepted ordinals without reinserting them, and writes only the new expected suffix.
+- Uses two DuckDB Appenders on the caller's transaction, flushing bounded batches of at most 4,096 source occurrences. Quality is flushed before corresponding facts so the composite foreign key is satisfied. Appender flush does not commit.
+- Re-queries the transaction's persisted quality/fact tables before returning. Every expected ordinal must exist exactly once with matching source object/hash; ACCEPTED/DEGRADED must have one fact, REJECTED must have none. It returns counts derived from those persisted rows, not merely in-memory counters.
+- A final incomplete append tail is included in the full raw-byte digest/checkpoint but not counted as a complete occurrence. When later completed, it receives the same one-based logical ordinal.
+
+The writer never opens or changes the live MT5 source, collector, raw archive or SQLite catalogue, and never creates or commits a production `research.duckdb` itself.
+
+#### Tests and acceptance state
+
+The operator's full suite passed **289/289 tests in 23.141 seconds** on commit `14c1446353f6328bcc722971576e5138ca2c010b`, before the callback contract and streaming writer were added. New tests now cover the verified descriptor, zero/short/wrong-provenance callback rollback, typed Decimal conversion, Appender batch boundaries, baseline/append prefix handling, rejected/degraded occurrences, partial-tail completion, gzip CRC rollback and duplicate-looking tick occurrences.
+
+**The new callback/writer implementation has not yet been run on the pinned host.** The 289/289 result is only the immediately preceding baseline, not acceptance evidence for the current branch. The next required gate is the entire research unit suite on the pinned host, followed by review of every failure before any production database is considered. Production `research.duckdb`, active collector/runtime changes, other data families, reports, model training/authority and broker execution remain unauthorized.
