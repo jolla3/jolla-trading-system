@@ -2735,6 +2735,16 @@ The matrix covers:
 
 All market-shaped rows are deterministic synthetic fixtures and are restricted to exact LIVE / HFMarketsKE-Live2 / XAUUSD identity. They are failure-injection data only. Every database, sidecar, manifest and archive object is scoped to a TemporaryDirectory.
 
-**Host validation pending.** Four new test methods are expected to raise full suite discovery from 316 to 320, but record the actual count. Run the focused module, then the full suite on the pinned research interpreter. This clean-restart matrix complements rather than replaces the existing SIGKILL-before-COMMIT and SIGKILL-after-COMMIT tests.
+**Pinned-host validation PASS (2026-11-18):** at test commit `c0945eb`, with a clean worktree before testing and the pinned research interpreter, the focused module passed **4/4 in 4.393 seconds** and the complete research suite passed **320/320 in 18.219 seconds (OK)**. This is operator-run local evidence, not CI. It supersedes the pending statement above. The clean-restart matrix complements rather than replaces the two SIGKILL crash cases.
 
 **Review boundaries:** these tests exercise the admission/writer APIs under the lock context, not a production ingestion worker. They do not prove crash recovery at every instruction boundary, external reader concurrency, throughput, peak RSS, DB/WAL growth, restore/rebuild or production readiness. Do not create production `research.duckdb`.
+
+### 16.8.28 Persistent process-restart/reconciliation matrix pinned-host PASS (2026-11-18)
+
+At test commit `c0945eb`, the operator's pinned-host focused module passed **4/4 in 4.393 seconds**, followed by **320/320 full research tests in 18.219 seconds (OK)**. The checkout was clean before testing. This is local operator evidence, not CI.
+
+The four test methods cover baseline → append → unchanged NOOP across separate processes; partial-tail DEFER and later completion at the same logical ordinal; quarantine → blocked later append → explicit full-history reconciliation into a new epoch with old facts/provenance retained and retry idempotence; and independent checkpoints/facts for multiple paths and runs. Each writer subprocess uses the real lock-before-connect context against the same persistent disposable database. Inspection occurs after the worker connection closes.
+
+**P0 clean process-restart transitions accepted at the tested scope.** Existing SIGKILL-before-COMMIT and SIGKILL-after-COMMIT tests remain independent crash-window evidence. Neither this matrix nor the SIGKILL tests cover every possible crash point. There is still no production ingestion worker to integrate with the lock.
+
+**Remaining P1 / operational acceptance:** measure phase timing and throughput, peak RSS, batch counts, transaction duration, DB/WAL growth and restart cost on disposable databases; exercise fresh-database restore/rebuild and prove exact fact/quality/checkpoint/provenance equivalence. External read-only reader lifecycle and actual-filesystem behavior also remain to be accepted. Production `research.duckdb` remains prohibited until those gates pass and receive separate review.
