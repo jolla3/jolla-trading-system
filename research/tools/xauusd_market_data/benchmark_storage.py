@@ -27,6 +27,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
+from csv_records import CsvRecord, read_csv_records
+
 try:
     import duckdb
 except ImportError as exc:  # pragma: no cover - exercised by CLI invocation
@@ -298,15 +300,63 @@ def parse_source_value(field: str, raw: str, location: str) -> Any:
     raise BenchmarkError(f"Unknown source field {field!r}")
 
 
+def iter_source_records(
+    path: Path,
+    *,
+    expected_rows: int | None = None,
+) -> Iterator[CsvRecord]:
+    """Yield strict, structurally valid records from one pinned benchmark CSV.
+
+    The source row number is the one-based logical CSV record number including
+    the header. Blank, short and over-wide records are rejected rather than
+    silently shifting provenance or fixture row counts.
+    """
+    observed_rows = 0
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as source:
+            headers, records = read_csv_records(source)
+            if tuple(headers) != RAW_FIELDS:
+                raise BenchmarkError(
+                    f"Header mismatch in {path.name}: expected={RAW_FIELDS!r}, "
+                    f"actual={tuple(headers)!r}"
+                )
+
+            for row in records:
+                source_record_number = row.csv_record_number
+                if row.is_blank:
+                    raise BenchmarkError(
+                        f"Blank logical CSV record at {path.name}:{source_record_number}"
+                    )
+                if row.has_missing_fields or row.has_surplus_fields:
+                    raise BenchmarkError(
+                        f"Malformed CSV record at {path.name}:{source_record_number}: "
+                        f"missing_fields={list(row.missing_fields)!r}, "
+                        f"surplus_field_count={len(row.surplus_fields)}"
+                    )
+                observed_rows += 1
+                yield row
+
+    except (UnicodeError, csv.Error) as exc:
+        raise BenchmarkError(
+            f"Invalid CSV encoding/structure in {path.name}: {exc}"
+        ) from exc
+
+    if expected_rows is not None and observed_rows != expected_rows:
+        raise BenchmarkError(
+            f"Unexpected row count in {path.name}: "
+            f"expected={expected_rows} actual={observed_rows}"
+        )
+
+
 def typed_row(
     row: dict[str, str],
     relative_path: str,
     file_hash: str,
-    physical_row_number: int,
+    source_record_number: int,
 ) -> tuple[Any, ...]:
-    location = f"{relative_path}:{physical_row_number}"
+    location = f"{relative_path}:{source_record_number}"
     values = [parse_source_value(field, row.get(field), location) for field in RAW_FIELDS]
-    values.extend((relative_path, file_hash, physical_row_number))
+    values.extend((relative_path, file_hash, source_record_number))
     return tuple(values)
 
 
@@ -449,22 +499,15 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
         first_sequence: int | None = None
         last_sequence: int | None = None
 
-        with path.open("r", encoding="utf-8-sig", newline="") as source:
-            reader = csv.DictReader(source)
-            if tuple(reader.fieldnames or ()) != RAW_FIELDS:
-                raise BenchmarkError(
-                    f"Header mismatch in {path.name}: expected={RAW_FIELDS!r}, "
-                    f"actual={reader.fieldnames!r}"
-                )
-
-            for physical_row_number, row in enumerate(reader, start=2):
+        for row in iter_source_records(path, expected_rows=expected["rows"]):
+                source_record_number = row.csv_record_number
                 file_rows += 1
                 total_rows += 1
                 row_typed = typed_row(
                     row,
                     path.name,
                     before_hash,
-                    physical_row_number,
+                    source_record_number,
                 )
                 data = dict(zip(ALL_FIELDS, row_typed))
                 for time_field in TIME_FIELDS:
@@ -473,22 +516,22 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
                     except ValueError as exc:
                         raise BenchmarkError(
                             f"Invalid broker/calculated time {time_field}="
-                            f"{data[time_field]!r} at {path.name}:{physical_row_number}"
+                            f"{data[time_field]!r} at {path.name}:{source_record_number}"
                         ) from exc
 
                 if data["symbol"] != EXPECTED_SYMBOL:
                     raise BenchmarkError(
-                        f"Unexpected symbol at {path.name}:{physical_row_number}: {data['symbol']!r}"
+                        f"Unexpected symbol at {path.name}:{source_record_number}: {data['symbol']!r}"
                     )
                 if data["run_id"] != EXPECTED_RUN_ID:
                     raise BenchmarkError(
-                        f"Unexpected run ID at {path.name}:{physical_row_number}: {data['run_id']!r}"
+                        f"Unexpected run ID at {path.name}:{source_record_number}: {data['run_id']!r}"
                     )
 
                 sequence = data["tick_sequence"]
                 if sequence != expected_sequence:
                     raise BenchmarkError(
-                        f"Tick sequence discontinuity at {path.name}:{physical_row_number}: "
+                        f"Tick sequence discontinuity at {path.name}:{source_record_number}: "
                         f"expected={expected_sequence}, observed={sequence}"
                     )
                 expected_sequence += 1
@@ -500,26 +543,26 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
                 tick_msc = data["tick_time_msc_server"]
                 if previous_tick_msc is not None and tick_msc < previous_tick_msc:
                     raise BenchmarkError(
-                        f"Broker tick time moved backwards at {path.name}:{physical_row_number}"
+                        f"Broker tick time moved backwards at {path.name}:{source_record_number}"
                     )
                 previous_tick_msc = tick_msc
 
                 if data["bid"] <= 0 or data["ask"] < data["bid"]:
                     raise BenchmarkError(
-                        f"Invalid bid/ask at {path.name}:{physical_row_number}: "
+                        f"Invalid bid/ask at {path.name}:{source_record_number}: "
                         f"bid={data['bid']} ask={data['ask']}"
                     )
                 if data["copy_error"] != 0:
                     raise BenchmarkError(
-                        f"Non-zero CopyTicks error at {path.name}:{physical_row_number}"
+                        f"Non-zero CopyTicks error at {path.name}:{source_record_number}"
                     )
                 if data["batch_capped"]:
                     raise BenchmarkError(
-                        f"Capped batch in benchmark fixture at {path.name}:{physical_row_number}"
+                        f"Capped batch in benchmark fixture at {path.name}:{source_record_number}"
                     )
                 if data["boundary_status"] not in {"INITIAL_WINDOW", "VERIFIED"}:
                     raise BenchmarkError(
-                        f"Unverified boundary in benchmark fixture at {path.name}:{physical_row_number}"
+                        f"Unverified boundary in benchmark fixture at {path.name}:{source_record_number}"
                     )
 
                 metadata = (
@@ -534,7 +577,7 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
                 if previous_metadata != metadata:
                     raise BenchmarkError(
                         f"Batch metadata differs within batch {batch} at "
-                        f"{path.name}:{physical_row_number}"
+                        f"{path.name}:{source_record_number}"
                     )
                 batch_actual_counts[batch] += 1
 
@@ -635,9 +678,7 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
     # four-window summaries. This work is outside all timed database loads.
     eligible_times: list[tuple[int, float, int]] = []
     for source_file in files:
-        with source_file.path.open("r", encoding="utf-8-sig", newline="") as source:
-            reader = csv.DictReader(source)
-            for row in reader:
+        for row in iter_source_records(source_file.path, expected_rows=source_file.rows):
                 sequence = int(row["tick_sequence"])
                 if sequence > EXPECTED_BENCHMARK_MAX_SEQUENCE:
                     continue
@@ -686,9 +727,7 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
     category_spreads: dict[tuple[str, str], list[float]] = defaultdict(list)
     category_lags: dict[tuple[str, str], list[int]] = defaultdict(list)
     for source_file in files:
-        with source_file.path.open("r", encoding="utf-8-sig", newline="") as source:
-            reader = csv.DictReader(source)
-            for row in reader:
+        for row in iter_source_records(source_file.path, expected_rows=source_file.rows):
                 if int(row["tick_sequence"]) > EXPECTED_BENCHMARK_MAX_SEQUENCE:
                     continue
                 key = (row["boundary_status"], row["clock_quality"])
@@ -738,11 +777,8 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
 def iter_typed_rows(files: Sequence[SourceFile]) -> Iterator[tuple[Any, ...]]:
     count = 0
     for source_file in files:
-        with source_file.path.open("r", encoding="utf-8-sig", newline="") as source:
-            reader = csv.DictReader(source)
-            if tuple(reader.fieldnames or ()) != RAW_FIELDS:
-                raise BenchmarkError(f"Source header changed during load: {source_file.path.name}")
-            for physical_row_number, row in enumerate(reader, start=2):
+        for row in iter_source_records(source_file.path, expected_rows=source_file.rows):
+                source_record_number = row.csv_record_number
                 sequence = int(row["tick_sequence"])
                 if sequence > EXPECTED_BENCHMARK_MAX_SEQUENCE:
                     continue
@@ -751,7 +787,7 @@ def iter_typed_rows(files: Sequence[SourceFile]) -> Iterator[tuple[Any, ...]]:
                     row,
                     source_file.relative_path,
                     source_file.sha256,
-                    physical_row_number,
+                    source_record_number,
                 )
     if count != EXPECTED_ROW_COUNT:
         raise BenchmarkError(f"Loader yielded {count} rows, expected {EXPECTED_ROW_COUNT}")
