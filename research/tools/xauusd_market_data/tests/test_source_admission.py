@@ -119,6 +119,42 @@ def reconcile_quarantine(*args, **kwargs):
     return _reconcile_quarantine(*args, **kwargs)
 
 
+def fact_result_for_context(
+    context: FactWriteContext,
+    *,
+    occurrence_count: int | None = None,
+    accepted_count: int | None = None,
+    degraded_count: int = 0,
+    rejected_count: int = 0,
+    fact_count: int | None = None,
+    source_sha256: str | None = None,
+) -> FactWriteResult:
+    expected = context.expected_occurrence_count
+    observed = expected if occurrence_count is None else occurrence_count
+    accepted = observed if accepted_count is None else accepted_count
+    facts = accepted + degraded_count if fact_count is None else fact_count
+    if observed == 0:
+        committed_start = committed_end = None
+    else:
+        committed_start = context.expected_ordinal_start
+        committed_end = context.expected_ordinal_start + observed - 1
+    return FactWriteResult(
+        source_epoch_id=context.source_epoch_id,
+        source_object_id=context.verified_source.source_object_id,
+        source_sha256=source_sha256 or context.verified_source.sha256,
+        original_size=context.verified_source.original_size,
+        header_fingerprint=context.verified_source.header_fingerprint,
+        complete_record_count=context.verified_source.complete_record_count,
+        committed_ordinal_start=committed_start,
+        committed_ordinal_end=committed_end,
+        occurrence_count=observed,
+        accepted_count=accepted,
+        degraded_count=degraded_count,
+        rejected_count=rejected_count,
+        fact_count=facts,
+    )
+
+
 class SourceAdmissionStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="xauusd-admission-")
@@ -383,6 +419,97 @@ class SourceAdmissionStateTests(unittest.TestCase):
             self.db.execute("SELECT state FROM source_path_control").fetchone()[0],
             "QUARANTINED",
         )
+
+    def test_zero_occurrence_writer_result_rolls_back_baseline(self) -> None:
+        def zero_writer(
+            db: duckdb.DuckDBPyConnection,
+            context: FactWriteContext,
+        ) -> FactWriteResult:
+            return fact_result_for_context(
+                context,
+                occurrence_count=0,
+                accepted_count=0,
+                fact_count=0,
+            )
+
+        with self.assertRaisesRegex(ValueError, "occurrence count mismatch"):
+            apply_snapshot(
+                self.db,
+                self.key,
+                self.make_first_seen(),
+                exact_prefix_matches_checkpoint=None,
+                accepted_prefix_sha256=self.make_first_seen().head.sha256,
+                decision_id="zero-writer-result",
+                source_epoch_id="zero-writer-epoch",
+                write_facts=zero_writer,
+            )
+
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_path_epochs").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_path_checkpoints").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_path_control").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_admission_events").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 0)
+
+    def test_short_append_writer_result_rolls_back_checkpoint_and_event(self) -> None:
+        epoch_id, _ = self.make_accepted_baseline()
+        checkpoint_before = self.checkpoint(epoch_id)
+        facts_before = self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0]
+        events_before = self.db.execute("SELECT COUNT(*) FROM source_admission_events").fetchone()[0]
+
+        def short_writer(
+            db: duckdb.DuckDBPyConnection,
+            context: FactWriteContext,
+        ) -> FactWriteResult:
+            return fact_result_for_context(
+                context,
+                occurrence_count=context.expected_occurrence_count - 1,
+                accepted_count=context.expected_occurrence_count - 1,
+                fact_count=context.expected_occurrence_count - 1,
+            )
+
+        candidate = self.append_snapshot()
+        with self.assertRaisesRegex(ValueError, "occurrence count mismatch"):
+            apply_snapshot(
+                self.db,
+                self.key,
+                candidate,
+                exact_prefix_matches_checkpoint=True,
+                accepted_prefix_sha256=candidate.head.sha256,
+                decision_id="short-append-writer-result",
+                write_facts=short_writer,
+            )
+
+        self.assertEqual(self.checkpoint(epoch_id), checkpoint_before)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], facts_before)
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM source_admission_events").fetchone()[0],
+            events_before,
+        )
+
+    def test_wrong_source_provenance_writer_result_rolls_back_baseline(self) -> None:
+        def wrong_source_writer(
+            db: duckdb.DuckDBPyConnection,
+            context: FactWriteContext,
+        ) -> FactWriteResult:
+            return fact_result_for_context(context, source_sha256="f" * 64)
+
+        source = self.make_first_seen()
+        with self.assertRaisesRegex(ValueError, "provenance does not match"):
+            apply_snapshot(
+                self.db,
+                self.key,
+                source,
+                exact_prefix_matches_checkpoint=None,
+                accepted_prefix_sha256=source.head.sha256,
+                decision_id="wrong-source-provenance",
+                source_epoch_id="wrong-source-epoch",
+                write_facts=wrong_source_writer,
+            )
+
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_path_epochs").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_path_checkpoints").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_admission_events").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM test_facts").fetchone()[0], 0)
 
     def test_uncheckpointed_safe_append_history_can_form_one_verified_baseline(self) -> None:
         first = revision(10, "FIRST_SEEN", "a", None, size=100, rows=10)
