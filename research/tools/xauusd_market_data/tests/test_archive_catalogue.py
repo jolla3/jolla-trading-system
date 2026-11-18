@@ -991,8 +991,9 @@ class ProcessRunIntegrationTests(unittest.TestCase):
         # Write a complete gzip with no catalogue row
         orphan = self.archive / "runs" / "orphan.gz"
         orphan.parent.mkdir(parents=True, exist_ok=True)
-        with gzip.GzipFile(filename="", mode="wb", fileobj=orphan.open("wb"), mtime=0) as zf:
-            zf.write(b"orphan-payload")
+        with orphan.open("wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as zf:
+                zf.write(b"orphan-payload")
         actions = ac.recover_unreferenced_archive_objects(db, self.archive)
         self.assertTrue(any("orphan" in a for a in actions))
         findings = db.execute(
@@ -1045,8 +1046,9 @@ class FinalCorrectnessTests(unittest.TestCase):
         dest = self.archive / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         original = b"PREEXISTING-CONFLICT-BYTES-DO-NOT-TOUCH"
-        with gzip.GzipFile(filename="", mode="wb", fileobj=dest.open("wb"), mtime=0) as zf:
-            zf.write(original)
+        with dest.open("wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as zf:
+                zf.write(original)
         before = dest.read_bytes()
 
         # Source with different content
