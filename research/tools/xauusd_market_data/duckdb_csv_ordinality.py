@@ -179,7 +179,14 @@ def run_fixture_case(fixture: Fixture, *, parallel: bool) -> FixtureResult:
         headers, reference = parse_python_reference(fixture.payload)
         python_error = None
     except (UnicodeError, csv.Error) as exc:
-        headers, reference = [], []
+        # Preserve a parseable header so DuckDB is actually asked to scan the
+        # malformed data record rather than failing the harness for no schema.
+        try:
+            decoded = fixture.payload.decode("utf-8-sig")
+            headers = next(csv.reader(io.StringIO(decoded, newline="")), [])
+        except (UnicodeError, csv.Error):
+            headers = []
+        reference = []
         python_error = f"{type(exc).__name__}: {exc}"
 
     malformed = any(row.malformed_width for row in reference)
