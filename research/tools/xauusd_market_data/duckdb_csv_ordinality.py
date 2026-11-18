@@ -403,7 +403,9 @@ def configure_benchmark_connection(connection, temp_dir: Path) -> None:
     connection.execute("SET temp_directory=" + sql_literal(str(temp_dir)))
 
 
-def run_native_cost(path: Path, root: Path, prefix_rows: int) -> tuple[float, float, int]:
+def run_native_cost(
+    path: Path, root: Path, prefix_rows: int
+) -> tuple[float, float, float, int]:
     duckdb = require_duckdb()
     database = root / "native.duckdb"
     connection = duckdb.connect(str(database))
@@ -417,6 +419,18 @@ def run_native_cost(path: Path, root: Path, prefix_rows: int) -> tuple[float, fl
         full_scan_seconds = time.perf_counter() - started
 
         started = time.perf_counter()
+        filtered_count = connection.execute(
+            f"SELECT COUNT(*) FROM {source} WITH ORDINALITY "
+            f"WHERE ordinality > {prefix_rows}"
+        ).fetchone()[0]
+        filtered_scan_seconds = time.perf_counter() - started
+        expected = full_count - prefix_rows
+        if filtered_count != expected:
+            raise ExperimentError(
+                f"Native filtered scan count mismatch: expected={expected} actual={filtered_count}"
+            )
+
+        started = time.perf_counter()
         connection.execute(
             "CREATE TABLE suffix AS "
             "SELECT *, ordinality + 1 AS source_csv_record_number "
@@ -424,13 +438,12 @@ def run_native_cost(path: Path, root: Path, prefix_rows: int) -> tuple[float, fl
             f"WHERE ordinality > {prefix_rows}"
         )
         connection.execute("CHECKPOINT")
-        filtered_seconds = time.perf_counter() - started
+        filtered_store_seconds = time.perf_counter() - started
 
         count, first_number, last_number = connection.execute(
             "SELECT COUNT(*), MIN(source_csv_record_number), "
             "MAX(source_csv_record_number) FROM suffix"
         ).fetchone()
-        expected = full_count - prefix_rows
         if count != expected:
             raise ExperimentError(
                 f"Native suffix count mismatch: expected={expected} actual={count}"
@@ -439,7 +452,7 @@ def run_native_cost(path: Path, root: Path, prefix_rows: int) -> tuple[float, fl
             raise ExperimentError(
                 f"Native suffix ordinal mismatch: first={first_number} last={last_number}"
             )
-        return full_scan_seconds, filtered_seconds, count
+        return full_scan_seconds, filtered_scan_seconds, filtered_store_seconds, count
     finally:
         connection.close()
 
@@ -528,14 +541,15 @@ def run_cost_benchmark(
         source_path = root / "synthetic_ticks.csv.gz"
         digest, compressed_bytes = create_cost_fixture(source_path, row_count, RAW_FIELDS)
         native_full: list[float] = []
-        native_filtered: list[float] = []
+        native_filtered_scan: list[float] = []
+        native_filtered_store: list[float] = []
         python_appender: list[float] = []
         for repeat in range(1, repetitions + 1):
             native_root = root / f"native-{repeat}"
             appender_root = root / f"appender-{repeat}"
             native_root.mkdir()
             appender_root.mkdir()
-            full, filtered, native_count = run_native_cost(
+            full, filtered_scan, filtered_store, native_count = run_native_cost(
                 source_path, native_root, prefix_rows
             )
             appender_seconds, appender_count = run_python_appender_cost(
@@ -546,11 +560,13 @@ def run_cost_benchmark(
                     f"Path count mismatch: native={native_count} appender={appender_count}"
                 )
             native_full.append(full)
-            native_filtered.append(filtered)
+            native_filtered_scan.append(filtered_scan)
+            native_filtered_store.append(filtered_store)
             python_appender.append(appender_seconds)
             print(
                 f"BENCH_REPEAT={repeat} native_full_scan_s={full:.6f} "
-                f"native_ordinal_filter_store_s={filtered:.6f} "
+                f"native_ordinal_filter_scan_s={filtered_scan:.6f} "
+                f"native_ordinal_filter_store_s={filtered_store:.6f} "
                 f"python_strict_appender_store_s={appender_seconds:.6f} "
                 f"suffix_rows={native_count}"
             )
@@ -564,11 +580,12 @@ def run_cost_benchmark(
         print(f"  compressed_sha256={digest}")
         print(f"  repetitions={repetitions}")
         print(f"  native_full_scan_median_s={statistics.median(native_full):.6f}")
-        print(f"  native_ordinal_filter_store_median_s={statistics.median(native_filtered):.6f}")
+        print(f"  native_ordinal_filter_scan_median_s={statistics.median(native_filtered_scan):.6f}")
+        print(f"  native_ordinal_filter_store_median_s={statistics.median(native_filtered_store):.6f}")
         print(f"  python_strict_appender_store_median_s={statistics.median(python_appender):.6f}")
         print(
             "  filter_vs_full_scan_ratio="
-            f"{statistics.median(native_filtered) / statistics.median(native_full):.3f}"
+            f"{statistics.median(native_filtered_scan) / statistics.median(native_full):.3f}"
         )
         print(
             "  interpretation=synthetic 25-column parser-path comparison; "
