@@ -626,7 +626,7 @@ Next: measure throughput, phase/transaction timing, peak RSS, batch counts, DB/W
 
 ## 31. P1 operational profile and restore/rebuild design
 
-P1 is now specified, but not implemented or measured. First validate optional writer metrics and cleanup on synthetic fixtures/disposable databases. Then dry-run and freeze a read-only manifest of exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD immutable heads; real profiling requires explicit opt-in and the matching manifest digest. Use three fresh DBs, DuckDB 2.0.0, two threads, 4 GiB DuckDB memory limit and an 8 GiB process-RSS guard on the local ext4 home filesystem.
+P1 is specified. Optional writer metrics are now committed, with pinned-host validation pending; the end-to-end profiler and measurements remain unimplemented. First validate the metrics and cleanup on synthetic fixtures/disposable databases. Then dry-run and freeze a read-only manifest of exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD immutable heads; real profiling requires explicit opt-in and the matching manifest digest. Use three fresh DBs, DuckDB 2.0.0, two threads, 4 GiB DuckDB memory limit and an 8 GiB process-RSS guard on the local ext4 home filesystem.
 
 Measure catalogue/archive preflight, writer stream, nested quality/fact Appender flushes and batch counts, persisted verification, full admission transaction, rows/s with explicit denominators, peak RSS, DB/WAL before/after CHECKPOINT, spill/scratch size and fresh-process restart. Flush is not COMMIT. Do not manipulate the OS cache or claim cold-disk results. Test external read-only access only after the writer closes.
 

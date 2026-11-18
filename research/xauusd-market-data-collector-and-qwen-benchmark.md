@@ -1804,7 +1804,7 @@ This is operator-run local evidence, not CI. **P0 clean process-restart transiti
 
 ## 11.30 P1 operational profile and restore/rebuild protocol (2026-11-18)
 
-**Status: reviewed protocol; implementation and pinned-host measurement pending.** This is a measurement plan for the current HFM LIVE XAUUSD typed archive writer, not a market analysis benchmark. It preserves the product destination: one account-scoped, portfolio-aware AI trader. The data foundation is necessary infrastructure, not the product endpoint.
+**Status: reviewed protocol; optional writer metrics are committed in `tick_archive_writer.py`, but pinned-host validation is pending. The end-to-end profiler and real-source measurements are not implemented.** This is a measurement plan for the current HFM LIVE XAUUSD typed archive writer, not a market analysis benchmark. It preserves the product destination: one account-scoped, portfolio-aware AI trader. The data foundation is necessary infrastructure, not the product endpoint.
 
 ### P1 question and non-goals
 

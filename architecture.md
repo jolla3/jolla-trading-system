@@ -2752,7 +2752,7 @@ The four test methods cover baseline → append → unchanged NOOP across separa
 
 ### 16.8.29 P1 operational profile instrumentation and restore/rebuild design (2026-11-18)
 
-**Status: design reviewed; no benchmark instrumentation or profiler is implemented by this section.** The profiler remains an isolated research tool. All database writes target fresh disposable DuckDB files under an operator-selected temporary scratch directory. Production `research.duckdb` remains prohibited.
+**Status: protocol reviewed; optional writer metrics are implemented in `tick_archive_writer.py` and await pinned-host validation. The end-to-end profiler and operational acceptance run are not yet implemented.** The profiler remains an isolated research tool. All database writes target fresh disposable DuckDB files under an operator-selected temporary scratch directory. Production `research.duckdb` remains prohibited.
 
 #### Source selection and two-stage authorization
 
