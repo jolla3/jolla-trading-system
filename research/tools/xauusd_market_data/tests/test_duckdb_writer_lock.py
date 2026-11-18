@@ -214,6 +214,16 @@ class DuckDBWriterLockTests(unittest.TestCase):
             writer_lock.DuckDBWriterLock(alias).acquire()
         self.assertFalse(Path(f"{alias}.writer.lock").exists())
 
+    def test_hardlinked_database_target_is_rejected(self) -> None:
+        alias = self.root / "research-hardlink.duckdb"
+        os.link(self.database, alias)
+        with self.assertRaisesRegex(
+            writer_lock.WriterLockError,
+            "database target must have exactly one hard link",
+        ):
+            writer_lock.DuckDBWriterLock(alias).acquire()
+        self.assertFalse(Path(f"{alias}.writer.lock").exists())
+
     def test_sidecar_symlink_is_rejected_without_following_it(self) -> None:
         target = self.root / "unrelated.txt"
         target.write_text("preserve me", encoding="utf-8")
