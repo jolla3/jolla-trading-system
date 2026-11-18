@@ -15,6 +15,7 @@ import statistics
 import sys
 import tempfile
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -292,7 +293,7 @@ def probe_gzip_crc(path: Path, headers: list[str]) -> tuple[bool, bool]:
             with gzip.open(corrupt_path, "rb") as source:
                 while source.read(1024 * 1024):
                     pass
-        except (OSError, EOFError):
+        except (OSError, EOFError, zlib.error):
             python_rejected = True
 
         columns = "{" + ", ".join(
@@ -318,8 +319,7 @@ def probe_gzip_crc(path: Path, headers: list[str]) -> tuple[bool, bool]:
     return python_rejected, duckdb_rejected
 
 
-def cost_row(sequence: int) -> dict[str, str]:
-    from benchmark_storage import RAW_FIELDS
+def cost_row(sequence: int, raw_fields: tuple[str, ...]) -> dict[str, str]:
 
     row = {
         "symbol": "XAUUSD",
@@ -351,15 +351,16 @@ def cost_row(sequence: int) -> dict[str, str]:
     return {name: row[name] for name in RAW_FIELDS}
 
 
-def create_cost_fixture(path: Path, row_count: int) -> tuple[str, int]:
-    from benchmark_storage import RAW_FIELDS
+def create_cost_fixture(
+    path: Path, row_count: int, raw_fields: tuple[str, ...]
+) -> tuple[str, int]:
 
     with gzip.open(path, "wt", encoding="utf-8", newline="") as target:
         writer = csv.writer(target, lineterminator="\n")
         writer.writerow(RAW_FIELDS)
         for sequence in range(1, row_count + 1):
-            row = cost_row(sequence)
-            writer.writerow([row[name] for name in RAW_FIELDS])
+            row = cost_row(sequence, raw_fields)
+            writer.writerow([row[name] for name in raw_fields])
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     return digest, path.stat().st_size
 
@@ -389,6 +390,7 @@ def duckdb_csv_source(path: Path, *, parallel: bool) -> str:
 
 
 def configure_benchmark_connection(connection, temp_dir: Path) -> None:
+    temp_dir.mkdir(parents=True, exist_ok=True)
     connection.execute("SET threads=2")
     connection.execute("SET memory_limit='4GB'")
     connection.execute("SET temp_directory=" + sql_literal(str(temp_dir)))
@@ -517,7 +519,7 @@ def run_cost_benchmark(
     with tempfile.TemporaryDirectory(prefix="jolla-duckdb-ordinality-bench-") as tmp:
         root = Path(tmp)
         source_path = root / "synthetic_ticks.csv.gz"
-        digest, compressed_bytes = create_cost_fixture(source_path, row_count)
+        digest, compressed_bytes = create_cost_fixture(source_path, row_count, RAW_FIELDS)
         native_full: list[float] = []
         native_filtered: list[float] = []
         python_appender: list[float] = []
