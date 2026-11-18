@@ -500,111 +500,111 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
         last_sequence: int | None = None
 
         for row in iter_source_records(path, expected_rows=expected["rows"]):
-                source_record_number = row.csv_record_number
-                file_rows += 1
-                total_rows += 1
-                row_typed = typed_row(
-                    row,
-                    path.name,
-                    before_hash,
-                    source_record_number,
+            source_record_number = row.csv_record_number
+            file_rows += 1
+            total_rows += 1
+            row_typed = typed_row(
+                row,
+                path.name,
+                before_hash,
+                source_record_number,
+            )
+            data = dict(zip(ALL_FIELDS, row_typed))
+            for time_field in TIME_FIELDS:
+                try:
+                    datetime.strptime(data[time_field], "%Y.%m.%d %H:%M:%S")
+                except ValueError as exc:
+                    raise BenchmarkError(
+                        f"Invalid broker/calculated time {time_field}="
+                        f"{data[time_field]!r} at {path.name}:{source_record_number}"
+                    ) from exc
+
+            if data["symbol"] != EXPECTED_SYMBOL:
+                raise BenchmarkError(
+                    f"Unexpected symbol at {path.name}:{source_record_number}: {data['symbol']!r}"
                 )
-                data = dict(zip(ALL_FIELDS, row_typed))
-                for time_field in TIME_FIELDS:
-                    try:
-                        datetime.strptime(data[time_field], "%Y.%m.%d %H:%M:%S")
-                    except ValueError as exc:
-                        raise BenchmarkError(
-                            f"Invalid broker/calculated time {time_field}="
-                            f"{data[time_field]!r} at {path.name}:{source_record_number}"
-                        ) from exc
-
-                if data["symbol"] != EXPECTED_SYMBOL:
-                    raise BenchmarkError(
-                        f"Unexpected symbol at {path.name}:{source_record_number}: {data['symbol']!r}"
-                    )
-                if data["run_id"] != EXPECTED_RUN_ID:
-                    raise BenchmarkError(
-                        f"Unexpected run ID at {path.name}:{source_record_number}: {data['run_id']!r}"
-                    )
-
-                sequence = data["tick_sequence"]
-                if sequence != expected_sequence:
-                    raise BenchmarkError(
-                        f"Tick sequence discontinuity at {path.name}:{source_record_number}: "
-                        f"expected={expected_sequence}, observed={sequence}"
-                    )
-                expected_sequence += 1
-                first_sequence = sequence if first_sequence is None else first_sequence
-                last_sequence = sequence
-                source_first_sequence = sequence if source_first_sequence is None else source_first_sequence
-                source_last_sequence = sequence
-
-                tick_msc = data["tick_time_msc_server"]
-                if previous_tick_msc is not None and tick_msc < previous_tick_msc:
-                    raise BenchmarkError(
-                        f"Broker tick time moved backwards at {path.name}:{source_record_number}"
-                    )
-                previous_tick_msc = tick_msc
-
-                if data["bid"] <= 0 or data["ask"] < data["bid"]:
-                    raise BenchmarkError(
-                        f"Invalid bid/ask at {path.name}:{source_record_number}: "
-                        f"bid={data['bid']} ask={data['ask']}"
-                    )
-                if data["copy_error"] != 0:
-                    raise BenchmarkError(
-                        f"Non-zero CopyTicks error at {path.name}:{source_record_number}"
-                    )
-                if data["batch_capped"]:
-                    raise BenchmarkError(
-                        f"Capped batch in benchmark fixture at {path.name}:{source_record_number}"
-                    )
-                if data["boundary_status"] not in {"INITIAL_WINDOW", "VERIFIED"}:
-                    raise BenchmarkError(
-                        f"Unverified boundary in benchmark fixture at {path.name}:{source_record_number}"
-                    )
-
-                metadata = (
-                    data["boundary_status"],
-                    data["copy_error"],
-                    data["batch_returned_count"],
-                    data["batch_fresh_count"],
-                    data["batch_capped"],
+            if data["run_id"] != EXPECTED_RUN_ID:
+                raise BenchmarkError(
+                    f"Unexpected run ID at {path.name}:{source_record_number}: {data['run_id']!r}"
                 )
-                batch = data["batch_sequence"]
-                previous_metadata = batch_metadata.setdefault(batch, metadata)
-                if previous_metadata != metadata:
-                    raise BenchmarkError(
-                        f"Batch metadata differs within batch {batch} at "
-                        f"{path.name}:{source_record_number}"
-                    )
-                batch_actual_counts[batch] += 1
 
-                for category in source_category_counts:
-                    category_value = str(data[category])
-                    if category == "batch_capped":
-                        category_value = category_value.lower()
-                    source_category_counts[category][category_value] += 1
+            sequence = data["tick_sequence"]
+            if sequence != expected_sequence:
+                raise BenchmarkError(
+                    f"Tick sequence discontinuity at {path.name}:{source_record_number}: "
+                    f"expected={expected_sequence}, observed={sequence}"
+                )
+            expected_sequence += 1
+            first_sequence = sequence if first_sequence is None else first_sequence
+            last_sequence = sequence
+            source_first_sequence = sequence if source_first_sequence is None else source_first_sequence
+            source_last_sequence = sequence
 
-                if sequence <= EXPECTED_BENCHMARK_MAX_SEQUENCE:
-                    eligible_rows += 1
-                    spread = data["ask"] - data["bid"]
-                    spreads.append(spread)
-                    quote_lags.append(data["last_quote_lag_ms"])
-                    category = (data["boundary_status"], data["clock_quality"])
-                    category_counts[category] += 1
+            tick_msc = data["tick_time_msc_server"]
+            if previous_tick_msc is not None and tick_msc < previous_tick_msc:
+                raise BenchmarkError(
+                    f"Broker tick time moved backwards at {path.name}:{source_record_number}"
+                )
+            previous_tick_msc = tick_msc
 
-                    if min_time_msc is None or tick_msc < min_time_msc:
-                        min_time_msc = tick_msc
-                    if max_time_msc is None or tick_msc > max_time_msc:
-                        max_time_msc = tick_msc
+            if data["bid"] <= 0 or data["ask"] < data["bid"]:
+                raise BenchmarkError(
+                    f"Invalid bid/ask at {path.name}:{source_record_number}: "
+                    f"bid={data['bid']} ask={data['ask']}"
+                )
+            if data["copy_error"] != 0:
+                raise BenchmarkError(
+                    f"Non-zero CopyTicks error at {path.name}:{source_record_number}"
+                )
+            if data["batch_capped"]:
+                raise BenchmarkError(
+                    f"Capped batch in benchmark fixture at {path.name}:{source_record_number}"
+                )
+            if data["boundary_status"] not in {"INITIAL_WINDOW", "VERIFIED"}:
+                raise BenchmarkError(
+                    f"Unverified boundary in benchmark fixture at {path.name}:{source_record_number}"
+                )
 
-                    if sequence in POINT_SEQUENCES:
-                        sampled_rows[sequence] = row_typed
+            metadata = (
+                data["boundary_status"],
+                data["copy_error"],
+                data["batch_returned_count"],
+                data["batch_fresh_count"],
+                data["batch_capped"],
+            )
+            batch = data["batch_sequence"]
+            previous_metadata = batch_metadata.setdefault(batch, metadata)
+            if previous_metadata != metadata:
+                raise BenchmarkError(
+                    f"Batch metadata differs within batch {batch} at "
+                    f"{path.name}:{source_record_number}"
+                )
+            batch_actual_counts[batch] += 1
 
-                # The sample is one continuous sequence; retain all tick times
-                # for the independent four-window reference after the first pass.
+            for category in source_category_counts:
+                category_value = str(data[category])
+                if category == "batch_capped":
+                    category_value = category_value.lower()
+                source_category_counts[category][category_value] += 1
+
+            if sequence <= EXPECTED_BENCHMARK_MAX_SEQUENCE:
+                eligible_rows += 1
+                spread = data["ask"] - data["bid"]
+                spreads.append(spread)
+                quote_lags.append(data["last_quote_lag_ms"])
+                category = (data["boundary_status"], data["clock_quality"])
+                category_counts[category] += 1
+
+                if min_time_msc is None or tick_msc < min_time_msc:
+                    min_time_msc = tick_msc
+                if max_time_msc is None or tick_msc > max_time_msc:
+                    max_time_msc = tick_msc
+
+                if sequence in POINT_SEQUENCES:
+                    sampled_rows[sequence] = row_typed
+
+            # The sample is one continuous sequence; retain all tick times
+            # for the independent four-window reference after the first pass.
 
         if file_rows != expected["rows"]:
             raise BenchmarkError(
@@ -679,16 +679,16 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
     eligible_times: list[tuple[int, float, int]] = []
     for source_file in files:
         for row in iter_source_records(source_file.path, expected_rows=source_file.rows):
-                sequence = int(row["tick_sequence"])
-                if sequence > EXPECTED_BENCHMARK_MAX_SEQUENCE:
-                    continue
-                eligible_times.append(
-                    (
-                        int(row["tick_time_msc_server"]),
-                        float(row["ask"]) - float(row["bid"]),
-                        int(row["last_quote_lag_ms"]),
-                    )
+            sequence = int(row["tick_sequence"])
+            if sequence > EXPECTED_BENCHMARK_MAX_SEQUENCE:
+                continue
+            eligible_times.append(
+                (
+                    int(row["tick_time_msc_server"]),
+                    float(row["ask"]) - float(row["bid"]),
+                    int(row["last_quote_lag_ms"]),
                 )
+            )
 
     if len(eligible_times) != EXPECTED_ROW_COUNT:
         raise BenchmarkError("Independent window reference row count mismatch")
@@ -728,11 +728,11 @@ def audit_fixture(run_dir: Path) -> FixtureReference:
     category_lags: dict[tuple[str, str], list[int]] = defaultdict(list)
     for source_file in files:
         for row in iter_source_records(source_file.path, expected_rows=source_file.rows):
-                if int(row["tick_sequence"]) > EXPECTED_BENCHMARK_MAX_SEQUENCE:
-                    continue
-                key = (row["boundary_status"], row["clock_quality"])
-                category_spreads[key].append(float(row["ask"]) - float(row["bid"]))
-                category_lags[key].append(int(row["last_quote_lag_ms"]))
+            if int(row["tick_sequence"]) > EXPECTED_BENCHMARK_MAX_SEQUENCE:
+                continue
+            key = (row["boundary_status"], row["clock_quality"])
+            category_spreads[key].append(float(row["ask"]) - float(row["bid"]))
+            category_lags[key].append(int(row["last_quote_lag_ms"]))
 
     return FixtureReference(
         files=files,
@@ -778,17 +778,17 @@ def iter_typed_rows(files: Sequence[SourceFile]) -> Iterator[tuple[Any, ...]]:
     count = 0
     for source_file in files:
         for row in iter_source_records(source_file.path, expected_rows=source_file.rows):
-                source_record_number = row.csv_record_number
-                sequence = int(row["tick_sequence"])
-                if sequence > EXPECTED_BENCHMARK_MAX_SEQUENCE:
-                    continue
-                count += 1
-                yield typed_row(
-                    row,
-                    source_file.relative_path,
-                    source_file.sha256,
-                    source_record_number,
-                )
+            source_record_number = row.csv_record_number
+            sequence = int(row["tick_sequence"])
+            if sequence > EXPECTED_BENCHMARK_MAX_SEQUENCE:
+                continue
+            count += 1
+            yield typed_row(
+                row,
+                source_file.relative_path,
+                source_file.sha256,
+                source_record_number,
+            )
     if count != EXPECTED_ROW_COUNT:
         raise BenchmarkError(f"Loader yielded {count} rows, expected {EXPECTED_ROW_COUNT}")
 
