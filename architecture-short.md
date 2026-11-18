@@ -577,13 +577,14 @@ The operator's full suite passed **289/289 tests in 23.141 seconds** on commit `
 
 **Next:** build the P0 subprocess crash/restart tests against persistent disposable DuckDB files. Prove no partial state after a pre-COMMIT kill and exact-once/no-op behavior after a post-COMMIT lost acknowledgement. Then measure P1 resource limits on the pinned host. Use only HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD as real market input; synthetic data remains test-only. Do not create production `research.duckdb`, alter the active collector/raw archive/SQLite catalogue, add another data family, publish LIVE reports, train/authorize Qwen or enable broker execution.
 
-## 25. Persistent-file crash harness added, validation pending (2026-11-18)
+## 25. Persistent-file crash harness: pinned-host PASS (2026-11-18)
 
-The new test module exercises the real admission state machine and streaming tick writer in child processes against a persistent disposable DuckDB file.
+Both real subprocess crash cases passed on branch HEAD `0d1cffc`: 2/2 in 0.671 seconds. The complete research suite passed **305/305 in 13.442 seconds (OK)**. The test kills a real child process with SIGKILL using persistent disposable DuckDB files. Pre-COMMIT flushes left no partial facts/admission state and replay admitted once; post-COMMIT lost acknowledgement preserved the complete commit and retry returned NOOP. This is local host evidence, not CI.
 
-- **Pre-COMMIT SIGKILL:** three rows are flushed through one-row Appender batches; the child pauses inside the still-open admission transaction. After SIGKILL and reopen, every admission/fact table must be empty. Replaying must produce one BASELINE followed by an idempotent NOOP.
-- **Post-COMMIT lost acknowledgement:** the child pauses after the original transaction context has completed COMMIT but before apply_snapshot() returns. After SIGKILL and reopen, the full baseline must exist. Retrying must be NOOP with no duplicate rows or events.
+## 26. Next: process-lifetime DuckDB writer lock (design reviewed, implementation pending)
 
-The deterministic synthetic fixture is software-test input only. Every temporary database/archive/marker is confined to TemporaryDirectory. The harness is committed in 2296b1510c9b39339e2f32940f472214a9df3527, but has not yet run on the pinned host. The prior 303-test result does not include these two new tests.
+Use one stable sidecar per canonical database path and acquire Linux `flock(LOCK_EX | LOCK_NB)` before opening DuckDB read-write. Keep the descriptor for the writer-process lifetime; close DuckDB before releasing it.
 
-Run this file alone first with unittest discover and pattern test_tick_archive_crash_recovery.py, then run the full research suite. Production research.duckdb remains prohibited. Writer-lock contention/release and the P1 resource envelope remain separate gates.
+Never unlink the sidecar: stale file presence is not stale ownership and unlink/recreate can create competing inodes. SIGKILL should release the kernel lock without file deletion. A second cooperating writer fails closed. Reject symlinked/non-regular lock targets, do not create a missing parent, and use no-follow/close-on-exec flags. The lock is advisory and does not stop uncooperative direct DuckDB clients. Do not fork while holding it. No PID leases, distributed lock, Quack or DuckLake for this single-writer MVP.
+
+Required tests: lock-before-open, second-process rejection, normal close/release, SIGKILL/reacquire, same sidecar inode, unsafe symlink/non-regular paths, no parent creation, release on DuckDB-open failure and no exec'd-child descriptor inheritance. Production `research.duckdb` remains prohibited.
