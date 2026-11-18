@@ -1,6 +1,6 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
-**Status:** Research-only design and implementation record; no broker execution capability. The current HFM LIVE-only parser, archive and data-foundation milestones are recorded in §§11.19–11.33. No other instrument/environment dataset is approved for this workstream; synthetic fixtures are software tests only. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. On earlier baseline commit `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, DuckDB 2.0.0 and the complete 264-test research suite passed on the pinned host. Native gzip CSV ordinality is NO-GO as source identity; strict Python logical-record parsing and separate full-stream gzip integrity verification remain mandatory. Pinned-host synthetic parser-path costs are recorded in §11.20; the reviewed transactional tick-writer design is recorded in §11.22. The typed v1 schema/converter, verified archive descriptor, callback contract and streaming archive writer passed the complete 303-test research unit suite on the pinned host for implementation commit `c606e26fe18e15d6890719dc879581ca26e69372` (13.134 seconds, 2026-11-18). Persistent-process crash/restart, lost-commit-ack replay, writer-lock and persistent process-restart gates are accepted at their tested scope. Optional writer metrics passed pinned-host validation (12/12 focused; 321/321 full suite). The manifest-bound P1 profiler passed its focused tests and synthetic gate, and its real-source three-repetition HFM LIVE XAUUSD baseline profile completed with exact profiled-database export/import and independent rebuild equivalence. The result is P1_PROFILE_COMPLETED_NOT_YET_SLO_ACCEPTED; the cadence-derived throughput SLO, confirmatory run and production fact-store gate remain open. The two-case persistent-file subprocess crash harness passed on the pinned host: 2/2 focused SIGKILL tests in 0.671 seconds and 305/305 full research tests in 13.442 seconds at branch test baseline `0d1cffc` (2026-11-18). The process-level writer-lock and restart/reconciliation gates passed pinned-host validation at their tested scope. The real-source baseline profile is complete; throughput-SLO confirmation and production-worker integration remain open.
+**Status:** Research-only design and implementation record; no broker execution capability. The current HFM LIVE-only parser, archive and data-foundation milestones are recorded in §§11.19–11.34. No other instrument/environment dataset is approved for this workstream; synthetic fixtures are software tests only. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. On earlier baseline commit `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, DuckDB 2.0.0 and the complete 264-test research suite passed on the pinned host. Native gzip CSV ordinality is NO-GO as source identity; strict Python logical-record parsing and separate full-stream gzip integrity verification remain mandatory. Pinned-host synthetic parser-path costs are recorded in §11.20; the reviewed transactional tick-writer design is recorded in §11.22. The typed v1 schema/converter, verified archive descriptor, callback contract and streaming archive writer passed the complete 303-test research unit suite on the pinned host for implementation commit `c606e26fe18e15d6890719dc879581ca26e69372` (13.134 seconds, 2026-11-18). Persistent-process crash/restart, lost-commit-ack replay, writer-lock and persistent process-restart gates are accepted at their tested scope. Optional writer metrics passed pinned-host validation (12/12 focused; 321/321 full suite). The manifest-bound P1 profiler passed its focused tests and synthetic gate, and its real-source three-repetition HFM LIVE XAUUSD baseline profile completed with exact profiled-database export/import and independent rebuild equivalence. The result is P1_PROFILE_COMPLETED_NOT_YET_SLO_ACCEPTED; the cadence-derived throughput SLO, confirmatory run and production fact-store gate remain open. The two-case persistent-file subprocess crash harness passed on the pinned host: 2/2 focused SIGKILL tests in 0.671 seconds and 305/305 full research tests in 13.442 seconds at branch test baseline `0d1cffc` (2026-11-18). The process-level writer-lock and restart/reconciliation gates passed pinned-host validation at their tested scope. The real-source baseline profile is complete; throughput-SLO confirmation and production-worker integration remain open.
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
 **Date:** 2026-11-18
@@ -1927,3 +1927,85 @@ All writable work was inside per-repetition temporary directories; the successfu
 The exact-source baseline, three-repetition ingestion, process handoff and profiled normalized-database export/import plus independent source rebuild are complete for this tick-only population. Do not call this a throughput-SLO pass. The profiler itself reports `throughput_slo: NOT_SET: derive from observed collection cadence, backlog and recovery window`. The next step is to establish actual collector/source-path cadence, expected maximum backlog and recovery window; derive a throughput threshold with explicit headroom; freeze it before running a distinct confirmatory profile against a separately reviewed current manifest.
 
 This does not prove continuous market-history coverage, raw SQLite catalogue/archive disaster recovery, production worker integration, other source-family adapters, descriptive research completeness, Qwen shadow-decision quality or broker execution safety. No production `research.duckdb`, trading decision service or broker authority is authorized by this run.
+
+
+## 11.34 Collector cadence, raw-archive freshness and recovery-capacity audit — design (2026-11-18)
+
+**Status: design only. No cadence measurement, numeric throughput SLO or confirmatory profile is claimed by this section.** The goal is to derive workload and recovery requirements from already archived HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD evidence without altering the running MT5 terminal or source data.
+
+### Source facts pinned from code
+
+The repository collector is research/tools/mt5/JollaGoldReadOnlyCollector.mq5, version 1.05:
+
+| Contract | Repository value | How to interpret it |
+|---|---:|---|
+| InpTimerMilliseconds default | 500 ms | Requested event period, not measured poll interval |
+| Valid timer range | 100–10,000 ms | Runtime input validation |
+| InpInitialTickLookbackMinutes default | 15 min | Initial cursor/backfill window; separate from steady state |
+| InpMaxTicksPerPoll default | 20,000 | Requested CopyTicks array bound per attempt |
+| Valid tick cap | 100–100,000 | Runtime input validation |
+| Clock/quote/forming-bar cadence | 5 sec | Auxiliary capture inside OnTimer |
+| Tick output path | ticks_XAUUSD_YYYYMMDD_HH.csv | Hour derived from tick event time; file can be appended/revised |
+| Poll metric path | tick_poll_metrics.csv | One run-level log, appended per recorded CopyTicks attempt |
+
+OnTimer increments g_poll_count, invokes CollectTicks once for each active symbol, then performs specification/bar work; every five seconds it also writes clock, quote and forming-bar observations. AppendTickPollMetric records started_monotonic_us, finished_monotonic_us, duration_us, returned_count, rows_persisted, cursor state, batch_capped, API/boundary status and outcome. The metric duration_us is only the CopyTicks call interval. It excludes subsequent CSV serialization/flush and the rest of the OnTimer handler.
+
+The first non-empty CopyTicks call may include a 15-minute historical lookback and terminal history synchronization. Its cursor_initialized_before=false rows must be reported as startup/backfill, not merged silently into steady-state rates. Later queries start inclusively from the last accepted millisecond/occurrence cursor; returned_count can include already-seen boundary records, whereas rows_persisted counts only newly written rows. A batch_capped result can continue through the verified cursor; it is not itself a loss event. A non-zero API error, unverifiable overlap, persistence failure or cap with no cursor progress pauses the symbol.
+
+CollectTicks returns before recording new metrics after cursor_stalled is set, and a failed SymbolInfoTick or failed metric-file write can also leave gaps. For one configured symbol, poll_sequence corresponds to the outer timer counter when a metric is successfully recorded. Compare consecutive sequence values and compare the maximum metric sequence to final manifest.poll_count for STOPPED runs. RUNNING manifests have no final poll count and are partial snapshots.
+
+The official MQL5 event documentation states that a timer event is not added when a timer event is already queued or being processed, and millisecond timer delivery is hardware-limited to no more than once every 10–16 ms. The official CopyTicks documentation states that first-call history synchronization can wait up to 45 seconds in an Expert Advisor/script and may return currently available data on timeout while synchronization continues. These semantics reinforce why the 500 ms setting is not a lossless callback guarantee and why startup timing must be separate: https://www.mql5.com/en/docs/eventfunctions/eventsetmillisecondtimer, https://www.mql5.com/en/docs/event_handlers/ontimer, https://www.mql5.com/en/docs/series/copyticks.
+
+The raw archiver at research/tools/xauusd_market_data/ingest.py is currently an operator-invoked CLI, not a daemon or scheduled job; it defaults to a three-second settle check. It scans source files and snapshots stable revisions as immutable gzip objects. A tick file's hourly event-time partition can remain appendable until the cursor writes into another hour or the collector stops. Thus collector poll cadence, archive scan/snapshot cadence, and normalized writer throughput are separate service objectives. The repository does not yet provide an automated archive schedule or a production normalized-ingestion worker.
+
+### Audit implementation contract
+
+Planned tool: research/tools/xauusd_market_data/audit_collector_cadence.py.
+
+Inputs are the existing index.sqlite3 and archive root. The command must not invoke connect_catalogue() because that path can create/migrate the database or change journal settings. It must use SQLite URI mode=ro, PRAGMA query_only=ON, a bounded read transaction for run/head/history/object metadata, and close the SQLite snapshot before reading/decompressing archive files.
+
+For each candidate run, verify both database scope and archived manifest.csv: account mode LIVE, exact HFMarketsKE-Live2, HFM company identity, exact configured_symbols=XAUUSD, collector identity/version and runtime settings. The run ID embedded in each metric/tick record must match the manifest. Do not infer the symbol scope from broker/server alone because poll metrics can contain multiple symbols.
+
+For manifest.csv, tick_poll_metrics.csv and every selected ticks_XAUUSD_*.csv path:
+1. Read all source_file_observations in ID order and require count, current head hash/size/object ID and final observation to agree with source_path_heads.
+2. Verify each referenced source_objects identity and deterministic source-object ID. Consume each gzip through EOF so CRC/trailer errors are exercised; verify decompressed byte count, SHA-256 and exact header fingerprint.
+3. Accept only a complete FIRST_SEEN then APPEND_ONLY history. For every append, prove the new decompressed bytes begin with the entire prior version. Reject MIGRATION_BOOTSTRAP, reversion, shrink, prefix-changed/unknown, missing/corrupt objects or any ambiguous history from throughput denominators.
+4. Parse verified bytes with csv_records.read_csv_records; reject duplicate headers, blank logical records, missing/surplus columns and invalid UTF-8. Validate exact run/symbol and all numeric/status invariants before computing a summary.
+
+Metric validation includes monotonic counters (started <= finished, duration == finished - started), strictly increasing positive poll sequence, requested count matching manifest settings, valid statuses/outcomes, returned_count >= -1, non-negative rows_persisted, and rows_persisted <= max(returned_count, 0). Require batch_capped to agree with the return count/requested cap. Do not assume missing poll records are idle polls.
+
+### Required terminal-only report
+
+Per run, report:
+- run tuple, collector version, configured timer/cap/lookback, source manifest run status and source observation/history counts;
+- poll metric row count, poll-sequence start/end/gaps, final manifest.poll_count and unmeasured tail callbacks for STOPPED runs;
+- monotonic start-to-start interval quantiles for adjacent recorded sequences only, maximum interval, and fraction above configured period; do not label them a perfect OnTimer trace;
+- CopyTicks API duration quantiles separately from inter-call intervals;
+- total/startup/steady-state rows_persisted, returned/overlap counts, per-poll row quantiles, cap hits with continuation, API errors, unverified boundaries, persistence failures and terminal pause outcomes;
+- full archived tick-path count and per-path records, total tick rows, summed rows_persisted reconciliation, event-time minimum/maximum and observed burst counts/rates over rolling 1s/1m/5m/15m/60m windows;
+- STOPPED-complete vs RUNNING-partial status and every explicit exclusion/reconciliation mismatch.
+
+Tick event times are broker-server event timestamps. Do not apply a fixed UTC offset or use them as local time. Event-time burst maxima are empirical observations over the present verified files, not a bound on all market regimes. Do not treat missing minutes or missing hourly files as no activity.
+
+The stdout JSON report must explicitly say that it is not a numeric SLO and cannot certify continuous history. It must create no JSON output file, result log, DuckDB database, cache or retained temporary artifact. The catalogue/archive and all MT5 runtime files must remain byte-identical/read-only.
+
+### Recovery-capacity derivation
+
+After observing the actual event-time load, use a conservative sustained input rate λ in ticks/second, a declared maximum processing outage D, a required recovery window R, and explicit headroom multiplier H. During the outage, backlog grows by λD; while recovering over R, new arrivals add λR. Therefore a continuous processing capacity must satisfy:
+
+μ >= H × (λD + λR) / R = H × λ × (1 + D/R).
+
+Use a sustained observed window appropriate to the intended guarantee, not one arbitrary poll, one exceptional spike or the mean of a sparse capture. State which windows have complete coverage and which are partial. Choose D/R/H as explicit product/operations requirements, not values reverse-engineered to make the current profiler look sufficient.
+
+This is only the normalized writer capacity floor. Raw archive freshness also needs a declared scan interval/settle policy and backlog behavior; today the CLI is operator-run. The confirmatory throughput profile must use the resulting frozen numeric target and a separately reviewed current source manifest. Production research.duckdb remains prohibited pending that gate, production-worker/archive scheduling design and separate authorization.
+
+### Plan challenge
+
+- Do not set the target to the P1 measured 2.7–2.9k rows/s; that measures a disposable batch replay, not real event arrivals.
+- Do not multiply a nominal 500 ms timer by all ticks as though no timer callbacks coalesce; inspect actual monotonic intervals and poll sequence coverage.
+- Do not count returned_count as new work because the cursor is inclusive; count rows_persisted and reconcile to immutable tick files.
+- Do not use CopyTicks API duration as full handler/DB latency; report it separately.
+- Do not include initial history lookback in steady state, or extend a run's cadence after a pause when CollectTicks has stopped recording.
+- Do not treat a cap with cursor progress as failure, or a RUNNING source snapshot as a complete run.
+- Do not infer archive scan frequency from the hourly tick file name; ingest.py currently has no scheduler.
+- Do not modify or restart the active terminal to make the sample larger. If the existing verified capture is insufficient, document the limitation and plan a separately authorized future capture only after the read-only audit.
