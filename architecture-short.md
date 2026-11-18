@@ -245,13 +245,13 @@ Assessment revision identity is fixed in commit `e05052232b5e5a584da39e90b570cc1
 
 Host acceptance on 2026-11-17: **41/41** focused archive-catalogue tests and **117/117** full research tests passed. The worktree was clean at the remote branch head. Non-failing ResourceWarnings from existing test fixtures/connection handling remain cleanup work. The active MT5 collector was not modified, and production `research.duckdb` remains uncreated.
 
-### Current limitations that affect normalizer readiness
+### Historical limitations snapshot (2026-11-17; current status is updated in Sections 20–21)
 
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship, including REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. `chunks.validation_status='valid'` can describe a structurally valid file whose revision is unsafe to append.
 2. **Admission and catalogue verification are implemented, but the real fact loader is not.** `source_admission.py` persists quarantine, checkpoints and source epochs; `catalogue_snapshot.py` produces a verified one-path snapshot from SQLite metadata and immutable archives. They remain separate from `ingest.py` and no production fact writer is connected. The tested fact-writer callback proves transaction atomicity only with synthetic rows. See `architecture.md` §16.8.8–§16.8.9 and detailed research design §11.9–§11.10.
 3. **The snapshot reconciliation tool is host-accepted; real-data coverage is not.** `snapshot_reconciliation.py` passed 34/34 focused tests, 18/18 publisher regression tests and the 206/206 full suite at `444cbf1`. It audits published JSON, catalogue rows and content-identifiable canonical gzip orphans. A read-only audit against the actual published LIVE directory and existing catalogue is still required before any whole-directory coverage claim or repair.
 4. **The raw LIVE archive is still incomplete after two failed writes.** The canonical-row/retry fix passed 43 archive tests and 216 full research tests at `1c99aa1`, but the next LIVE retry found an underscored run ID parsed as a huge integer and raised SQLite `OverflowError`. Read-only audit found 119 valid gzip objects, all unregistered, and a healthy but empty catalogue. The strict decimal/int64 parser and malformed 16-column event regression are committed at `f00a1e4`. Host acceptance passed 44 archive tests, 25 ingestor tests and 217 full-suite tests on `e2cf6f2`. A further fail-closed projection fix is committed at `a35db1a`: any malformed event row now stores all three optional numeric projections as `NULL`, while retaining exact raw bytes/fingerprint. The latest change awaits host tests. Preserve the partial archive; do not delete/recreate or retry until the new tests pass. See `architecture.md` §16.8.12–§16.8.13 and PRD.md §17.13–§17.14.
-5. **Gzip suffix cost and source-record numbering remain unproven.** DuckDB 2.0.0 may parse/decompress a full gzip object despite logical ordinality filtering; BOM, LF/CRLF, quoted fields, blank lines and terminal-newline semantics still require measured validation.
+5. **Parser gate completed:** DuckDB 2.0.0 native gzip CSV ordinality is NO-GO as source identity. The strict Python logical-record parser remains authoritative, with separate full-stream gzip integrity verification. Pinned-host synthetic parser-path costs and their limits are summarized in Section 21.
 
 ### Normative source admission rules
 
@@ -272,19 +272,19 @@ The `--archive-root` flag remains optional for backward compatibility. For every
 
 ### Gzip and suffix processing
 
-DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still decompress and parse the complete object before excluding committed rows. Benchmark the pinned DuckDB 2.0.0 behavior and prove BOM/newline/quoted-field/physical-row-number semantics before choosing the production append strategy. Do not split CSV by newline without a proven one-record-per-physical-line contract.
+Pinned-host DuckDB 2.0.0 tests reject native `read_csv ... WITH ORDINALITY` as source identity. Blank logical records are skipped and malformed-quote strictness differs by reader mode. Use the canonical strict Python logical-record parser and independently verify gzip through EOF/CRC, decompressed size and SHA-256. The strict parser plus bounded Appender measured 3.592350 seconds on the synthetic fixture; production-normalizer throughput remains to be qualified. Do not split compressed CSV by physical newline.
 
 ### Remaining gates
 
-1. Initialize and host-verify the immutable raw archive/catalogue from explicitly selected LIVE / HFMarketsKE-Live2 source runs. Then run and review the read-only snapshot coverage audit against the ten published LIVE snapshots and that existing catalogue. Do not use `--apply` until findings have been reviewed.
+1. **Completed:** the 271-object LIVE archive/catalogue integrity verification and read-only reconciliation of all ten published LIVE snapshots. All ten were reported CATALOGUED_AND_VERIFIED; zero missing catalogue rows, missing archives or unidentifiable/recoverable gzip orphans.
 2. Complete exporter/collector coexistence using a recorded baseline and exporter-enabled window across multiple M15 boundaries; do not disturb the active collector.
 3. Complete a clean MetaEditor compile for the intended exporter build without installing it over or changing the active collector/runtime.
-4. Measure DuckDB 2.0.0 gzip/ordinality decompression and parsing cost, and prove CSV source-record numbering for BOM, LF/CRLF, blank-line, quoted-field and malformed-record cases.
-5. Only after those gates, implement the normalized LIVE / HFMarketsKE-Live2 / XAUUSD fact loader with transactional DuckDB checkpoints and failure-injection coverage. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
+4. **Completed in Section 21:** DuckDB 2.0.0 ordinality matrix and synthetic cost benchmark. Native ordinality is NO-GO; strict Python logical-record numbering remains mandatory.
+5. After the remaining design and operational gates, implement the normalized LIVE / HFMarketsKE-Live2 / XAUUSD tick fact writer with transactional DuckDB checkpoints and failure-injection coverage. Production `research.duckdb` remains uncreated. XAUUSD247 remains excluded and preserved separately.
 
-### Next XAUUSD research gate: close snapshot-coverage and source-record contracts
+### Historical next gate (as of 2026-11-17; superseded by Sections 20–21)
 
-The adapter/state boundary remains host-accepted at `8006f6f`. Snapshot reconciliation is now host-accepted at `444cbf1`: **34/34** reconciliation tests, **18/18** publisher tests and **206/206** full research tests passed with exit code 0 and a clean worktree on Python 3.14.4 / DuckDB 2.0.0. The next gate is safe, explicitly scoped creation of the missing LIVE raw archive/catalogue, followed by a read-only audit of the actual published LIVE directory against it. Exporter/collector coexistence, MetaEditor verification, gzip/ordinality and source-record semantics remain separate gates. Only after those gates should normalized facts and a production loader be implemented. No production `research.duckdb` is authorized.
+This earlier checkpoint predates the verified 271-object LIVE archive/catalogue and ten-snapshot read-only reconciliation, as well as the pinned DuckDB parser experiment. The current parser decision, 264-test acceptance and synthetic cost results are recorded in Sections 20–21. Exporter/collector coexistence and clean MetaEditor compile remain separate operational gates; no production `research.duckdb` is authorized.
 
 
 ### Raw LIVE archive bootstrap status — 2026-11-17

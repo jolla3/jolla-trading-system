@@ -300,7 +300,7 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -m unittest discover \
   -p 'test_*.py' -v
 ```
 
-The focused reconciliation, publisher regression and full research suites have passed on the host. The next step is the default read-only CLI audit against the real published directory and existing archive catalogue. Review the complete report before considering repair. CLI audit example:
+The focused reconciliation, publisher regression and full research suites passed on the host. The subsequent read-only audit of the actual published LIVE directory reported all ten snapshots as `CATALOGUED_AND_VERIFIED`, with zero missing catalogue rows, missing archives, recoverable gzip orphans or unidentifiable gzip orphans. The observed 271-object raw archive was also integrity-verified. The example below remains available for a future re-audit:
 
 ```bash
 "$PY" -B research/tools/xauusd_market_data/snapshot_reconciliation.py \
@@ -312,11 +312,11 @@ After reviewing a complete audit report and confirming its exact scope, repair r
 
 ### Gzip and suffix processing
 
-The canonical strict Python logical-CSV reader and the pinned eight-file source fixture audit are accepted. The remaining question is DuckDB 2.0.0 native `read_csv ... WITH ORDINALITY` parity with that reader's one-based logical data-record identity for BOM, newline, blank-record, quoted-field, multiline and malformed-width cases. Native gzip ordinal filtering may still decompress and parse the complete object before skipping committed rows, so benchmark its actual cost against only source-identity-safe alternatives. Do not split CSV by physical newline without a proven one-record-per-physical-line contract.
+The pinned-host DuckDB 2.0.0 experiment closed the parser question: native `read_csv ... WITH ORDINALITY` is NO-GO as source identity. The matrix found blank-record omission in both modes and inconsistent unterminated-quote rejection. Use the canonical strict Python logical-record parser; keep full gzip EOF/CRC, decompressed-size and SHA-256 verification separate. The strict Python plus bounded Appender path measured 3.592350 seconds on the synthetic 183,273-row fixture, but production-normalizer throughput remains unqualified. Never split compressed CSV by physical newline.
 
 ### Required gates before implementation
 
-Run and review the real-data snapshot coverage audit; complete exporter/collector coexistence and source-default host verification with a clean MetaEditor compile; measure gzip/ordinality processing cost and prove source record numbering. Source admission, the read-only catalogue snapshot adapter and snapshot reconciliation tool are already host-accepted against disposable fixtures. Develop the analysis functions and quality checks in parallel using an explicitly separate Gold247 engineering dataset plus synthetic edge fixtures; do not admit that dataset to the HFM LIVE XAUUSD store or mix its results into the LIVE baseline. The LIVE ingestion path remains exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD and requires transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated until the parser, source-family, archive-integrity, transaction and recovery gates pass.
+The real-data read-only archive/catalogue and published-snapshot audits have been completed for the observed state: 271 raw archive objects verified and all ten published LIVE snapshots reported CATALOGUED_AND_VERIFIED. The DuckDB parser/ordinality gate is complete and native ordinality is NO-GO. The remaining operational gates are exporter/collector coexistence and clean MetaEditor compile; the remaining implementation gates are typed source-family adapters and the reviewed tick-only transactional fact writer. Continue pure analysis-function development against synthetic fixtures and the separate Gold247 engineering namespace only. The LIVE ingestion path remains exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD and requires transactional DuckDB checkpoints. Production `research.duckdb` remains uncreated until parser, source-family, transaction and recovery gates pass.
 
 ## One-symbol XAUUSD snapshot exporter
 
