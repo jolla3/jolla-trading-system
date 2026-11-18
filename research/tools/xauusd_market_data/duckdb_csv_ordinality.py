@@ -348,7 +348,7 @@ def cost_row(sequence: int, raw_fields: tuple[str, ...]) -> dict[str, str]:
         "batch_fresh_count": "1",
         "batch_capped": "false",
     }
-    return {name: row[name] for name in RAW_FIELDS}
+    return {name: row[name] for name in raw_fields}
 
 
 def create_cost_fixture(
@@ -357,7 +357,7 @@ def create_cost_fixture(
 
     with gzip.open(path, "wt", encoding="utf-8", newline="") as target:
         writer = csv.writer(target, lineterminator="\n")
-        writer.writerow(RAW_FIELDS)
+        writer.writerow(raw_fields)
         for sequence in range(1, row_count + 1):
             row = cost_row(sequence, raw_fields)
             writer.writerow([row[name] for name in raw_fields])
