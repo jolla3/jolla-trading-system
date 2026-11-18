@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.05"
+#property version   "1.06"
 #property description "Jolla HFM Gold Research Collector - READ ONLY. No trade or position APIs."
 
 #include "JollaCsvWriter.mqh"
@@ -18,6 +18,8 @@ struct SymbolState
    string symbol;
    bool   cursor_initialized;
    bool   cursor_stalled;
+   string tick_stream_status;
+   int    tick_stream_status_sequence;
    long   last_tick_msc;
    int    last_tick_msc_occurrences;
    long   tick_sequence;
@@ -328,6 +330,34 @@ void AppendManifest(const string key,const string value)
    FileClose(h);
    if(!row_ok)
       PrintFormat("COLLECTOR_MANIFEST_ROW_WRITE_FAILED path=%s key=%s",path,key);
+}
+
+void SetTickStreamStatus(const int index,const string status,const string reason)
+{
+   if(index<0 || index>=ArraySize(g_symbols))
+      return;
+
+   string previous=g_symbols[index].tick_stream_status;
+   if(previous==status)
+      return;
+
+   g_symbols[index].tick_stream_status=status;
+   g_symbols[index].tick_stream_status_sequence++;
+   int transition=g_symbols[index].tick_stream_status_sequence;
+   string symbol=g_symbols[index].symbol;
+   string state_key="tick_stream_state_"+SafeName(symbol)+"_"+IntegerToString(transition);
+   string detail=StringFormat(
+      "from=%s to=%s reason=%s cursor_msc=%I64d cursor_occurrences=%d tick_sequence=%I64d batch_sequence=%I64d",
+      previous,status,reason,g_symbols[index].last_tick_msc,
+      g_symbols[index].last_tick_msc_occurrences,g_symbols[index].tick_sequence,
+      g_symbols[index].batch_sequence
+   );
+
+   // Unique transition keys avoid conflicting duplicate manifest fields.
+   AppendManifest(state_key,status);
+   AppendEvent("TICK_STREAM_STATUS",symbol,detail);
+   PrintFormat("COLLECTOR_TICK_STREAM_STATUS symbol=%s from=%s to=%s transition=%d reason=%s",
+               symbol,previous,status,transition,reason);
 }
 
 void WriteClockSample()
@@ -858,8 +888,11 @@ void CollectTicks(const int index)
 
    if(!SymbolInfoTick(symbol,current))
    {
+      int symbol_info_error=GetLastError();
       AppendEvent("SYMBOL_INFO_TICK_FAILED",symbol,
-                  "SymbolInfoTick failed: "+IntegerToString(GetLastError()));
+                  "SymbolInfoTick failed: "+IntegerToString(symbol_info_error));
+      SetTickStreamStatus(index,"RETRYING_SYMBOL_INFO_ERROR",
+                          "SymbolInfoTick failed; the next timer callback will retry");
       return;
    }
 
@@ -902,6 +935,8 @@ void CollectTicks(const int index)
 
    if(copied<0)
    {
+      SetTickStreamStatus(index,"RETRYING_COPY_ERROR",
+                          "CopyTicks returned -1; the next timer callback will retry");
       AppendEvent("COPY_TICKS_ERROR",symbol,
                   "CopyTicks returned -1; error="+IntegerToString(copy_error));
       AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
@@ -916,8 +951,12 @@ void CollectTicks(const int index)
       string api_status=(copy_error==0?"EMPTY":"EMPTY_ERROR");
       string outcome=(copy_error==0?"NO_NEW_TICKS":"EMPTY_WITH_ERROR");
       if(copy_error!=0)
+      {
+         SetTickStreamStatus(index,"RETRYING_COPY_ERROR",
+                             "CopyTicks returned zero with an API error; retry remains enabled");
          AppendEvent("COPY_TICKS_EMPTY_WITH_ERROR",symbol,
                      "CopyTicks returned zero; error="+IntegerToString(copy_error));
+      }
       else if(initializing_cursor)
          AppendEvent("TICK_CURSOR_WARMING",symbol,
                      "Initial lookback returned no rows; retrying the same bounded window");
@@ -1045,6 +1084,8 @@ void CollectTicks(const int index)
    if(!persisted)
    {
       g_symbols[index].cursor_stalled=true;
+      SetTickStreamStatus(index,"STALLED_PERSISTENCE",
+                          "tick batch persistence failed; cursor is paused for this run");
       AppendBatchEvent("TICK_BATCH_PERSISTENCE_FAILED",symbol,
           "One or more rows could not be persisted; cursor paused and interval marked incomplete",
           batch_sequence,from_msc,next_msc);
@@ -1060,6 +1101,8 @@ void CollectTicks(const int index)
    if(copy_error!=0)
    {
       g_symbols[index].cursor_stalled=true;
+      SetTickStreamStatus(index,"STALLED_COPY_ERROR",
+                          "CopyTicks returned rows with a non-zero error; continuity is unproven");
       AppendBatchEvent("TICK_CURSOR_PAUSED_COPY_ERROR",symbol,
           "Rows were preserved, but CopyTicks reported an error; continuity is unproven so cursor will not advance",
           batch_sequence,from_msc,next_msc);
@@ -1075,6 +1118,8 @@ void CollectTicks(const int index)
    if(overlap_mismatch)
    {
       g_symbols[index].cursor_stalled=true;
+      SetTickStreamStatus(index,"STALLED_UNVERIFIED",
+                          "cursor overlap/order could not be verified; raw rows retained without cursor advancement");
       AppendBatchEvent("TICK_CURSOR_PAUSED_UNVERIFIED",symbol,
           "Unverifiable overlap persisted as raw evidence; cursor remains at its previous verified boundary",
           batch_sequence,from_msc,next_msc);
@@ -1104,6 +1149,8 @@ void CollectTicks(const int index)
       if(next_msc==old_msc && next_count==old_count)
       {
          g_symbols[index].cursor_stalled=true;
+         SetTickStreamStatus(index,"STALLED_CAP_NO_PROGRESS",
+                             "batch cap was reached without cursor progress; cursor is paused");
          outcome="CAP_NO_PROGRESS_PAUSED";
          AppendBatchEvent("TICK_CURSOR_STALLED",symbol,
              "Batch cap produced no cursor progress; symbol polling is paused to avoid duplicates or silent loss",
@@ -1112,6 +1159,9 @@ void CollectTicks(const int index)
       else
          outcome="CAP_CONTINUE";
    }
+
+   if(!g_symbols[index].cursor_stalled)
+      SetTickStreamStatus(index,"ACTIVE","latest CopyTicks batch was persisted with a verified cursor boundary");
 
    AppendTickPollMetric(symbol,from_msc,InpMaxTicksPerPoll,cursor_initialized_before,
        cursor_msc_before,cursor_occurrences_before,call_started_server,call_finished_server,
@@ -1454,7 +1504,7 @@ int OnInit()
               SafeName(g_server)+"\\"+g_run_id;
 
    AppendManifest("collector_name","JollaGoldReadOnlyCollector");
-   AppendManifest("collector_version","1.05");
+   AppendManifest("collector_version","1.06");
    AppendManifest("run_id",g_run_id);
    AppendManifest("account_mode",g_account_mode);
    AppendManifest("broker_company",g_company);
@@ -1502,6 +1552,8 @@ int OnInit()
       g_symbols[n].symbol=raw_symbols[i];
       g_symbols[n].cursor_initialized=false;
       g_symbols[n].cursor_stalled=false;
+      g_symbols[n].tick_stream_status="NOT_STARTED";
+      g_symbols[n].tick_stream_status_sequence=0;
       g_symbols[n].last_tick_msc=0;
       g_symbols[n].last_tick_msc_occurrences=0;
       g_symbols[n].tick_sequence=0;
@@ -1555,6 +1607,8 @@ int OnInit()
    AppendManifest("start_server_time_calculated",ServerDateTime(TimeTradeServer()));
    AppendManifest("start_last_quote_server_time",ServerDateTime(TimeCurrent()));
    AppendManifest("start_gmt_time",ServerDateTime(TimeGMT()));
+   for(int i=0;i<ArraySize(g_symbols);i++)
+      SetTickStreamStatus(i,"INITIALIZING","collector started; waiting for a verified CopyTicks boundary");
    PrintFormat("READ-ONLY gold collector started. Run=%s Symbols=%d Timer=%dms. No trade APIs are used.",
                g_run_id,active,InpTimerMilliseconds);
    return INIT_SUCCEEDED;
@@ -1604,8 +1658,16 @@ void OnTimer()
    }
 
    if(g_poll_count%100==0)
+   {
       PrintFormat("COLLECTOR_HEARTBEAT run=%s polls=%d server_calculated=%s",
                   g_run_id,g_poll_count,ServerDateTime(TimeTradeServer()));
+      for(int i=0;i<ArraySize(g_symbols);i++)
+         PrintFormat("COLLECTOR_SYMBOL_HEARTBEAT symbol=%s tick_stream_status=%s cursor_stalled=%s tick_sequence=%I64d batch_sequence=%I64d cursor_msc=%I64d cursor_occurrences=%d",
+                     g_symbols[i].symbol,g_symbols[i].tick_stream_status,
+                     g_symbols[i].cursor_stalled?"true":"false",
+                     g_symbols[i].tick_sequence,g_symbols[i].batch_sequence,
+                     g_symbols[i].last_tick_msc,g_symbols[i].last_tick_msc_occurrences);
+   }
 }
 
 void OnDeinit(const int reason)
@@ -1619,6 +1681,13 @@ void OnDeinit(const int reason)
       AppendManifest("stop_last_quote_server_time",ServerDateTime(TimeCurrent()));
       AppendManifest("stop_gmt_time",ServerDateTime(TimeGMT()));
       AppendManifest("poll_count",IntegerToString(g_poll_count));
+      for(int i=0;i<ArraySize(g_symbols);i++)
+      {
+         string symbol_key=SafeName(g_symbols[i].symbol);
+         AppendManifest("tick_stream_final_status_"+symbol_key,g_symbols[i].tick_stream_status);
+         AppendManifest("tick_stream_final_cursor_stalled_"+symbol_key,
+                        g_symbols[i].cursor_stalled?"true":"false");
+      }
       AppendManifest("deinit_local_time",ServerDateTime(TimeLocal()));
       AppendEvent("COLLECTOR_STOPPED","",StringFormat("reason=%d",reason));
       PrintFormat("READ-ONLY gold collector stopped. Run=%s Polls=%d",
