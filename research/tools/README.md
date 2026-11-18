@@ -164,7 +164,28 @@ The final hardening implementation was published in commits c88f74bb6b5b61882113
 1. **Observed source head is not accepted normalized state.** `ingest.py` records every changed relationship and advances `source_path_heads` even for REVERSION, SHRUNK, PREFIX_CHANGED and PREFIX_UNKNOWN. A syntactically valid CSV may still have `chunks.validation_status='valid'`. These fields preserve raw observations; neither is an admission authority.
 2. **The isolated DuckDB admission-state prototype is host-accepted at f136fa0: 25/25 focused admission tests and 142/142 full research tests passed. The SQLite snapshot adapter, streamed archive verifier and fact loader remain unimplemented.** `source_admission.py` evaluates bounded observation snapshots and persists epochs, checkpoints, quarantine and admission events in the supplied DuckDB connection. It does not read SQLite/archive files, parse CSV or load market facts. The SQLite snapshot adapter and production normalizer remain unimplemented. See `architecture.md` §16.8.8.
 3. **Snapshot archival is opt-in and coverage remains unproven.** `publish_snapshots.py` archives/registers JSON only when `--archive-root` is provided. A failure can leave published JSON without a catalogue row; orphan scanning does not infer/register snapshot identity.
-4. **Gzip suffix cost and record numbering remain open.** DuckDB 2.0.0 may parse/decompress a complete gzip file despite ordinal filtering. BOM, LF/CRLF, quoted fields, blank records and terminal-newline behavior need a measured contract.
+4. **Gzip suffix cost and record numbering remain open until the pinned experiment is run.** DuckDB 2.0.0 may parse/decompress a complete gzip file despite ordinal filtering. BOM, LF/CRLF, quoted fields, blank records and terminal-newline behavior must match the canonical logical-record contract or native CSV ingestion is not eligible.
+
+### DuckDB 2.0.0 gzip / logical-ordinality experiment
+
+Source: `xauusd_market_data/duckdb_csv_ordinality.py`; tests: `tests/test_duckdb_csv_ordinality.py`.
+
+Run on the pinned research host:
+
+```bash
+REPO="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B \
+  "$REPO/research/tools/xauusd_market_data/duckdb_csv_ordinality.py" \
+  --self-test --benchmark --benchmark-rows 183273 --repetitions 3
+```
+
+The fixture matrix compares DuckDB gzip `read_csv ... WITH ORDINALITY` with the accepted `csv_records.read_csv_records` implementation. It runs both parallel-reader settings and covers UTF-8 BOM, LF, CRLF, blank logical records, quoted delimiters, quoted multiline fields, empty fields, terminal and non-terminal newlines, short/over-wide records and unterminated quotes. Empty fields are explicitly kept as empty VARCHAR values with `force_not_null`; schema inference is disabled. The CRC probe separately corrupts a disposable gzip trailer and observes whether both Python gzip and DuckDB reject it. Python full-stream gzip/CRC verification remains mandatory before source admission regardless of DuckDB's result.
+
+The cost comparison creates a synthetic 25-column gzip fixture with the requested row count and measures (a) a native full scan, (b) native gzip parsing plus a `WITH ORDINALITY` suffix filter stored in a disposable DuckDB database, and (c) a full strict Python logical-record scan with only the verified suffix passed in bounded batches through the DuckDB Appender. The default fixture size matches the pinned audit's 183,273 source records; it is synthetic and is not a timing claim about the eight real LIVE files or the future typed normalizer. Each repetition uses disposable file-backed databases. All temporary source files, databases and spill files are removed automatically. No LIVE source, archive catalogue, active collector or production `research.duckdb` is read or modified.
+
+Treat any `NO_GO` fixture as a native-reader parity failure, not a test to work around with physical-line splitting. Native DuckDB parsing is eligible only if accepted rows and one-based logical data-record ordinals match the canonical reader and malformed structures fail closed. Otherwise retain strict Python parsing and feed verified bounded rows to DuckDB. The experiment's printed medians and parity result must be recorded in the dated milestone before implementing the normalized fact writer.
 
 ### Isolated admission-state prototype (not connected to ingestion)
 
