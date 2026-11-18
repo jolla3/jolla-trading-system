@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Section 20. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed 257/257 research tests across 12 modules in 24.637 seconds. The exact closed eight-file HFM LIVE fixture passed a read-only audit: all hashes matched, with 183,273 source rows and 183,272 eligible benchmark rows. Strict Python logical-record parsing and the pinned fixture are accepted; DuckDB 2.0.0 gzip/ordinality parity and cost, typed source-family adapters and normalized facts remain pending. Future Qwen shadow evaluation and execution authorization remain separately gated.
+**Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Section 20. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed 257/257 research tests across 12 modules in 24.637 seconds. The exact closed eight-file HFM LIVE fixture passed a read-only audit: all hashes matched, with 183,273 source rows and 183,272 eligible benchmark rows. Strict Python logical-record parsing and the pinned fixture are accepted. The DuckDB 2.0.0 experiment rejects native CSV ordinality as source identity because blank records shift subsequent ordinals and serial malformed-quote handling is inconsistent; a corrupted gzip CRC was also accepted. Pinned-host cost measurements, typed source-family adapters and normalized facts remain pending. Future Qwen shadow evaluation and execution authorization remain separately gated.
 **Version:** 0.9  
 **Last updated:** 2026-11-18  
 **Full design:** architecture.md  
@@ -461,3 +461,16 @@ Four weeks is a review horizon, not an automatic sufficiency threshold. Tool dev
 ### Operational boundaries
 
 Do not patch/restart/reconfigure the functioning v1.05 collector for opportunistic optimization. Investigate slow CopyTicks operations from existing metrics first. Audit `terminal_trade_allowed=true` by tracing the exact API/source meaning and comparing terminal permission, account permission and Algo Trading switch independently. No active collector runtime test, model training, Qwen decision authority or broker execution is authorized.
+
+
+## 21. DuckDB 2.0.0 parser experiment result (2026-11-18)
+
+- **Native gzip CSV ordinality: NO-GO as source identity.** The scratch-runner 24-case matrix found blank logical records are skipped in both serial and parallel mode, shifting subsequent ordinals. An unterminated quote was silently treated as an empty result in serial mode but rejected in parallel mode.
+- **Gzip integrity:** Python gzip rejected a deliberately damaged CRC trailer; DuckDB native CSV read accepted it. The existing full-stream archive verifier remains mandatory.
+- **Good cases:** BOM, LF/CRLF, quoted commas, quoted multiline records, empty fields and terminal-newline variants matched. Short and over-wide rows were rejected in both modes.
+- **Safe candidate:** canonical strict Python parser assigns source ordinals, then verified rows flow into DuckDB through bounded Appender batches. Pinned-host throughput still must be measured.
+- **Provisional cost only:** scratch-runner medians for 183,273 synthetic 25-column rows: native full scan 0.131610 s; filtered scan 0.110109 s; filtered store 0.261583 s; Python strict parser+Appender store 1.653053 s. Filter/full scan ratio 0.837. These are not the pinned laptop timings.
+- **Next:** pull branch; run the complete research suite, the parity self-test (exit 3 is the expected recorded NO-GO), and the three-repeat benchmark. No production DB or collector changes.
+
+The harness and commands are documented in research/tools/README.md. The long-term AI trader destination, separate Gold247 engineering lane and HFM LIVE-only baseline remain unchanged.
+
