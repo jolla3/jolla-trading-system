@@ -493,7 +493,7 @@ Known quality exceptions remain preserved: one malformed event row, one STOPPED-
 - tick_occurrence_quality records ACCEPTED, DEGRADED and REJECTED occurrences; tick_facts stores usable ACCEPTED/DEGRADED facts. Rejected source occurrences remain traceable without becoming market facts.
 - Require the exact 25-column v1 header. Proposed exact types use BIGINT, BOOLEAN, raw clock VARCHAR, DECIMAL(18,10) prices and DECIMAL(18,8) volume_real; prove ranges/scales against all available HFM LIVE objects before schema freeze.
 - One source-path admission is one DuckDB transaction. Appender flushes occur in bounded batches of at most 4,096 occurrences; flush is not commit. Facts, quality, event and checkpoint roll back together.
-- One serialized writer worker and a process-level lock; read-only analysis connections. No distributed queue, second writer process, Quack or DuckLake for this MVP.
+- One serialized writer worker and a process-level lock; same-process read-only analysis connections, with external readers only after the writer process closes. No distributed queue, second writer process, Quack or DuckLake for this MVP.
 - Mandatory tests cover exact ordinal coverage, callback zero/short writes, Decimal roundtrip, failure after flush, hard-crash recovery, lost commit acknowledgement, partial-tail completion, prefix/reversion quarantine, duplicate-looking ticks and run/path isolation.
 
 **Next:** implement the reviewed writer against disposable DuckDB databases and deterministic synthetic fixtures. Do not create production research.duckdb until all P0 correctness and P1 operational acceptance gates pass. The active collector, raw archive, product destination and broker-authorization gates remain unchanged.
