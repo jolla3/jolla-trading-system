@@ -548,11 +548,14 @@ def _parse_manifest(
     if not {"field", "value"}.issubset(headers):
         raise CadenceAuditError(f"{snapshot.run_id}: manifest.csv schema mismatch")
     values: dict[str, str] = {}
+    run_status_history: list[str] = []
     for row in rows:
         key = row["field"]
         value = row["value"]
         if not key:
             raise CadenceAuditError(f"{snapshot.run_id}: manifest has empty field name")
+        if key == "run_status":
+            run_status_history.append(value)
         if key in values and key != "run_status" and values[key] != value:
             raise CadenceAuditError(f"{snapshot.run_id}: conflicting duplicate manifest field {key}")
         values[key] = value
@@ -595,9 +598,15 @@ def _parse_manifest(
         raise CadenceAuditError(f"{snapshot.run_id}: tick cap outside collector contract")
     if not 1 <= int(values["initial_tick_lookback_minutes"]) <= 240:
         raise CadenceAuditError(f"{snapshot.run_id}: initial lookback outside collector contract")
-    if values.get("run_status") not in {"RUNNING", "STOPPED", "STARTING"}:
+    expected_status_history = (
+        ["STARTING", "RUNNING", "STOPPED"]
+        if values.get("run_status") == "STOPPED"
+        else ["STARTING", "RUNNING"]
+    )
+    if run_status_history != expected_status_history:
         raise CadenceAuditError(
-            f"{snapshot.run_id}: unsupported manifest run status {values.get('run_status')!r}"
+            f"{snapshot.run_id}: invalid collector run_status history "
+            f"{run_status_history!r}; expected={expected_status_history!r}"
         )
     return values
 
@@ -637,6 +646,7 @@ def _parse_event_log(
     code_counts: Counter[str] = Counter()
     quality_events: list[dict[str, Any]] = []
     timer_lag_events: list[dict[str, Any]] = []
+    inverted_interval_events: list[dict[str, Any]] = []
     stop_events: list[dict[str, Any]] = []
     for index, row in enumerate(rows, start=1):
         label = f"{run_id}/events.csv logical record {index}"
@@ -651,10 +661,14 @@ def _parse_event_log(
         interval_end = _int_field(row, "interval_end_msc", label)
         if min(poll_sequence, batch_sequence, interval_start, interval_end) < 0:
             raise CadenceAuditError(f"{label}: negative event sequence/interval field")
-        if bool(interval_start) != bool(interval_end) or (
-            interval_start and interval_end < interval_start
-        ):
-            raise CadenceAuditError(f"{label}: invalid event interval bounds")
+        if interval_start and interval_end and interval_end < interval_start:
+            inverted_interval_events.append({
+                "code": code,
+                "poll_sequence": poll_sequence,
+                "batch_sequence": batch_sequence,
+                "interval_start_msc": interval_start,
+                "interval_end_msc": interval_end,
+            })
         code_counts[code] += 1
         item = {
             "code": code,
@@ -690,6 +704,8 @@ def _parse_event_log(
         "event_code_counts": dict(sorted(code_counts.items())),
         "timer_lag_event_count": len(timer_lag_events),
         "timer_lag_events": timer_lag_events,
+        "inverted_interval_event_count": len(inverted_interval_events),
+        "inverted_interval_events": inverted_interval_events,
         "tick_quality_event_count": len(quality_events),
         "tick_quality_events": quality_events,
         "collector_stopped_event_verified": (
@@ -1073,6 +1089,11 @@ def _audit_one_run(
         archive_root=archive_root,
     )
     manifest = _parse_manifest(manifest_bytes, snapshot=snapshot)
+    if snapshot.catalogue_run_status != manifest["run_status"]:
+        raise CadenceAuditError(
+            f"{snapshot.run_id}: catalogue/manifest run_status mismatch "
+            f"({snapshot.catalogue_run_status!r}/{manifest['run_status']!r})"
+        )
     manifest_run_id = manifest["run_id"]
     metrics_history = histories.get("tick_poll_metrics.csv")
     if metrics_history is None:

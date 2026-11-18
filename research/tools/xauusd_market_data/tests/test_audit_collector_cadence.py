@@ -152,7 +152,7 @@ class CadenceAuditTests(unittest.TestCase):
             (run_id, source_path, account_mode, server, broker_company,
              account_currency, collector_version, run_status, first_seen_utc, last_ingested_utc)
             VALUES (?, ?, 'LIVE', 'HFMarketsKE-Live2', 'HFM', 'USD', '1.05',
-                    'STOPPED', '2026-11-16T00:00:00Z', '2026-11-16T00:00:00Z')
+                    'RUNNING', '2026-11-16T00:00:00Z', '2026-11-16T00:00:00Z')
             """,
             (RUN_ID, "/fixture/run"),
         )
@@ -188,9 +188,10 @@ class CadenceAuditTests(unittest.TestCase):
         original_events = self.previous["events.csv"]
         stream_events = io.StringIO(newline="")
         stream_events.write(original_events.decode("utf-8"))
-        event_writer = csv.writer(stream_events, lineterminator="\\r\\n")
+        event_writer = csv.writer(stream_events, lineterminator="\r\n")
         event_writer.writerow(event_row("COLLECTOR_STOPPED", poll_count))
         self.add_source("events.csv", stream_events.getvalue().encode("utf-8"))
+        self.db.execute("UPDATE runs SET run_status='STOPPED' WHERE run_id=?", (RUN_ID,))
         self.db.commit()
 
     def tearDown(self) -> None:
@@ -457,7 +458,7 @@ class CadenceAuditTests(unittest.TestCase):
         original = self.previous["events.csv"]
         stream = io.StringIO(newline="")
         stream.write(original.decode("utf-8"))
-        writer = csv.writer(stream, lineterminator="\\r\\n")
+        writer = csv.writer(stream, lineterminator="\r\n")
         writer.writerow(event_row("TIMER_LAG", 2))
         self.add_source("events.csv", stream.getvalue().encode("utf-8"))
         self.finalize_stopped(2)
@@ -472,7 +473,7 @@ class CadenceAuditTests(unittest.TestCase):
         original = self.previous["events.csv"]
         stream = io.StringIO(newline="")
         stream.write(original.decode("utf-8"))
-        writer = csv.writer(stream, lineterminator="\\r\\n")
+        writer = csv.writer(stream, lineterminator="\r\n")
         writer.writerow(event_row("TICK_CURSOR_STALLED", 2, batch_sequence=1))
         self.add_source("events.csv", stream.getvalue().encode("utf-8"))
         self.finalize_stopped(2)
@@ -482,6 +483,15 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertEqual(run["capture_state"], "STOPPED_TICK_DATA_DEGRADED")
         self.assertFalse(run["slo_evidence_eligible"])
         self.assertEqual(run["events"]["tick_quality_event_count"], 1)
+
+    def test_catalogue_manifest_status_mismatch_blocks_run(self) -> None:
+        self.finalize_stopped(2)
+        self.db.execute("UPDATE runs SET run_status='RUNNING' WHERE run_id=?", (RUN_ID,))
+        self.db.commit()
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
+        self.assertIn("catalogue/manifest run_status mismatch", report["blocked_runs"][0]["reason"])
 
     def test_event_time_burst_windows_use_tick_event_timestamps(self) -> None:
         report = audit_collector_cadence(self.catalogue, self.archive)
