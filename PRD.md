@@ -1695,7 +1695,7 @@ The existing quality exceptions remain part of the evidence: the STOPPED-run Cop
 
 ### Next engineering gate
 
-The next gate is the **logical CSV record-identity and pinned DuckDB gzip/ordinality experiment**, using disposable fixtures and DuckDB 2.0.0. Prove source-record ordinals for UTF-8 BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths, and final-newline/no-final-newline cases. Measure full gzip parse/filter cost versus safe alternatives; do not assume a logical suffix filter avoids full decompression.
+The strict canonical Python logical-CSV reader and the exact eight-file pinned source fixture audit are now accepted at the 2026-11-18 milestone (§17.20). The remaining parser/storage gate is specifically DuckDB 2.0.0 native gzip `read_csv ... WITH ORDINALITY`: prove that its ordinality maps to the canonical one-based logical data-record identity for UTF-8 BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and final-newline variants. Measure full gzip parse/filter cost versus safe alternatives; do not assume a logical suffix filter avoids full decompression.
 
 After that gate, complete explicit typed validators/adapters for each source family, then finalize the transactional DuckDB fact writer and failure/replay tests. Production `research.duckdb` remains uncreated until those gates pass. The active LIVE XAUUSD scope remains HFM / LIVE / HFMarketsKE-Live2 / XAUUSD only. Gold247/XAUUSD247 is excluded from that LIVE store and baseline, but its separate engineering/test role is defined in §17.20. No active collector/runtime mutation, strategy change, AI decision runner or trading authority is authorized by this update.
 

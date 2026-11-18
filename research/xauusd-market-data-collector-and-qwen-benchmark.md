@@ -1407,9 +1407,9 @@ The post-apply scan and separate read-only verification both re-read the archive
 
 No original CSV or gzip object was rewritten. Only the missing `source_objects.header_fingerprint` metadata was populated. The active collector/runtime, Common Files, source observations, path heads, chunks and published snapshots were not modified by this repair. No production `research.duckdb` or normalized facts were created.
 
-#### Next gate: logical CSV record identity and DuckDB gzip/ordinality
+#### Remaining gate: DuckDB gzip/ordinality parity and cost
 
-Use disposable fixtures and the pinned DuckDB 2.0.0 runtime to prove the one-based logical data-record ordinal after the header. Cover UTF-8 BOM, LF/CRLF, blank records, quoted commas, quoted multiline fields, malformed widths and terminal-newline/no-terminal-newline inputs. Preserve physical line start/end only as diagnostics. Measure gzip full-object parse/filter cost and compare safe alternatives; do not assume an ordinal filter avoids full decompression.
+The strict canonical Python logical-CSV reader and the exact pinned eight-file source fixture audit are accepted by §11.19. Use disposable fixtures and the pinned DuckDB 2.0.0 runtime to prove that native gzip `read_csv ... WITH ORDINALITY` maps to the canonical one-based logical data-record ordinal after the header. Cover UTF-8 BOM, LF/CRLF, blank records, quoted commas, quoted multiline fields, malformed widths and terminal-newline/no-terminal-newline inputs. Preserve physical line start/end only as diagnostics. Measure gzip full-object parse/filter cost and compare safe alternatives; do not assume an ordinal filter avoids full decompression.
 
 After this gate, implement explicit typed contracts for the remaining source families and connect verified candidates to the existing source-admission state machine through a required fact-writer callback. Facts, quality state, admission events and accepted checkpoints must commit in one DuckDB transaction. Production `research.duckdb` remains blocked until these parser, admission, recovery and multi-run tests pass.
 

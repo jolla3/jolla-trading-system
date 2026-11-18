@@ -394,7 +394,7 @@ The raw archive preserves the STOPPED-run CopyTicks error 4403 interval and the 
 
 ### Next gate
 
-Prove one-based logical CSV data-record ordinals and parser behaviour for BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and final-newline variants. Then measure DuckDB 2.0.0 gzip/ordinality costs using disposable fixtures. Do not create production `research.duckdb` for this experiment.
+The canonical strict Python logical-CSV reader and exact pinned eight-file source fixture audit are accepted. The remaining gate is to prove DuckDB 2.0.0 native gzip `read_csv ... WITH ORDINALITY` parity with canonical one-based logical data-record ordinals across BOM, LF/CRLF, blank records, quoted delimiters, quoted multiline fields, malformed widths and terminal-newline variants, then measure gzip/ordinality cost using disposable fixtures. Do not create production `research.duckdb` for this experiment.
 
 After that, complete typed source-family adapters and integrate them with the DuckDB admission/checkpoint state machine through one transactional fact-writer callback. Only after append/reversion/quarantine/crash-recovery and multi-run tests pass should production normalized-store creation be considered.
 

@@ -272,7 +272,7 @@ After reviewing a complete audit report and confirming its exact scope, repair r
 
 ### Gzip and suffix processing
 
-DuckDB native `read_csv` over gzip with `WITH ORDINALITY` filtering may still decompress and parse the complete object before skipping committed rows. Benchmark the pinned DuckDB 2.0.0 behavior and prove BOM/newline/quoted-field/physical-row-number semantics before choosing the append strategy. Do not split CSV by newline without a proven one-record-per-physical-line contract.
+The canonical strict Python logical-CSV reader and the pinned eight-file source fixture audit are accepted. The remaining question is DuckDB 2.0.0 native `read_csv ... WITH ORDINALITY` parity with that reader's one-based logical data-record identity for BOM, newline, blank-record, quoted-field, multiline and malformed-width cases. Native gzip ordinal filtering may still decompress and parse the complete object before skipping committed rows, so benchmark its actual cost against only source-identity-safe alternatives. Do not split CSV by physical newline without a proven one-record-per-physical-line contract.
 
 ### Required gates before implementation
 
