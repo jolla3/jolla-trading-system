@@ -105,6 +105,8 @@ def _validate_context_source(context: FactWriteContext) -> tuple[str, Path]:
     if (
         relative_source.is_absolute()
         or ".." in relative_source.parts
+        or "\\" in key.source_relative_path
+        or relative_source.as_posix() != key.source_relative_path
         or not relative_source.name.startswith("ticks_XAUUSD_")
         or not relative_source.name.endswith(".csv")
     ):
