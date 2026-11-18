@@ -10,20 +10,17 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import io
 import json
 import math
 import re
 import sqlite3
-import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from archive_catalogue import (
-    header_fingerprint,
     read_verified_archived_csv,
     source_object_id,
 )

@@ -433,3 +433,35 @@ The repository currently has raw archive/catalogue, source admission, a tick-onl
 The first toolkit is descriptive and read-only: tick/quote frequency, spread distributions, quote/poll gaps, volatility/ranges, session summaries, bar integrity and clock consistency. Outputs must be formula-versioned, unit-labelled, tied to exact source revisions and accompanied by sample/coverage denominators and feature-specific quality status. No missing ticks/bars are synthesized; no invalid values become zero; no fixed server-to-UTC offset is applied to the full history.
 
 Normalized occurrence identity is (source_epoch_id, source_record_number), with logical CSV data-record ordinals and separate physical-line diagnostics. The current catalogue snapshot adapter is tick-specific; other source families need explicit typed contracts. See architecture.md §16.8.14–§16.8.18 and the detailed design §11.14–§11.19 for the plan and failure cases.
+
+
+## Read-only collector cadence audit (v1.05, HFM LIVE XAUUSD)
+
+research/tools/xauusd_market_data/audit_collector_cadence.py inspects archived collector output only. It requires a v1.05 manifest proving exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. Older collector versions and different symbol scopes are excluded. Missing or invalid source history, gzip CRC/hash/size/header evidence, poll metrics or tick rows block the supported run.
+
+The command verifies catalogue history and immutable gzip objects read-only, reports actual recorded poll start intervals and poll-sequence gaps, distinguishes startup lookback from steady-state rows, and reconciles rows_persisted with archived tick rows in total and per batch_sequence. It reports event-time burst windows and capture completeness. RUNNING is partial; a configured 500 ms timer is not treated as measured cadence.
+
+Run the focused tests first, then the full research suite:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_audit_collector_cadence.py' -v
+
+"$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -v
+~~~
+
+Then audit the existing archive; do not point it at live MT5 Common Files:
+
+~~~bash
+"$PY" -B research/tools/xauusd_market_data/audit_collector_cadence.py \
+  --catalogue "$HOME/jolla-market-research/archive/index.sqlite3" \
+  --archive-root "$HOME/jolla-market-research/archive"
+~~~
+
+The report is terminal-only JSON. It creates no result file, cache, database or temporary archive. Exit status 1 means there is no verified supported run or at least one supported run is blocked; inspect blocked_runs and excluded_runs. A completed audit is not an SLO. Choose a recovery target only after reviewing actual coverage, capture gaps, source arrival rates and separate archive freshness requirements.
