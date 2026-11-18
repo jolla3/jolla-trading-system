@@ -960,13 +960,39 @@ def _table_info(db: duckdb.DuckDBPyConnection, table: str) -> list[tuple[Any, ..
     return db.execute(f"PRAGMA table_info('{table}')").fetchall()
 
 
-def _constraint_types(db: duckdb.DuckDBPyConnection, table: str) -> tuple[str, ...]:
+def _constraint_metadata(
+    db: duckdb.DuckDBPyConnection,
+    table: str,
+) -> tuple[tuple[Any, ...], ...]:
     rows = db.execute(
-        "SELECT constraint_type FROM duckdb_constraints() "
-        "WHERE table_name=? ORDER BY constraint_type",
+        """
+        SELECT constraint_type, constraint_text, expression,
+               constraint_column_names, referenced_table,
+               referenced_column_names
+        FROM duckdb_constraints()
+        WHERE table_name=?
+        """,
         (table,),
     ).fetchall()
-    return tuple(row[0] for row in rows)
+    normalized = [
+        (
+            row[0],
+            row[1],
+            row[2],
+            tuple(row[3] or ()),
+            row[4],
+            tuple(row[5] or ()),
+        )
+        for row in rows
+    ]
+    return tuple(sorted(normalized, key=repr))
+
+
+def _constraint_types(
+    db: duckdb.DuckDBPyConnection,
+    table: str,
+) -> tuple[str, ...]:
+    return tuple(sorted({row[0] for row in _constraint_metadata(db, table)}))
 
 
 def _compare_databases(
@@ -984,9 +1010,13 @@ def _compare_databases(
             infos = [_table_info(db, table) for db in connections]
             if infos[0] != infos[1] or infos[0] != infos[2]:
                 raise ProfileError(f"schema columns differ after restore/rebuild for {table}")
-            constraints = [_constraint_types(db, table) for db in connections]
+            constraints = [_constraint_metadata(db, table) for db in connections]
             if constraints[0] != constraints[1] or constraints[0] != constraints[2]:
-                raise ProfileError(f"constraint sets differ after restore/rebuild for {table}")
+                raise ProfileError(
+                    f"constraint definitions differ after restore/rebuild for {table}: "
+                    f"original={constraints[0]!r}, import={constraints[1]!r}, "
+                    f"rebuild={constraints[2]!r}"
+                )
 
         for table, query in STABLE_TABLE_QUERIES:
             cursors = [db.execute(query) for db in connections]
@@ -1039,48 +1069,160 @@ def _check_imported_constraints(database_path: Path, spill_directory: Path) -> d
                     f"restored {table} is missing expected CHECK/PRIMARY KEY/FOREIGN KEY constraints: "
                     f"{sorted(kinds)}"
                 )
+
         epoch_row = db.execute(
             "SELECT source_epoch_id FROM source_path_epochs ORDER BY source_epoch_id LIMIT 1"
         ).fetchone()
         if epoch_row is None:
-            raise ProfileError("cannot probe imported CHECK constraint: no source epoch exists")
+            raise ProfileError("cannot probe imported constraints: no source epoch exists")
+        epoch_id = epoch_row[0]
         next_ordinal = int(
             db.execute(
                 "SELECT COALESCE(MAX(data_record_ordinal), 0) + 1 "
                 "FROM tick_occurrence_quality WHERE source_epoch_id=?",
-                (epoch_row[0],),
+                (epoch_id,),
             ).fetchone()[0]
         )
-        db.execute("BEGIN TRANSACTION")
-        caught: Exception | None = None
-        try:
-            db.execute(
-                """
-                INSERT INTO tick_occurrence_quality
-                (source_epoch_id, data_record_ordinal, source_object_id,
-                 source_sha256, quality_status, issue_codes_json)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    epoch_row[0],
-                    next_ordinal,
-                    "p1-constraint-probe",
-                    "a" * 64,
-                    "INVALID_QUALITY_STATUS",
-                    "[]",
-                ),
-            )
-        except Exception as exc:
-            caught = exc
-        finally:
-            db.execute("ROLLBACK")
-        if caught is None or "check" not in str(caught).lower():
-            raise ProfileError(
-                "restored CHECK constraint negative probe did not fail specifically on CHECK"
-            )
-        counts = _verify_database(db)
-    return {"constraint_types_verified": True, "negative_check_probe": "rejected", "state_counts": counts}
+        quality_row = db.execute(
+            """
+            SELECT source_epoch_id, data_record_ordinal, source_object_id,
+                   source_sha256, quality_status, issue_codes_json
+            FROM tick_occurrence_quality
+            WHERE source_epoch_id=? ORDER BY data_record_ordinal LIMIT 1
+            """,
+            (epoch_id,),
+        ).fetchone()
+        fact_row = db.execute(
+            """
+            SELECT * FROM tick_facts
+            WHERE source_epoch_id=? ORDER BY data_record_ordinal LIMIT 1
+            """,
+            (epoch_id,),
+        ).fetchone()
+        fact_columns = [
+            row[1] for row in db.execute("PRAGMA table_info('tick_facts')").fetchall()
+        ]
+        if quality_row is None or fact_row is None:
+            raise ProfileError("cannot probe imported PK/FK/CHECK constraints without source rows")
+        fact_values = dict(zip(fact_columns, fact_row))
+        checkpoint = db.execute(
+            """
+            SELECT source_object_id, source_sha256
+            FROM source_path_checkpoints WHERE source_epoch_id=?
+            """,
+            (epoch_id,),
+        ).fetchone()
+        if checkpoint is None:
+            raise ProfileError("cannot probe imported fact CHECK without a source checkpoint")
 
+        def run_probe(
+            name: str,
+            statements: Sequence[tuple[str, Sequence[Any]]],
+            expected_error_tokens: tuple[str, ...],
+        ) -> None:
+            db.execute("BEGIN TRANSACTION")
+            caught: Exception | None = None
+            try:
+                for sql, parameters in statements:
+                    db.execute(sql, parameters)
+            except Exception as exc:
+                caught = exc
+            finally:
+                try:
+                    db.execute("ROLLBACK")
+                except Exception as exc:
+                    raise ProfileError(
+                        f"could not roll back imported constraint probe {name}: {exc}"
+                    ) from exc
+            message = str(caught).lower() if caught is not None else ""
+            if caught is None or not any(token in message for token in expected_error_tokens):
+                raise ProfileError(
+                    f"imported {name} negative probe did not fail on the expected constraint: "
+                    f"{caught!r}"
+                )
+
+        quality_insert = """
+            INSERT INTO tick_occurrence_quality
+            (source_epoch_id, data_record_ordinal, source_object_id,
+             source_sha256, quality_status, issue_codes_json)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """
+        run_probe(
+            "quality primary key",
+            [(quality_insert, quality_row)],
+            ("primary key", "duplicate key", "unique constraint"),
+        )
+        run_probe(
+            "quality CHECK",
+            [
+                (
+                    quality_insert,
+                    (
+                        epoch_id,
+                        next_ordinal,
+                        checkpoint[0],
+                        checkpoint[1],
+                        "INVALID_QUALITY_STATUS",
+                        "[]",
+                    ),
+                )
+            ],
+            ("check constraint", "check constraint failed"),
+        )
+
+        missing_parent_fact = dict(fact_values)
+        missing_parent_fact["data_record_ordinal"] = next_ordinal + 1
+        insert_columns = ", ".join(f'"{column}"' for column in fact_columns)
+        placeholders = ", ".join("?" for _ in fact_columns)
+        fact_insert = (
+            f"INSERT INTO tick_facts ({insert_columns}) "
+            f"VALUES ({placeholders})"
+        )
+        run_probe(
+            "fact foreign key",
+            [
+                (
+                    fact_insert,
+                    tuple(missing_parent_fact[column] for column in fact_columns),
+                )
+            ],
+            ("foreign key",),
+        )
+
+        check_parent = (
+            epoch_id,
+            next_ordinal,
+            checkpoint[0],
+            checkpoint[1],
+            "ACCEPTED",
+            "[]",
+        )
+        invalid_fact = dict(fact_values)
+        invalid_fact["data_record_ordinal"] = next_ordinal
+        invalid_fact["bid"] = -1
+        run_probe(
+            "fact CHECK",
+            [
+                (quality_insert, check_parent),
+                (
+                    fact_insert,
+                    tuple(invalid_fact[column] for column in fact_columns),
+                ),
+            ],
+            ("check constraint", "check constraint failed"),
+        )
+        counts = _verify_database(db)
+
+    return {
+        "constraint_definitions_compared": True,
+        "negative_probes": {
+            "quality_primary_key": "rejected",
+            "quality_check": "rejected",
+            "fact_foreign_key": "rejected",
+            "fact_check": "rejected",
+        },
+        "state_counts_after_rolled_back_probes": counts,
+    }
 
 def _export_import_and_rebuild(
     catalogue_path: Path,
