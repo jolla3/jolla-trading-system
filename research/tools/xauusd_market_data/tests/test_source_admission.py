@@ -1064,7 +1064,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             context: FactWriteContext,
         ) -> FactWriteResult:
             db.execute(
-                "INSERT INTO test_facts VALUES (?, 2, 'temporary')", (epoch_id,)
+                "INSERT INTO test_facts VALUES (?, 11, 'temporary')", (epoch_id,)
             )
             raise RuntimeError("injected append failure")
 
