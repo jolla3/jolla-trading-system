@@ -127,6 +127,46 @@ TICK_COLUMN_ORDER = (
     "batch_capped",
 )
 
+EVENT_COLUMN_ORDER = (
+    "capture_server_time_calculated",
+    "last_quote_server_time",
+    "capture_gmt_time",
+    "capture_local_time",
+    "calculated_server_minus_gmt_seconds",
+    "last_quote_lag_ms",
+    "clock_quality",
+    "poll_sequence",
+    "code",
+    "symbol",
+    "detail",
+    "run_id",
+    "batch_sequence",
+    "interval_start_msc",
+    "interval_end_msc",
+)
+TICK_EVENT_QUALITY_CODES = {
+    "COPY_TICKS_EMPTY_WITH_ERROR",
+    "COPY_TICKS_ERROR",
+    "COPY_TICKS_PARTIAL_ERROR",
+    "CURSOR_BOUNDARY_MISMATCH",
+    "CURSOR_OVERLAP_MISMATCH",
+    "INVALID_TICK_TIME",
+    "NON_MONOTONIC_TICK_BATCH",
+    "NO_TICK_ANCHOR",
+    "OUT_OF_ORDER_TICK",
+    "SYMBOL_INFO_TICK_FAILED",
+    "SYMBOL_NOT_IN_MARKET_WATCH",
+    "TICK_BATCH_PERSISTENCE_FAILED",
+    "TICK_CHUNK_OPEN_FAILED",
+    "TICK_CURSOR_PAUSED_COPY_ERROR",
+    "TICK_CURSOR_PAUSED_UNVERIFIED",
+    "TICK_CURSOR_STALLED",
+    "TICK_HEADER_WRITE_FAILED",
+    "TICK_INTERVAL_QUALITY_DEGRADED",
+    "TICK_POLL_METRIC_HEADER_FAILED",
+    "TICK_ROW_WRITE_FAILED",
+}
+
 METRIC_API_STATUSES = {"OK", "PARTIAL_ERROR", "ERROR", "EMPTY", "EMPTY_ERROR"}
 METRIC_BOUNDARY_STATUSES = {"NOT_APPLICABLE", "INITIAL_WINDOW", "VERIFIED", "UNVERIFIED"}
 METRIC_OUTCOMES = {
@@ -464,17 +504,20 @@ def _verify_history(
                 f"{obj.archive_path}: {exc}"
             ) from exc
 
-        if obj.header_fingerprint is not None and obj.header_fingerprint != computed_header:
+        if obj.header_fingerprint is None or obj.header_fingerprint != computed_header:
             raise CadenceAuditError(
-                f"{run_id}/{relative_path}: stored header fingerprint mismatch"
+                f"{run_id}/{relative_path}: missing or mismatched stored header fingerprint"
             )
-        if obj.record_count is not None:
-            _headers, parsed = _parse_csv_bytes(data, f"{run_id}/{relative_path}")
-            if len(parsed) != obj.record_count:
-                raise CadenceAuditError(
-                    f"{run_id}/{relative_path}: record_count mismatch "
-                    f"({len(parsed)}/{obj.record_count})"
-                )
+        if obj.record_count is None:
+            raise CadenceAuditError(
+                f"{run_id}/{relative_path}: stored logical record count is missing"
+            )
+        _headers, parsed = _parse_csv_bytes(data, f"{run_id}/{relative_path}")
+        if len(parsed) != obj.record_count:
+            raise CadenceAuditError(
+                f"{run_id}/{relative_path}: record_count mismatch "
+                f"({len(parsed)}/{obj.record_count})"
+            )
         if previous_data is not None and not data.startswith(previous_data):
             raise CadenceAuditError(
                 f"{run_id}/{relative_path}: APPEND_ONLY bytes are not an exact prefix extension"
@@ -561,9 +604,12 @@ def _parse_manifest(
 
 def _int_field(row: dict[str, str], field: str, label: str) -> int:
     try:
-        return int(row[field])
-    except (KeyError, ValueError) as exc:
-        raise CadenceAuditError(f"{label}: invalid integer field {field}") from exc
+        value = row[field]
+    except KeyError as exc:
+        raise CadenceAuditError(f"{label}: missing integer field {field}") from exc
+    if not re.fullmatch(r"-?[0-9]+", value, flags=re.ASCII):
+        raise CadenceAuditError(f"{label}: non-ASCII-decimal integer field {field}")
+    return int(value)
 
 
 def _bool_field(row: dict[str, str], field: str, label: str) -> bool:
@@ -571,6 +617,87 @@ def _bool_field(row: dict[str, str], field: str, label: str) -> bool:
     if value not in {"true", "false"}:
         raise CadenceAuditError(f"{label}: invalid boolean field {field}")
     return value == "true"
+
+
+def _parse_event_log(
+    data: bytes,
+    *,
+    run_id: str,
+    manifest_run_id: str,
+    run_status: str,
+    final_poll_count: int | None,
+) -> dict[str, Any]:
+    headers, rows = _parse_csv_bytes(data, f"{run_id}/events.csv")
+    if headers != list(EVENT_COLUMN_ORDER):
+        raise CadenceAuditError(
+            f"{run_id}: events.csv does not match the exact v1.05 ordered header; "
+            f"expected={list(EVENT_COLUMN_ORDER)!r}, actual={headers!r}"
+        )
+
+    code_counts: Counter[str] = Counter()
+    quality_events: list[dict[str, Any]] = []
+    timer_lag_events: list[dict[str, Any]] = []
+    stop_events: list[dict[str, Any]] = []
+    for index, row in enumerate(rows, start=1):
+        label = f"{run_id}/events.csv logical record {index}"
+        if row["run_id"] != manifest_run_id:
+            raise CadenceAuditError(f"{label}: run_id identity mismatch")
+        code = row["code"]
+        if not code or code != code.strip():
+            raise CadenceAuditError(f"{label}: empty/non-canonical event code")
+        poll_sequence = _int_field(row, "poll_sequence", label)
+        batch_sequence = _int_field(row, "batch_sequence", label)
+        interval_start = _int_field(row, "interval_start_msc", label)
+        interval_end = _int_field(row, "interval_end_msc", label)
+        if min(poll_sequence, batch_sequence, interval_start, interval_end) < 0:
+            raise CadenceAuditError(f"{label}: negative event sequence/interval field")
+        if bool(interval_start) != bool(interval_end) or (
+            interval_start and interval_end < interval_start
+        ):
+            raise CadenceAuditError(f"{label}: invalid event interval bounds")
+        code_counts[code] += 1
+        item = {
+            "code": code,
+            "poll_sequence": poll_sequence,
+            "symbol": row["symbol"],
+            "batch_sequence": batch_sequence,
+            "interval_start_msc": interval_start,
+            "interval_end_msc": interval_end,
+        }
+        if code in TICK_EVENT_QUALITY_CODES:
+            quality_events.append(item)
+        if code == "TIMER_LAG":
+            timer_lag_events.append(item)
+        if code == "COLLECTOR_STOPPED":
+            stop_events.append(item)
+
+    if not rows:
+        raise CadenceAuditError(f"{run_id}: events.csv has no records")
+    if run_status == "STOPPED":
+        if len(stop_events) != 1:
+            raise CadenceAuditError(
+                f"{run_id}: expected exactly one COLLECTOR_STOPPED event, found {len(stop_events)}"
+            )
+        if final_poll_count is None or stop_events[0]["poll_sequence"] != final_poll_count:
+            raise CadenceAuditError(
+                f"{run_id}: COLLECTOR_STOPPED event poll_sequence does not match final poll_count"
+            )
+    elif stop_events:
+        raise CadenceAuditError(f"{run_id}: RUNNING capture contains a COLLECTOR_STOPPED event")
+
+    return {
+        "record_count": len(rows),
+        "event_code_counts": dict(sorted(code_counts.items())),
+        "timer_lag_event_count": len(timer_lag_events),
+        "timer_lag_events": timer_lag_events,
+        "tick_quality_event_count": len(quality_events),
+        "tick_quality_events": quality_events,
+        "collector_stopped_event_verified": (
+            run_status == "STOPPED"
+            and len(stop_events) == 1
+            and stop_events[0]["poll_sequence"] == final_poll_count
+        ),
+    }
 
 
 def _quantiles(values: list[float]) -> dict[str, float | int | None]:
@@ -964,14 +1091,34 @@ def _audit_one_run(
         configured_period_ms=int(manifest["timer_milliseconds"]),
     )
     ticks = _parse_tick_sources(snapshot, manifest_run_id, archive_root)
-    verified_objects = manifest_objects + metrics_objects + ticks["verified_source_objects"]
-
     run_status = manifest["run_status"]
     poll_count: int | None = None
     if run_status == "STOPPED":
         poll_count = _int_field(manifest, "poll_count", snapshot.run_id)
         if poll_count < metrics["last_metric_poll_sequence"]:
             raise CadenceAuditError(f"{snapshot.run_id}: manifest poll_count precedes last metric row")
+
+    event_history = histories.get("events.csv")
+    if event_history is None:
+        raise CadenceAuditError(f"{snapshot.run_id}: events.csv source path head is missing")
+    events_bytes, _events_fp, event_objects = _verify_history(
+        event_history,
+        run_id=snapshot.run_id,
+        relative_path="events.csv",
+        archive_root=archive_root,
+    )
+    events = _parse_event_log(
+        events_bytes,
+        run_id=snapshot.run_id,
+        manifest_run_id=manifest_run_id,
+        run_status=run_status,
+        final_poll_count=poll_count,
+    )
+    verified_objects = (
+        manifest_objects + metrics_objects + event_objects + ticks["verified_source_objects"]
+    )
+
+    if run_status == "STOPPED":
         tail_missing = poll_count - metrics["last_metric_poll_sequence"]
         metric_sequence_complete = (
             metrics["missing_poll_sequence_count"] == 0
@@ -1011,6 +1158,7 @@ def _audit_one_run(
         and not metrics["terminal_outcome_unresolved"]
         and not ticks["tick_sequence_gaps"]
         and not ticks["tick_quality_degraded"]
+        and not events["tick_quality_event_count"]
     )
     if run_status != "STOPPED":
         capture_state = "RUNNING_PARTIAL"
@@ -1020,7 +1168,7 @@ def _audit_one_run(
         capture_state = "STOPPED_WITH_UNRESOLVED_FINAL_POLL"
     elif not metric_sequence_complete:
         capture_state = "STOPPED_METRIC_TRACE_INCOMPLETE"
-    elif ticks["tick_quality_degraded"]:
+    elif ticks["tick_quality_degraded"] or events["tick_quality_event_count"]:
         capture_state = "STOPPED_TICK_DATA_DEGRADED"
     elif not tick_rows_match_metrics or ticks["tick_sequence_gaps"]:
         capture_state = "STOPPED_TICK_ACCOUNTING_INCOMPLETE"
@@ -1055,6 +1203,7 @@ def _audit_one_run(
         "tick_sources": {
             key: value for key, value in ticks.items() if key != "verified_source_objects"
         },
+        "events": events,
         "row_reconciliation": {
             "status": row_reconciliation,
             "metrics_rows_persisted": metrics["rows_persisted_total"],
@@ -1137,6 +1286,8 @@ def audit_collector_cadence(catalogue_path: Path, archive_root: Path) -> dict[st
         "recovery_capacity_formula": "mu >= H * lambda * (1 + D/R)",
         "limitations": [
             "MQL5 configured timer period is not proof of actual OnTimer callback cadence.",
+            "TIMER_LAG event records are reported separately; they are not themselves proof of lost ticks.",
+            "Tick-related error/pause events from events.csv make the run ineligible for an SLO denominator.",
             "CopyTicks duration is API-call time only, not full handler, file-write, archive or normalizer latency.",
             "RUNNING captures are partial and cannot establish complete run cadence.",
             "Event-time burst maxima describe only the verified archived source windows; missing hours are not zero-activity evidence.",

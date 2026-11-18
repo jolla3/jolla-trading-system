@@ -51,6 +51,7 @@ TICK_HEADER = [
     "boundary_status", "copy_error", "batch_returned_count",
     "batch_fresh_count", "batch_capped",
 ]
+EVENT_HEADER = ["capture_server_time_calculated","last_quote_server_time","capture_gmt_time","capture_local_time","calculated_server_minus_gmt_seconds","last_quote_lag_ms","clock_quality","poll_sequence","code","symbol","detail","run_id","batch_sequence","interval_start_msc","interval_end_msc"]
 
 
 def csv_bytes(headers: list[str], rows: list[list[str]]) -> bytes:
@@ -114,6 +115,17 @@ def metric_row(
     ]
 
 
+def event_row(code: str, poll_sequence: int, *, batch_sequence: int = 0,
+              interval_start_msc: int = 0, interval_end_msc: int = 0) -> list[str]:
+    return [
+        "2026.11.16 11:00:00", "2026.11.16 11:00:00",
+        "2026.11.16 09:00:00", "2026.11.16 12:00:00",
+        "7200", "0", "fresh_quote_crosscheck", str(poll_sequence),
+        code, "XAUUSD", "fixture", RUN_SHORT, str(batch_sequence),
+        str(interval_start_msc), str(interval_end_msc),
+    ]
+
+
 def tick_row(sequence: int, timestamp: int) -> list[str]:
     return [
         "XAUUSD", RUN_SHORT, str(sequence), str(sequence),
@@ -159,6 +171,9 @@ class CadenceAuditTests(unittest.TestCase):
                 tick_row(2, 1_794_830_000_500),
             ]),
         )
+        self.add_source("events.csv", csv_bytes(EVENT_HEADER, [
+            event_row("TERMINAL_CONNECTED", 1),
+        ]))
         self.db.commit()
 
     def finalize_stopped(self, poll_count: int) -> None:
@@ -170,6 +185,12 @@ class CadenceAuditTests(unittest.TestCase):
         writer.writerow(["poll_count", str(poll_count)])
         writer.writerow(["stop_server_time_calculated", "2026.11.16 12:00:01"])
         self.add_source("manifest.csv", stream.getvalue().encode("utf-8"))
+        original_events = self.previous["events.csv"]
+        stream_events = io.StringIO(newline="")
+        stream_events.write(original_events.decode("utf-8"))
+        event_writer = csv.writer(stream_events, lineterminator="\\r\\n")
+        event_writer.writerow(event_row("COLLECTOR_STOPPED", poll_count))
+        self.add_source("events.csv", stream_events.getvalue().encode("utf-8"))
         self.db.commit()
 
     def tearDown(self) -> None:
@@ -229,6 +250,8 @@ class CadenceAuditTests(unittest.TestCase):
         self.assertEqual(run["poll_metrics"]["steady_state_rows_persisted"], 1)
         self.assertEqual(run["row_reconciliation"]["status"], "MATCH")
         self.assertEqual(run["tick_sources"]["logical_record_count"], 2)
+        self.assertEqual(run["events"]["event_code_counts"]["COLLECTOR_STOPPED"], 1)
+        self.assertTrue(run["events"]["collector_stopped_event_verified"])
         self.assertFalse(report["read_only_guarantees"]["production_research_duckdb_created"])
 
     def test_append_only_metric_revision_is_verified_as_a_byte_prefix(self) -> None:
@@ -429,6 +452,36 @@ class CadenceAuditTests(unittest.TestCase):
         report = audit_collector_cadence(self.catalogue, self.archive)
         self.assertEqual(report["status"], "READ_ONLY_CADENCE_AUDIT_BLOCKED")
         self.assertIn("exact v1.05 ordered header", report["blocked_runs"][0]["reason"])
+
+    def test_timer_lag_is_reported_without_being_mislabelled_tick_loss(self) -> None:
+        original = self.previous["events.csv"]
+        stream = io.StringIO(newline="")
+        stream.write(original.decode("utf-8"))
+        writer = csv.writer(stream, lineterminator="\\r\\n")
+        writer.writerow(event_row("TIMER_LAG", 2))
+        self.add_source("events.csv", stream.getvalue().encode("utf-8"))
+        self.finalize_stopped(2)
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["events"]["timer_lag_event_count"], 1)
+        self.assertEqual(run["capture_state"], "STOPPED_CAPTURE_COMPLETE")
+        self.assertTrue(run["slo_evidence_eligible"])
+
+    def test_tick_pause_event_blocks_slo_even_if_poll_and_rows_look_complete(self) -> None:
+        original = self.previous["events.csv"]
+        stream = io.StringIO(newline="")
+        stream.write(original.decode("utf-8"))
+        writer = csv.writer(stream, lineterminator="\\r\\n")
+        writer.writerow(event_row("TICK_CURSOR_STALLED", 2, batch_sequence=1))
+        self.add_source("events.csv", stream.getvalue().encode("utf-8"))
+        self.finalize_stopped(2)
+
+        report = audit_collector_cadence(self.catalogue, self.archive)
+        run = report["runs"][0]
+        self.assertEqual(run["capture_state"], "STOPPED_TICK_DATA_DEGRADED")
+        self.assertFalse(run["slo_evidence_eligible"])
+        self.assertEqual(run["events"]["tick_quality_event_count"], 1)
 
     def test_event_time_burst_windows_use_tick_event_timestamps(self) -> None:
         report = audit_collector_cadence(self.catalogue, self.archive)
