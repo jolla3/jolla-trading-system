@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture Short
 
-**Status:** Target architecture retained. The current HFM LIVE-only XAUUSD foundation status and next gates are summarized in Sections 20–22. No other instrument/environment dataset is part of this workstream; synthetic fixtures are software tests only. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. The exact closed eight-file HFM LIVE fixture passed a read-only audit with 183,273 source rows and 183,272 eligible benchmark rows. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed 264/264 research tests in 20.931 seconds using DuckDB 2.0.0. Native DuckDB CSV ordinality is NO-GO as source identity; Python strict logical-record parsing remains authoritative, and full gzip EOF/CRC, decompressed-size and SHA-256 verification remain mandatory. Pinned-host synthetic cost results are recorded in Section 21. The tick fact writer and normalized facts remain unfinished. Future Qwen shadow evaluation and execution authorization remain separately gated.
+**Status:** Target architecture retained. The current HFM LIVE-only XAUUSD foundation status and next gates are summarized in Sections 20–22. No other instrument/environment dataset is part of this workstream; synthetic fixtures are software tests only. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. The exact closed eight-file HFM LIVE fixture passed a read-only audit with 183,273 source rows and 183,272 eligible benchmark rows. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed 264/264 research tests in 20.931 seconds using DuckDB 2.0.0. Native DuckDB CSV ordinality is NO-GO as source identity; Python strict logical-record parsing remains authoritative, and full gzip EOF/CRC, decompressed-size and SHA-256 verification remain mandatory. Pinned-host synthetic cost results are recorded in Section 21. The reviewed tick-writer design is recorded in Section 23; writer implementation and normalized facts remain unfinished. Future Qwen shadow evaluation and execution authorization remain separately gated.
 **Version:** 0.9  
 **Last updated:** 2026-11-18  
 **Full design:** architecture.md  
@@ -446,7 +446,7 @@ The malformed event occurrence and two degraded tick windows remain preserved an
 3. Archive/catalogue restore and immutability drill.
 4. Incomplete-file recovery contract and failure-injection tests.
 5. Typed source-family admission.
-6. Adversarial tick-writer design, implementation and replay/recovery tests.
+6. Reviewed tick-writer design (Section 23); implement and acceptance-test against disposable DuckDB before production-store consideration.
 7. Pure analysis functions and HFM LIVE reports only after metric-specific admission.
 
 Do not modify the active collector or create production `research.duckdb` before the relevant gates pass.
@@ -480,3 +480,20 @@ The harness and reproduction commands are documented in research/tools/README.md
 Known quality exceptions remain preserved: one malformed event row, one STOPPED-run CopyTicks 4403 interval and one RUNNING-run UNVERIFIED cursor-boundary interval. Byte integrity does not make these market observations valid or continuous.
 
 **Next:** re-audit the latest HFM LIVE archive read-only, verify row-level lineage, prove restore/recovery, complete family-specific admission, then implement and test transactional facts. HFM LIVE XAUUSD is the only market-data source; synthetic fixtures are tests, not alternate datasets.
+
+
+## 23. Reviewed HFM LIVE transactional tick-writer design
+
+**Status:** Design reviewed; implementation not started. Full contract is in architecture.md §16.8.21 and PRD.md §17.23.
+
+- Source boundary: HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD only. Synthetic fixtures are deterministic software tests, not market data.
+- SQLite index.sqlite3 remains the read-only raw archive catalogue. DuckDB owns facts, occurrence quality, admission events, source epochs and checkpoints. No cross-database transaction is assumed.
+- Canonical identity: (source_epoch_id, data_record_ordinal), one-based logical CSV data ordinal. csv_record_number is legacy header-inclusive compatibility only. Timestamp, price and tick_sequence are not unique keys.
+- The existing apply_snapshot() + write_facts seam is retained but strengthened with a context and result contract. A callback cannot advance a checkpoint unless every expected ordinal is accounted for.
+- tick_occurrence_quality records ACCEPTED, DEGRADED and REJECTED occurrences; tick_facts stores usable ACCEPTED/DEGRADED facts. Rejected source occurrences remain traceable without becoming market facts.
+- Require the exact 25-column v1 header. Proposed exact types use BIGINT, BOOLEAN, raw clock VARCHAR, DECIMAL(18,10) prices and DECIMAL(18,8) volume_real; prove ranges/scales against all available HFM LIVE objects before schema freeze.
+- One source-path admission is one DuckDB transaction. Appender flushes occur in bounded batches of at most 4,096 occurrences; flush is not commit. Facts, quality, event and checkpoint roll back together.
+- One serialized writer worker and a process-level lock; read-only analysis connections. No distributed queue, second writer process, Quack or DuckLake for this MVP.
+- Mandatory tests cover exact ordinal coverage, callback zero/short writes, Decimal roundtrip, failure after flush, hard-crash recovery, lost commit acknowledgement, partial-tail completion, prefix/reversion quarantine, duplicate-looking ticks and run/path isolation.
+
+**Next:** implement the reviewed writer against disposable DuckDB databases and deterministic synthetic fixtures. Do not create production research.duckdb until all P0 correctness and P1 operational acceptance gates pass. The active collector, raw archive, product destination and broker-authorization gates remain unchanged.
