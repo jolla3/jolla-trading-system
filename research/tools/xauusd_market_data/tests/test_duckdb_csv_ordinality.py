@@ -10,7 +10,6 @@ if str(TOOL_DIR) not in sys.path:
     sys.path.insert(0, str(TOOL_DIR))
 
 from duckdb_csv_ordinality import (  # noqa: E402
-    require_duckdb,
     fixtures,
     parse_python_reference,
     require_duckdb,
