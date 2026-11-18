@@ -2598,7 +2598,7 @@ Complete but semantically invalid rows become REJECTED quality occurrences and p
 - Hashes the same decompressed stream the parser consumes; checks EOF/CRC, full SHA-256/size, exact v1 header fingerprint, terminal-line state and catalogue complete/observed row counts.
 - Independently hashes the previously accepted raw-byte prefix for APPEND and refuses any prefix mismatch even if the caller's preflight flag claims it matched.
 - Parses and validates all complete rows, validates old accepted ordinals without reinserting them, and writes only the new expected suffix.
-- Uses two DuckDB Appenders on the caller's transaction, flushing bounded batches of at most 4,096 source occurrences. Quality is flushed before corresponding facts so the composite foreign key is satisfied. Appender flush does not commit.
+- Uses two DuckDB Appenders sequentially per bounded batch on the caller's single transaction: open/flush/close occurrence quality first, then open/flush/close facts. This avoids overlapping Appender objects on one Python connection and ensures parent quality rows are flushed before child facts. Flush does not commit.
 - Re-queries the transaction's persisted quality/fact tables before returning. Every expected ordinal must exist exactly once with matching source object/hash; ACCEPTED/DEGRADED must have one fact, REJECTED must have none. It returns counts derived from those persisted rows, not merely in-memory counters.
 - A final incomplete append tail is included in the full raw-byte digest/checkpoint but not counted as a complete occurrence. When later completed, it receives the same one-based logical ordinal.
 
@@ -2606,6 +2606,6 @@ The writer never opens or changes the live MT5 source, collector, raw archive or
 
 #### Tests and acceptance state
 
-The operator's full suite passed **289/289 tests in 23.141 seconds** on commit `14c1446353f6328bcc722971576e5138ca2c010b`, before the callback contract and streaming writer were added. New tests now cover the verified descriptor, zero/short/wrong-provenance callback rollback, typed Decimal conversion, Appender batch boundaries, baseline/append prefix handling, rejected/degraded occurrences, partial-tail completion, gzip CRC rollback and duplicate-looking tick occurrences.
+The operator's full suite passed **289/289 tests in 23.141 seconds** on commit `14c1446353f6328bcc722971576e5138ca2c010b`, before the callback contract and streaming writer were added. New tests now cover the verified descriptor, zero/short/wrong-provenance callback rollback, typed Decimal conversion, Appender batch boundaries, baseline/append prefix handling, rejected/degraded occurrences, partial-tail completion, gzip CRC rollback, failure after a successful Appender flush, and duplicate-looking tick occurrences. The writer test module contains 11 focused tests.
 
 **The new callback/writer implementation has not yet been run on the pinned host.** The 289/289 result is only the immediately preceding baseline, not acceptance evidence for the current branch. The next required gate is the entire research unit suite on the pinned host, followed by review of every failure before any production database is considered. Production `research.duckdb`, active collector/runtime changes, other data families, reports, model training/authority and broker execution remain unauthorized.
