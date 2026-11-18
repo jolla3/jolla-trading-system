@@ -2227,7 +2227,7 @@ The module provides `DuckDBWriterLock` and `locked_duckdb_connection()`. The hel
 
 The sidecar path is canonicalized beside the database. The module requires the parent directory to exist, rejects symlinked database targets and unsafe sidecars, checks that a sidecar is a regular file owned by the current user with one hard link, opens with `O_NOFOLLOW`, `O_CLOEXEC` and nonblocking flags, and restricts the sidecar to mode 0600. The sidecar file is deliberately never unlinked. Its existence is not lock ownership; the live kernel `flock` is. The descriptor is non-inheritable across exec. Raw fork while holding the lock remains unsupported because flock ownership is associated with the inherited open file description.
 
-The focused module has **10 test methods** covering: second-process rejection before DuckDB connect; normal close/release and same-inode reacquisition; SIGKILL release and reacquisition without deleting/replacing the sidecar; close-on-exec and file permissions; symlinked database target; symlinked sidecar; non-regular sidecar; hardlinked sidecar; missing parent directory; DuckDB-open failure cleanup; and double acquisition refusal. Contention and normal release are covered together in one test method.
+The focused module has **11 test methods** covering: second-process rejection before DuckDB connect; normal close/release and same-inode reacquisition; SIGKILL release and reacquisition without deleting/replacing the sidecar; close-on-exec and file permissions; symlinked database target; hardlinked database target; symlinked sidecar; non-regular sidecar; hardlinked sidecar; missing parent directory; DuckDB-open failure cleanup; and double acquisition refusal. Contention and normal release are covered together in one test method.
 
 **Validation status: implementation and tests committed; pinned-host execution pending.** No passing result is claimed for this lock module. Run the focused tests first:
 
@@ -2242,6 +2242,6 @@ PYTHONDONTWRITEBYTECODE=1 \
 -v
 ```
 
-If the focused lock tests pass, rerun the full research suite. The preceding 305/305 result predates this module; expect ten additional test methods unless other tests change, and record the actual discovery count.
+If the focused lock tests pass, rerun the full research suite. The preceding 305/305 result predates this module; expect eleven additional test methods (316 total) unless other tests change, and record the actual discovery count.
 
 The API is not yet wired into an ingestion worker; the normalized ingestion service does not exist. This commit does not open, create or authorize production `research.duckdb`. The lock is advisory and coordinates cooperating application processes only. DuckDB's native file lock is an independent guard; no arbitrary multi-process write support is claimed.
