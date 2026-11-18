@@ -54,6 +54,10 @@ def _canonical_database_path(database_path: str | os.PathLike[str]) -> Path:
             raise WriterLockError(f"database target must not be a symlink: {canonical}")
         if not stat.S_ISREG(target_stat.st_mode):
             raise WriterLockError(f"database target must be a regular file: {canonical}")
+        if target_stat.st_nlink != 1:
+            raise WriterLockError(
+                f"database target must have exactly one hard link: {canonical}"
+            )
     return canonical
 
 
