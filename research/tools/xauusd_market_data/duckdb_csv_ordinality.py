@@ -473,10 +473,10 @@ def run_python_appender_cost(
         f"{sql_identifier(name)} VARCHAR" for name in RAW_FIELDS
     )
     definitions += ', "source_csv_record_number" BIGINT'
+    started = time.perf_counter()
     connection.execute(f"CREATE TABLE suffix ({definitions})")
     parsed_rows = 0
     pending: list[tuple[Any, ...]] = []
-    started = time.perf_counter()
     try:
         with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as source:
             headers, records = read_csv_records(source)
