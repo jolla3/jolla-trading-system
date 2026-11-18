@@ -1,6 +1,6 @@
 # XAUUSD Market Data Collector, Market-State Schema and Qwen Benchmark
 
-**Status:** Research-only design and implementation record; no broker execution capability. The current pinned-host parser and fixture milestone is recorded in §11.19. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. The complete 257-test research suite and exact eight-file source fixture audit passed on 2026-11-18. DuckDB 2.0.0 native gzip/ordinality parity and cost, complete source-family adapters and the normalized fact writer remain open.
+**Status:** Research-only design and implementation record; no broker execution capability. The current pinned-host parser and fixture milestone is recorded in §11.19. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. The complete 257-test research suite and exact eight-file source fixture audit passed on 2026-11-18. DuckDB 2.0.0 native gzip/ordinality is NO-GO as the authoritative source-record parser. The exact scratch-runner matrix and CRC result are recorded in §11.20; the performance comparison must still be repeated on the pinned host. Complete source-family adapters and the normalized fact writer remain open.
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
 **Date:** 2026-11-18
@@ -1488,3 +1488,46 @@ Do not randomly patch the v1.05 collector. Investigate the slow CopyTicks calls 
 The architecture should remain local-first and measured: streaming reads, bounded batches, one serialized DuckDB writer, explicit locks/transactions and the current initial host resource limits. Kafka, distributed workers, multiple database writers or a permanent Parquet mirror are not justified before evidence shows the local design cannot handle the target record volume.
 
 The long-term AI-trader destination remains intact. This milestone builds trustworthy evidence and descriptive measurements; it does not authorize predictive claims, Qwen decision authority, Demo/Live execution or broker commands.
+
+
+### 11.20 DuckDB 2.0.0 gzip / ordinality experiment (2026-11-18)
+
+#### Harness and execution boundary
+
+Added research/tools/xauusd_market_data/duckdb_csv_ordinality.py and focused regression coverage in tests/test_duckdb_csv_ordinality.py. The harness compares the pinned DuckDB 2.0.0 native gzip CSV reader with the canonical csv_records.read_csv_records parser, using explicit VARCHAR columns, explicit empty-field handling, and both serial and parallel CSV modes.
+
+The exact harness was exercised on an isolated scratch runner running DuckDB 2.0.0. Its seven focused tests passed there. This did not run the full 257-test research suite on the user's pinned host. The real HFM LIVE fixture, SQLite catalogue, active MT5 collector and production research.duckdb were not accessed or modified.
+
+#### Semantic matrix
+
+Twelve fixture types were each tested with parallel=false and parallel=true, for 24 cases:
+- Basic LF, UTF-8 BOM, CRLF, quoted comma, quoted multiline, empty values, terminal newline and no terminal newline: matched canonical values and data ordinals.
+- Short and surplus record widths: rejected in both modes.
+- Blank logical record: DuckDB skipped the blank row in both modes, so the following source record was assigned ordinal 2 rather than canonical ordinal 3. Two failures.
+- Unterminated quoted field: serial mode silently returned an empty result with no error, while parallel mode rejected it. One failure.
+
+The harness summary was ORDINALITY_CASES=24, ORDINALITY_NO_GO_CASES=3, DUCKDB_ORDINALITY_PARITY=NO_GO. Option probes for null_padding=true and store_rejects=true still skipped blank logical rows.
+
+#### Gzip CRC
+
+A disposable gzip file had a CRC32 trailer byte deliberately changed. Python gzip rejected it when consumed through EOF. DuckDB 2.0.0 native CSV read returned rows without rejecting the damaged CRC. Full gzip EOF/CRC, decompressed-size and SHA-256 verification must therefore remain mandatory before admission; the CSV reader is not an archive verifier.
+
+#### Provisional cost numbers
+
+A synthetic 25-column gzip fixture with 183,273 data rows and 164,945 prefix rows was processed three times in the scratch runner. Medians:
+- Native full gzip scan: 0.131610 s.
+- Native ordinal-filter scan only: 0.110109 s.
+- Native ordinal-filter plus suffix table/checkpoint: 0.261583 s.
+- Strict Python parse plus bounded DuckDB Appender and store: 1.653053 s.
+- Native filtered-scan/full-scan ratio: 0.837, even though only 10% of rows were retained.
+
+The generated gzip was highly compressible and the runner hardware was not the pinned host. Do not treat these values as laptop throughput or production ingestion estimates. They only confirm that the harness works and that an ordinal filter does not provide evidence of suffix-only compressed I/O. The pinned-host cost run remains mandatory.
+
+#### Decision and next steps
+
+Native DuckDB gzip CSV parsing is not accepted as the authority for source-record ordinal or malformed-input acceptance. Use the canonical strict Python reader for logical source identities and keep archive integrity verification separate. Python parsing plus bounded DuckDB Appender is the correctness-first candidate, subject to the pinned-host performance result. DuckDB remains the chosen normalized analytical store; this is not a database-engine reversal.
+
+After pulling the branch, the pinned-host acceptance sequence is the complete research suite, the parity matrix, then the cost benchmark. The parity command intentionally exits 3 while the three known native-reader no-go cases reproduce. Run it separately from the benchmark. The exact commands and temporary-file scope are in research/tools/README.md.
+
+No production normalized store or tick fact writer is implemented by this experiment. No active collector/runtime change, LIVE descriptive report, Qwen shadow authority, model training or broker execution is authorized.
+
