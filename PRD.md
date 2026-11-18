@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Product Requirements Document
 
-**Status:** Long-term product destination retained. The current HFM LIVE-only / HFMarketsKE-Live2 / XAUUSD data-foundation status and remaining acceptance gates are recorded in §§17.20–17.22. No other instrument/environment dataset is authorized for this workstream; synthetic fixtures are permitted only for deterministic software tests and failure injection. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were backfilled from verified immutable archives and independently recomputed. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed all 264 research tests in 20.931 seconds with DuckDB 2.0.0. The exact closed eight-file HFM LIVE fixture remains accepted at 183,273 source rows and 183,272 eligible benchmark-prefix rows. The DuckDB native CSV ordinality path is NO-GO: blank records shift identity, serial malformed-quote handling is inconsistent, and the native reader accepted a corrupted gzip CRC. The canonical strict Python logical-CSV reader remains the source-identity authority, with full-stream gzip EOF/CRC, decompressed-size and SHA-256 verification required separately. The pinned-host synthetic cost medians and limitations are recorded in §17.21. Strict Python parsing plus bounded DuckDB Appender is the correctness-first candidate, but production-normalizer throughput is not yet accepted. The reviewed transactional tick-writer design is recorded in §17.23. Typed XAUUSD v1 schema/converter, verified archive descriptor, transactional callback contract and streaming archive writer are implemented in the current branch pending pinned-host validation; no production normalized fact store or descriptive toolkit exists. The broader portfolio-aware AI trading product and its separate authorization stages remain the destination.
+**Status:** Long-term product destination retained. The current HFM LIVE-only / HFMarketsKE-Live2 / XAUUSD data-foundation status and remaining acceptance gates are recorded in §§17.20–17.24. No other instrument/environment dataset is authorized for this workstream; synthetic fixtures are permitted only for deterministic software tests and failure injection. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were backfilled from verified immutable archives and independently recomputed. At branch HEAD `e1c113ce0a6ba34669bb25925b93f605e4864ea9`, the pinned host passed all 264 research tests in 20.931 seconds with DuckDB 2.0.0. The exact closed eight-file HFM LIVE fixture remains accepted at 183,273 source rows and 183,272 eligible benchmark-prefix rows. The DuckDB native CSV ordinality path is NO-GO: blank records shift identity, serial malformed-quote handling is inconsistent, and the native reader accepted a corrupted gzip CRC. The canonical strict Python logical-CSV reader remains the source-identity authority, with full-stream gzip EOF/CRC, decompressed-size and SHA-256 verification required separately. The pinned-host synthetic cost medians and limitations are recorded in §17.21. Strict Python parsing plus bounded DuckDB Appender remains the correctness-first path, but production-normalizer throughput is not yet accepted. The reviewed transactional tick-writer design is recorded in §17.23. The typed XAUUSD v1 schema/converter, verified archive descriptor, transactional callback contract and streaming archive writer now pass the complete 303-test research unit suite on the pinned host for implementation commit `c606e26fe18e15d6890719dc879581ca26e69372` (13.134 seconds, 2026-11-18). This is unit-test acceptance only: persistent-process crash/restart, lost-commit-ack replay, writer-lock and P1 resource/performance gates remain open. No production normalized fact store or descriptive toolkit exists. The broader portfolio-aware AI trading product and its separate authorization stages remain the destination.
 **Version:** 0.9  
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
@@ -2101,3 +2101,40 @@ The writer never opens or changes the live MT5 source, collector, raw archive or
 The operator's full suite passed **289/289 tests in 23.141 seconds** on commit `14c1446353f6328bcc722971576e5138ca2c010b`, before the callback contract and streaming writer were added. New tests now cover the verified descriptor, zero/short/wrong-provenance callback rollback, typed Decimal conversion, Appender batch boundaries, baseline/append prefix handling, rejected/degraded occurrences, partial-tail completion, gzip CRC rollback, failure after a successful Appender flush, and duplicate-looking tick occurrences. The writer test module contains 11 focused tests.
 
 **The new callback/writer implementation has not yet been run on the pinned host.** The 289/289 result is only the immediately preceding baseline, not acceptance evidence for the current branch. The next required gate is the entire research unit suite on the pinned host, followed by review of every failure before any production database is considered. Production `research.duckdb`, active collector/runtime changes, other data families, reports, model training/authority and broker execution remain unauthorized.
+
+## 17.24 Pinned-host validation of the typed HFM LIVE tick writer (2026-11-18)
+
+### Recorded result
+
+The operator fast-forward-pulled implementation commit \`c606e26fe18e15d6890719dc879581ca26e69372\` on branch \`work/xauusd-snapshot-exporter-20261116\`. The worktree was clean before the test run. Both previously failing focused tests passed (2/2 in 0.205 seconds). The complete command
+
+\`\`\`bash
+PYTHONDONTWRITEBYTECODE=1 \
+"$HOME/.venvs/jolla-xauusd-research/bin/python" -B \
+-m unittest discover \
+-s research/tools/xauusd_market_data/tests \
+-v
+\`\`\`
+
+completed with **303 tests passed in 13.134 seconds; result: OK** on 2026-11-18. This is the first pinned-host full-suite result that includes the verified archive descriptor, callback/result validation and streaming archive writer. It supersedes the earlier 289-test baseline and the pre-validation status recorded above. This was an operator-run host test, not a CI result.
+
+### What this establishes
+
+- The current research unit-test suite is green on the pinned host at implementation commit \`c606e26fe18e15d6890719dc879581ca26e69372\`.
+- The focused append-tail completion case and the failure-after-Appender-flush rollback case both pass.
+- The 11 focused archive-writer tests are included in the 303-test full suite.
+- Existing unit coverage exercises typed Decimal conversion, full-stream archive verification, ordinal identity, baseline/append behavior, bounded Appender batches, occurrence quality accounting, prefix validation, partial-tail completion and transaction rollback after a flush.
+
+### What this does not establish
+
+A passing unit suite is not end-to-end process-crash or production-ingestion acceptance. It does not prove persistent-file recovery, commit acknowledgement recovery, process-lock correctness under real contention, full-archive throughput, peak memory, disk/WAL growth, restore/rebuild or market-data quality/coverage. No production \`research.duckdb\` was created or authorized by this result. The active collector, raw archive and SQLite catalogue remain outside the writer's mutation boundary.
+
+### Next acceptance work, in order
+
+1. **P0: crash before COMMIT.** Use a persistent disposable DuckDB file and a child process with a deterministic failpoint after one or more Appender batches have flushed but before COMMIT. Terminate the child without graceful cleanup. Reopen from a separate process and prove that facts, occurrence-quality rows, admission events, epoch/control state and checkpoint have no partially committed state. Replay the same source and prove the complete range is admitted exactly once.
+2. **P0: commit succeeded, acknowledgement lost.** Terminate the child immediately after the DuckDB transaction commits but before the caller receives success. Restart and retry the identical snapshot. It must return an idempotent no-op and must not duplicate facts, quality rows, events or checkpoint movement.
+3. **P0: persistent restart and writer ownership.** Exercise baseline, append, unchanged replay, partial-tail completion and explicit reconciliation across connection/process restarts. Verify a competing writer is rejected or serialized by the process lock, and that a crashed writer does not leave a false permanent lock.
+4. **P1: resource and throughput envelope.** On the pinned host, measure elapsed time, rows/second, peak RSS, Appender batch count, DuckDB file/WAL growth and restart cost using disposable databases. Begin with deterministic fixtures; then use only verified HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD archive objects for representative real-source profiling.
+5. Re-review all failure evidence and the complete acceptance matrix before considering a production database. A disposable-database pass is not automatic production authorization.
+
+Until these gates pass, do not create production \`research.duckdb\`, change the active MT5 collector/runtime, mutate the raw archive or SQLite catalogue, add another market-data family, publish a LIVE market report, train/authorize Qwen, or enable broker execution. The long-term product remains the single account-scoped, portfolio-aware AI trader; this data foundation is only one prerequisite.
