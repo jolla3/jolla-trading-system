@@ -1,6 +1,6 @@
 # Jolla AI Trading System — Architecture
 
-**Status:** The long-term account-scoped AI trader architecture remains the target; implementation and authorization are staged behind research/data gates. Current XAUUSD evidence and the parallel engineering/research milestone are recorded in §16.8.18. The 271-object LIVE archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed the complete 257-test research suite (12 modules, 24.637 seconds), and the exact closed eight-file HFM LIVE fixture passed read-only hash and record-count verification (183,273 source rows; 183,272 eligible benchmark rows). Semantic source admission remains separate from structural parsing. The strict Python logical-CSV reader and pinned fixture audit are accepted; DuckDB 2.0.0 gzip/ordinality parity and cost, typed source-family adapters and the transactional normalized fact loader remain unfinished. No production normalized fact store or analytical toolkit has been created.
+**Status:** The long-term account-scoped AI trader architecture remains the target; implementation and authorization are staged behind research/data gates. Current XAUUSD evidence and the parallel engineering/research milestone are recorded in §16.8.18. The 271-object LIVE archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed the complete 257-test research suite (12 modules, 24.637 seconds), and the exact closed eight-file HFM LIVE fixture passed read-only hash and record-count verification (183,273 source rows; 183,272 eligible benchmark rows). Semantic source admission remains separate from structural parsing. The strict Python logical-CSV reader and pinned fixture audit are accepted. A DuckDB 2.0.0 scratch-runner experiment found native CSV ordinality is not a safe source identity authority: blank records are skipped, serial malformed-quote handling is inconsistent, and the native reader accepted a deliberately corrupted gzip CRC trailer. Scratch-runner cost measurements are provisional only; pinned-host timing remains pending, as do typed source-family adapters and the transactional normalized fact loader. No production normalized fact store or analytical toolkit has been created.
 **Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
@@ -2257,3 +2257,23 @@ Next implementation gate for the current branch:
 5. Complete the remaining typed source-family adapters after the tick writer's identity and transaction contract is proven. LIVE reports remain blocked until exact HFM LIVE admission and coverage review.
 
 This order does not authorize active collector changes, production LIVE runtime tests, Qwen/model training, model decision authority, Demo execution or broker commands.
+
+
+### 16.8.19 DuckDB 2.0.0 gzip/ordinality experiment: interim decision (2026-11-18)
+
+The isolated harness and focused tests were run with DuckDB 2.0.0 in a scratch runner. Seven experiment tests passed in that runner; this is not pinned-host acceptance and is not the complete research suite.
+
+**Native CSV source ordinality is NO-GO.** In 24 cases (12 fixtures × serial/parallel reader), DuckDB matched the canonical reader for BOM, LF/CRLF, quoted comma, quoted multiline fields, empty values and terminal-newline variants. It rejected short and over-wide records in both modes. It failed three cases:
+
+- Blank logical rows were skipped in serial and parallel modes; later ordinality shifted (canonical data ordinal 3 became DuckDB ordinal 2).
+- An unterminated quoted record was silently accepted as an empty result in serial mode; parallel mode raised an error.
+- The deliberately corrupted gzip CRC trailer was accepted by DuckDB's CSV read. Python gzip rejected the same fixture after reading through EOF.
+
+Additional option probes confirmed that null_padding=true and store_rejects=true do not restore blank-record identity. The native reader therefore cannot define source occurrence identity or replace immutable archive integrity verification.
+
+**Correctness-first candidate:** use the canonical strict Python logical CSV reader to assign data_record_ordinal and the header-inclusive source record number, then pass valid, verified rows into DuckDB using bounded Appender batches. This is a candidate path only; pinned-host throughput must be measured before acceptance. Full gzip EOF/CRC, decompressed-size and SHA-256 verification remain upstream mandatory steps. DuckDB remains the normalized analytical database; native read_csv as the provenance authority is what failed.
+
+The scratch-runner synthetic 25-column cost benchmark (183,273 rows, 164,945-row prefix, three repetitions) returned medians: native full scan 0.131610 s; native ordinal-filter scan 0.110109 s; native filter+suffix table/checkpoint 0.261583 s; Python strict parser+Appender/store 1.653053 s. The filtered scan took 0.837 of the full-scan median for a 10% suffix. This synthetic dataset was highly compressible and the runner hardware differs from the pinned host; these numbers are not a local-host performance result. Repeat with the documented command on the pinned host before selecting the writer implementation.
+
+No production research.duckdb, normalized fact writer, active collector change or LIVE report is authorized. The next gate is the pinned-host full test suite, expected parser NO-GO matrix, and 3-repeat synthetic cost benchmark. Only then move to the tick-only transaction writer design.
+
