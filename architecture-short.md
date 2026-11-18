@@ -596,3 +596,12 @@ The new `duckdb_writer_lock.py` module provides a lock-before-connect helper and
 The focused test module has 11 test methods covering process contention, pre-connect rejection, normal and SIGKILL release, same-inode reacquisition, exec descriptor non-inheritance, unsafe symlink/hard-link/non-regular filesystem targets, missing parent and failed database-open cleanup.
 
 **Code and tests are committed; pinned-host validation is pending.** Run the focused test file first, then rerun the full research suite. The previous 305-test pass predates this addition; the expected full suite is 316 tests if there are no other changes. The helper is not yet wired into an ingestion worker, and production `research.duckdb` remains prohibited.
+
+
+## 28. Writer-lock host validation passed; broader restart matrix remains
+
+At branch commit `6d4fcb5`, the operator's pinned-host run passed the focused writer-lock module **11/11 in 1.448 seconds** and the full research suite **316/316 in 14.796 seconds (OK)**. This is local evidence, not CI, and supersedes §27's pending-validation status.
+
+The standalone helper is accepted at focused host-test level. It is not yet integrated into an ingestion worker; no worker exists. The helper coordinates cooperating processes only and is advisory alongside DuckDB's native lock.
+
+Next: test baseline, append, unchanged replay, partial-tail completion and explicit reconciliation across fresh processes/connections using persistent disposable DuckDB files. Then measure throughput, peak RSS, Appender/transaction timing, DB/WAL growth and restart cost. Production `research.duckdb` remains prohibited until all P0/P1 gates and separate review pass.
