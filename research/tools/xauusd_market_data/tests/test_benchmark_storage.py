@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -95,6 +96,81 @@ class BenchmarkComparatorTests(unittest.TestCase):
             benchmark.parse_source_value("bid", "", "fixture.csv:2")
         with self.assertRaisesRegex(benchmark.BenchmarkError, "Invalid batch_capped"):
             benchmark.parse_source_value("batch_capped", "yes", "fixture.csv:2")
+
+    def test_strict_source_reader_preserves_logical_source_record_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ticks_test.csv"
+            row = ["x"] * len(benchmark.RAW_FIELDS)
+            path.write_text(
+                ",".join(benchmark.RAW_FIELDS) + "\\n"
+                + ",".join(row) + "\\n"
+                + ",".join(row) + "\\n",
+                encoding="utf-8",
+                newline="",
+            )
+            records = list(benchmark.iter_source_records(path, expected_rows=2))
+            self.assertEqual([item.csv_record_number for item in records], [2, 3])
+
+    def test_strict_source_reader_rejects_blank_logical_record(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ticks_test.csv"
+            row = ",".join(["x"] * len(benchmark.RAW_FIELDS))
+            path.write_text(
+                ",".join(benchmark.RAW_FIELDS) + "\\n\\n" + row + "\\n",
+                encoding="utf-8",
+                newline="",
+            )
+            with self.assertRaisesRegex(
+                benchmark.BenchmarkError, r"Blank logical CSV record.*:2"
+            ):
+                list(benchmark.iter_source_records(path, expected_rows=2))
+
+    def test_strict_source_reader_rejects_short_and_overwide_records(self) -> None:
+        valid = ["x"] * len(benchmark.RAW_FIELDS)
+        cases = (
+            ("short", valid[:-1]),
+            ("overwide", valid + ["extra"]),
+        )
+        for label, row in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "ticks_test.csv"
+                path.write_text(
+                    ",".join(benchmark.RAW_FIELDS) + "\\n"
+                    + ",".join(row) + "\\n",
+                    encoding="utf-8",
+                    newline="",
+                )
+                with self.assertRaisesRegex(
+                    benchmark.BenchmarkError, r"Malformed CSV record.*:2"
+                ):
+                    list(benchmark.iter_source_records(path, expected_rows=1))
+
+    def test_strict_source_reader_rejects_malformed_quoting(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ticks_test.csv"
+            path.write_text(
+                ",".join(benchmark.RAW_FIELDS) + '\\n"unterminated',
+                encoding="utf-8",
+                newline="",
+            )
+            with self.assertRaisesRegex(
+                benchmark.BenchmarkError, "Invalid CSV encoding/structure"
+            ):
+                list(benchmark.iter_source_records(path))
+
+    def test_strict_source_reader_enforces_exact_row_count(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ticks_test.csv"
+            row = ",".join(["x"] * len(benchmark.RAW_FIELDS))
+            path.write_text(
+                ",".join(benchmark.RAW_FIELDS) + "\\n" + row + "\\n",
+                encoding="utf-8",
+                newline="",
+            )
+            with self.assertRaisesRegex(
+                benchmark.BenchmarkError, "expected=2 actual=1"
+            ):
+                list(benchmark.iter_source_records(path, expected_rows=2))
 
     def test_duckdb_2_native_csv_appender_and_index_self_test(self) -> None:
         output = io.StringIO()
