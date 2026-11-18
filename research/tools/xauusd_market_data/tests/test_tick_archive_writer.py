@@ -566,7 +566,7 @@ class TickArchiveWriterTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             writer.TickArchiveWriteError,
-            "source identity mismatch",
+            "symbol identity mismatch",
         ):
             self.apply_baseline(source, snapshot, callback=callback)
 
