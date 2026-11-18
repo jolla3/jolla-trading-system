@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from dataclasses import asdict
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -832,12 +833,12 @@ class TickArchivePersistentProcessRestartTests(unittest.TestCase):
             (row[0], row[1]): row[2] for row in reconciled_state["facts"]
         }
         self.assertEqual(
-            fact_values[("epoch-reconcile-old", 1)].to_eng_string(),
-            "3855.30",
+            fact_values[("epoch-reconcile-old", 1)],
+            Decimal("3855.30"),
         )
         self.assertEqual(
-            fact_values[(EPOCH_RECONCILED, 1)].to_eng_string(),
-            "3855.31",
+            fact_values[(EPOCH_RECONCILED, 1)],
+            Decimal("3855.31"),
         )
         old_quality_sources = {
             (row[1], row[2], row[3])
