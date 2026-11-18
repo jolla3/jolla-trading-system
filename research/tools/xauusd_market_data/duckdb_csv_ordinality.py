@@ -410,7 +410,10 @@ def run_native_cost(
     database = root / "native.duckdb"
     connection = duckdb.connect(str(database))
     configure_benchmark_connection(connection, root / "native-spill")
+    from benchmark_storage import RAW_FIELDS
+
     source = duckdb_csv_source(path, parallel=True)
+    selected = ", ".join(sql_identifier(name) for name in RAW_FIELDS)
     try:
         started = time.perf_counter()
         full_count = connection.execute(
@@ -433,7 +436,7 @@ def run_native_cost(
         started = time.perf_counter()
         connection.execute(
             "CREATE TABLE suffix AS "
-            "SELECT *, ordinality + 1 AS source_csv_record_number "
+            f"SELECT {selected}, ordinality + 1 AS source_csv_record_number "
             f"FROM {source} WITH ORDINALITY "
             f"WHERE ordinality > {prefix_rows}"
         )
