@@ -600,7 +600,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             exact_prefix_matches_checkpoint=True,
             accepted_prefix_sha256=candidate.head.sha256,
             decision_id="append-after-incomplete-observation",
-            write_facts=self.write_fact_range(epoch_id, 11, 30),
+            write_facts=self.write_fact_range(epoch_id, 11, 20),
         )
         self.assertEqual(result.action, AdmissionAction.APPEND)
         cp = self.checkpoint(epoch_id)
