@@ -19,11 +19,14 @@ from source_admission import (
     ObservedRevision,
     PathSnapshot,
     SourcePathKey,
+    VerifiedTickSource,
+    FactWriteContext,
+    FactWriteResult,
     apply_catalogue_failure,
-    apply_snapshot,
+    apply_snapshot as _apply_snapshot,
     evaluate_source_path,
     initialize_state,
-    reconcile_quarantine,
+    reconcile_quarantine as _reconcile_quarantine,
 )
 
 
@@ -89,6 +92,33 @@ def snapshot(
     )
 
 
+def synthetic_verified_source(source_snapshot: PathSnapshot) -> VerifiedTickSource:
+    head = source_snapshot.head
+    return VerifiedTickSource(
+        archive_root="/tmp/xauusd-admission-synthetic",
+        archive_relative_path=f"objects/{head.source_object_id}.csv.gz",
+        source_object_id=head.source_object_id,
+        sha256=head.sha256,
+        original_size=head.original_size,
+        complete_record_count=head.record_count,
+        observed_record_count=head.record_count,
+        header_fingerprint=head.header_fingerprint,
+        ends_with_line_terminator=True,
+    )
+
+
+def apply_snapshot(*args, **kwargs):
+    if kwargs.get("write_facts") is not None and "verified_source" not in kwargs:
+        kwargs["verified_source"] = synthetic_verified_source(args[2])
+    return _apply_snapshot(*args, **kwargs)
+
+
+def reconcile_quarantine(*args, **kwargs):
+    if "verified_source" not in kwargs:
+        kwargs["verified_source"] = synthetic_verified_source(args[2])
+    return _reconcile_quarantine(*args, **kwargs)
+
+
 class SourceAdmissionStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="xauusd-admission-")
@@ -131,9 +161,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             accepted_prefix_sha256=initial.head.sha256,
             decision_id="baseline-" + source_key.run_id,
             source_epoch_id=epoch_id,
-            write_facts=lambda db: db.execute(
-                "INSERT INTO test_facts VALUES (?, 1, 'baseline-row')", (epoch_id,)
-            ),
+            write_facts=self.write_fact_range(epoch_id, 1, 10),
         )
         self.assertEqual(result.action, AdmissionAction.BASELINE)
         self.assertEqual(result.source_epoch_id, epoch_id)
@@ -177,10 +205,41 @@ class SourceAdmissionStateTests(unittest.TestCase):
         start: int,
         end: int,
     ):
-        def writer(db: duckdb.DuckDBPyConnection) -> None:
-            db.executemany(
-                "INSERT INTO test_facts VALUES (?, ?, ?)",
-                [(epoch_id, number, f"row-{number}") for number in range(start, end + 1)],
+        def writer(
+            db: duckdb.DuckDBPyConnection,
+            context: FactWriteContext,
+        ) -> FactWriteResult:
+            if context.source_epoch_id != epoch_id:
+                raise ValueError("test writer epoch does not match context")
+            if (context.expected_ordinal_start, context.expected_ordinal_end) != (start, end):
+                raise ValueError(
+                    "test writer requested range does not match admission context: "
+                    f"{context.expected_ordinal_start}-{context.expected_ordinal_end} "
+                    f"!= {start}-{end}"
+                )
+            expected_count = context.expected_occurrence_count
+            if expected_count:
+                db.executemany(
+                    "INSERT INTO test_facts VALUES (?, ?, ?)",
+                    [
+                        (epoch_id, number, f"row-{number}")
+                        for number in range(start, end + 1)
+                    ],
+                )
+            return FactWriteResult(
+                source_epoch_id=context.source_epoch_id,
+                source_object_id=context.verified_source.source_object_id,
+                source_sha256=context.verified_source.sha256,
+                original_size=context.verified_source.original_size,
+                header_fingerprint=context.verified_source.header_fingerprint,
+                complete_record_count=context.verified_source.complete_record_count,
+                committed_ordinal_start=start if expected_count else None,
+                committed_ordinal_end=end if expected_count else None,
+                occurrence_count=expected_count,
+                accepted_count=expected_count,
+                degraded_count=0,
+                rejected_count=0,
+                fact_count=expected_count,
             )
         return writer
 
@@ -285,8 +344,20 @@ class SourceAdmissionStateTests(unittest.TestCase):
             accepted_prefix_sha256=digest("not-the-source"),
             decision_id="wrong-baseline-prefix-digest",
             source_epoch_id="wrong-prefix-epoch",
-            write_facts=lambda db: db.execute(
-                "INSERT INTO test_facts VALUES ('wrong-prefix-epoch', 1, 'row')"
+            write_facts=lambda db, context: FactWriteResult(
+                source_epoch_id=context.source_epoch_id,
+                source_object_id=context.verified_source.source_object_id,
+                source_sha256=context.verified_source.sha256,
+                original_size=context.verified_source.original_size,
+                header_fingerprint=context.verified_source.header_fingerprint,
+                complete_record_count=context.verified_source.complete_record_count,
+                committed_ordinal_start=1,
+                committed_ordinal_end=10,
+                occurrence_count=10,
+                accepted_count=10,
+                degraded_count=0,
+                rejected_count=0,
+                fact_count=10,
             ),
         )
         self.assertEqual(result.action, AdmissionAction.QUARANTINE)
@@ -344,7 +415,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             exact_prefix_matches_checkpoint=True,
             accepted_prefix_sha256=candidate.head.sha256,
             decision_id="append-1",
-            write_facts=self.write_fact_range(epoch_id, 2, 11),
+            write_facts=self.write_fact_range(epoch_id, 11, 20),
         )
         self.assertEqual(result.action, AdmissionAction.APPEND)
         cp = self.checkpoint(epoch_id)
@@ -379,7 +450,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             exact_prefix_matches_checkpoint=True,
             accepted_prefix_sha256=digest("q"),
             decision_id="defer-incomplete-suffix",
-            write_facts=self.write_fact_range(epoch_id, 2, 11),
+            write_facts=self.write_fact_range(epoch_id, 11, 20),
         )
         self.assertEqual(result.action, AdmissionAction.DEFER)
         self.assertEqual(self.checkpoint(epoch_id), before)
@@ -402,7 +473,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             exact_prefix_matches_checkpoint=True,
             accepted_prefix_sha256=candidate.head.sha256,
             decision_id="append-after-incomplete-observation",
-            write_facts=self.write_fact_range(epoch_id, 2, 21),
+            write_facts=self.write_fact_range(epoch_id, 11, 30),
         )
         self.assertEqual(result.action, AdmissionAction.APPEND)
         cp = self.checkpoint(epoch_id)
@@ -421,7 +492,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             exact_prefix_matches_checkpoint=False,
             accepted_prefix_sha256=digest("q"),
             decision_id="prefix-mismatch",
-            write_facts=self.write_fact_range(epoch_id, 2, 11),
+            write_facts=self.write_fact_range(epoch_id, 11, 20),
         )
         self.assertEqual(result.action, AdmissionAction.QUARANTINE)
         after = self.checkpoint(epoch_id)
@@ -710,7 +781,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
             exact_prefix_matches_checkpoint=True,
             accepted_prefix_sha256=digest("r"),
             decision_id="later-append-after-quarantine",
-            write_facts=self.write_fact_range(epoch_id, 2, 21),
+            write_facts=self.write_fact_range(epoch_id, 11, 30),
         )
         self.assertEqual(blocked.action, AdmissionAction.BLOCKED)
         self.assertEqual(blocked.quarantine_event_id, quarantine_event_id)
@@ -815,7 +886,10 @@ class SourceAdmissionStateTests(unittest.TestCase):
             revision(30, "APPEND_ONLY", "c", "b", size=300, rows=30),
         )
 
-        def fail_after_fact_write(db: duckdb.DuckDBPyConnection) -> None:
+        def fail_after_fact_write(
+            db: duckdb.DuckDBPyConnection,
+            context: FactWriteContext,
+        ) -> FactWriteResult:
             db.execute(
                 "INSERT INTO test_facts VALUES ('epoch-never-committed', 1, 'temporary')"
             )
@@ -858,7 +932,10 @@ class SourceAdmissionStateTests(unittest.TestCase):
         epoch_id, _ = self.make_accepted_baseline()
         before = self.checkpoint(epoch_id)
 
-        def fail_after_fact_write(db: duckdb.DuckDBPyConnection) -> None:
+        def fail_after_fact_write(
+            db: duckdb.DuckDBPyConnection,
+            context: FactWriteContext,
+        ) -> FactWriteResult:
             db.execute(
                 "INSERT INTO test_facts VALUES (?, 2, 'temporary')", (epoch_id,)
             )
@@ -883,7 +960,10 @@ class SourceAdmissionStateTests(unittest.TestCase):
         )
 
     def test_failed_initial_baseline_leaves_no_epoch_control_or_facts(self) -> None:
-        def fail_after_fact_write(db: duckdb.DuckDBPyConnection) -> None:
+        def fail_after_fact_write(
+            db: duckdb.DuckDBPyConnection,
+            context: FactWriteContext,
+        ) -> FactWriteResult:
             db.execute(
                 "INSERT INTO test_facts VALUES ('never-committed', 1, 'temporary')"
             )
@@ -930,7 +1010,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
                 reason="wrong reference must fail",
                 evidence_refs=("archive-object:" + unsafe.source_object_id,),
                 prior_quarantine_event_id="not-the-active-event",
-                write_facts=lambda db: None,
+                write_facts=lambda db, context: None,
             )
         self.assertEqual(
             self.db.execute("SELECT state FROM source_path_epochs WHERE source_epoch_id=?", (old_epoch,)).fetchone()[0],
@@ -961,7 +1041,7 @@ class SourceAdmissionStateTests(unittest.TestCase):
                 reason="must fail closed",
                 evidence_refs=("archive-object:" + unsafe.source_object_id,),
                 prior_quarantine_event_id=q.quarantine_event_id or "",
-                write_facts=lambda db: None,
+                write_facts=lambda db, context: None,
             )
 
 
