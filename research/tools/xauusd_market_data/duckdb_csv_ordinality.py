@@ -127,7 +127,7 @@ def parse_python_reference(payload: bytes) -> tuple[list[str], list[ReferenceRow
                 ordinal=row.data_record_ordinal,
                 values=tuple(row.get(header) for header in headers),
                 blank=row.is_blank,
-                malformed_width=row.has_missing_fields or row.has_surplus_fields,
+                malformed_width=(not row.is_blank) and (row.has_missing_fields or row.has_surplus_fields),
             )
             for row in records
         ]
