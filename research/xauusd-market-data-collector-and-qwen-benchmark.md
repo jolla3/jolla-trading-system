@@ -3,7 +3,7 @@
 **Status:** Research-only design and implementation record; no broker execution capability. The current pinned-host parser and fixture milestone is recorded in §11.19. Active HFM LIVE research input remains exactly HFM / LIVE / HFMarketsKE-Live2 / XAUUSD. The 271-object raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently verified. The complete 257-test research suite and exact eight-file source fixture audit passed on 2026-11-18. DuckDB 2.0.0 native gzip/ordinality parity and cost, complete source-family adapters and the normalized fact writer remain open.
 **Version:** 0.3
 **Branch:** work/xauusd-snapshot-exporter-20261116
-**Date:** 2026-11-17
+**Date:** 2026-11-18
 **Scope:** Historical HFM MT5 collector and Qwen benchmark design; the current active research input is HFM LIVE / HFMarketsKE-Live2 / XAUUSD only.
 
 ## 1. Decisions in this document
