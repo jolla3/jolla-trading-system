@@ -2,7 +2,7 @@
 
 **Status:** Target architecture retained. The current XAUUSD research position and next gate are summarized in Section 20. The 271-object LIVE raw archive and ten published LIVE snapshots passed integrity/catalogue verification; all 271 header fingerprints were repaired and independently recomputed. At code commit `05d0a3546a339a858eef6c39047324e4284b708c`, the pinned host passed 257/257 research tests across 12 modules in 24.637 seconds. The exact closed eight-file HFM LIVE fixture passed a read-only audit: all hashes matched, with 183,273 source rows and 183,272 eligible benchmark rows. Strict Python logical-record parsing and the pinned fixture are accepted; DuckDB 2.0.0 gzip/ordinality parity and cost, typed source-family adapters and normalized facts remain pending. Future Qwen shadow evaluation and execution authorization remain separately gated.
 **Version:** 0.9  
-**Last updated:** 2026-11-17  
+**Last updated:** 2026-11-18  
 **Full design:** architecture.md  
 **Product requirements:** PRD.md
 
