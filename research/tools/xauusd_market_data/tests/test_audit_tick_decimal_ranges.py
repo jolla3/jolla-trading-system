@@ -125,14 +125,14 @@ class ArchiveAuditTests(unittest.TestCase):
             "false",
         ]
         output = io.StringIO(newline="")
-        writer = csv.writer(output, lineterminator="\\n")
+        writer = csv.writer(output, lineterminator="\n")
         writer.writerow(header)
         writer.writerow(row)
         if incomplete_tail:
             writer.writerow(row[:-1])
             raw_csv = output.getvalue().encode("utf-8")
             # Keep the partial final logical record unterminated.
-            raw_csv = raw_csv.rstrip(b"\\n")
+            raw_csv = raw_csv.rstrip(b"\n")
         else:
             raw_csv = output.getvalue().encode("utf-8")
 
