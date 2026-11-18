@@ -238,15 +238,18 @@ def _check_source_identity(
     *,
     expected_run_id: str,
 ) -> None:
-    symbol = _field(row, "symbol")
-    run_id = _field(row, "run_id")
+    try:
+        symbol = _field(row, "symbol")
+        run_id = _field(row, "run_id")
+    except ValueError as exc:
+        raise TickRowStructuralError(f"source identity fields are incomplete: {exc}") from exc
     if symbol != EXPECTED_SYMBOL:
         raise TickRowStructuralError(
             f"source symbol identity mismatch: expected {EXPECTED_SYMBOL}, observed {symbol!r}"
         )
     if run_id != expected_run_id:
         raise TickRowStructuralError(
-            "source run_id does not match the fully qualified catalogue run identity"
+            "source run_id does not match the catalogued collector run identity"
         )
 
 
@@ -266,13 +269,14 @@ def convert_tick_row(
         not isinstance(data_record_ordinal, int)
         or isinstance(data_record_ordinal, bool)
         or data_record_ordinal <= 0
+        or data_record_ordinal > _INT64_MAX
     ):
-        raise ValueError("data_record_ordinal must be a positive one-based integer")
+        raise ValueError("data_record_ordinal must be a positive signed-BIGINT ordinal")
 
     if None in row:
         raise TickRowStructuralError("tick row has surplus CSV fields")
-    if any(field not in row for field in TICK_V1_HEADERS):
-        raise TickRowStructuralError("tick row is missing one or more v1 CSV columns")
+    if set(row) != set(TICK_V1_HEADERS):
+        raise TickRowStructuralError("tick row columns do not exactly match the v1 CSV schema")
     _check_source_identity(row, expected_run_id=expected_run_id)
 
     issues: set[str] = set()
