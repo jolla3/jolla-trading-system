@@ -303,6 +303,12 @@ def _bundle_entry(
 ) -> dict[str, Any]:
     snapshot = bundle.snapshot
     source = bundle.verified_tick_source
+    if source.observed_record_count != source.complete_record_count:
+        raise ProfileError(
+            f"incomplete final append tail is not eligible for P1 profiling: "
+            f"{head.key.run_id} / {head.key.source_relative_path} "
+            f"observed={source.observed_record_count} complete={source.complete_record_count}"
+        )
     if (
         snapshot.account_mode != ACCOUNT_MODE
         or snapshot.server != SERVER
@@ -384,7 +390,10 @@ def _bundle_entry(
 
 
 def _collect_manifest(catalogue_path: Path, archive_root: Path) -> dict[str, Any]:
-    catalogue_path = catalogue_path.expanduser().resolve(strict=True)
+    catalogue_path = catalogue_path.expanduser()
+    if catalogue_path.is_symlink():
+        raise ProfileError("SQLite catalogue path must not be a symlink")
+    catalogue_path = catalogue_path.resolve(strict=True)
     archive_root = archive_root.expanduser()
     if archive_root.is_symlink():
         raise ProfileError("archive root must not be a symlink")
@@ -722,9 +731,23 @@ def _ingest_database(
                     "fact_appender_max_batch_rows": stats.max_fact_batch_rows,
                     "persisted_range_verification_elapsed_ns": stats.persisted_range_verify_ns,
                     "full_apply_snapshot_transaction_elapsed_ns": transaction_elapsed_ns,
+                    "source_rows_per_writer_stream_second": _source_rows_per_second(
+                        source.complete_record_count, stats.stream_elapsed_ns
+                    ),
+                    "occurrence_rows_per_writer_stream_second": _source_rows_per_second(
+                        accounting["occurrence_rows"], stats.stream_elapsed_ns
+                    ),
+                    "typed_fact_rows_per_writer_stream_second": _source_rows_per_second(
+                        accounting["typed_fact_rows"], stats.stream_elapsed_ns
+                    ),
                     "source_rows_per_transaction_second": _source_rows_per_second(
-                        source.complete_record_count,
-                        transaction_elapsed_ns,
+                        source.complete_record_count, transaction_elapsed_ns
+                    ),
+                    "occurrence_rows_per_transaction_second": _source_rows_per_second(
+                        accounting["occurrence_rows"], transaction_elapsed_ns
+                    ),
+                    "typed_fact_rows_per_transaction_second": _source_rows_per_second(
+                        accounting["typed_fact_rows"], transaction_elapsed_ns
                     ),
                     "source_rows_per_preflight_plus_transaction_second": _source_rows_per_second(
                         source.complete_record_count,
@@ -757,6 +780,7 @@ def _ingest_database(
     total_transaction_ns = sum(
         item["full_apply_snapshot_transaction_elapsed_ns"] for item in path_results
     )
+    total_stream_ns = sum(item["writer_stream_elapsed_ns"] for item in path_results)
     return {
         "database_name": database_path.name,
         "setup_and_schema_elapsed_ns": setup_elapsed_ns,
@@ -766,8 +790,24 @@ def _ingest_database(
         "typed_fact_rows": total_facts,
         "catalogue_archive_preflight_total_elapsed_ns": total_preflight_ns,
         "full_transaction_total_elapsed_ns": total_transaction_ns,
+        "writer_stream_total_elapsed_ns": total_stream_ns,
+        "source_rows_per_writer_stream_second": _source_rows_per_second(
+            total_source_rows, total_stream_ns
+        ),
+        "occurrence_rows_per_writer_stream_second": _source_rows_per_second(
+            total_occurrences, total_stream_ns
+        ),
+        "typed_fact_rows_per_writer_stream_second": _source_rows_per_second(
+            total_facts, total_stream_ns
+        ),
         "source_rows_per_transaction_second": _source_rows_per_second(
             total_source_rows, total_transaction_ns
+        ),
+        "occurrence_rows_per_transaction_second": _source_rows_per_second(
+            total_occurrences, total_transaction_ns
+        ),
+        "typed_fact_rows_per_transaction_second": _source_rows_per_second(
+            total_facts, total_transaction_ns
         ),
         "source_rows_per_preflight_plus_transaction_second": _source_rows_per_second(
             total_source_rows, total_preflight_ns + total_transaction_ns
@@ -1068,7 +1108,7 @@ def _export_import_and_rebuild(
     export_elapsed_ns = time.perf_counter_ns() - export_started
     if not (export_directory / "schema.sql").is_file() or not (export_directory / "load.sql").is_file():
         raise ProfileError("DuckDB EXPORT did not produce schema.sql and load.sql")
-    parquet_files = list(export_directory.glob("*.parquet"))
+    parquet_files = list(export_directory.rglob("*.parquet"))
     if not parquet_files:
         raise ProfileError("DuckDB EXPORT PARQUET produced no table data files")
 
@@ -1102,7 +1142,9 @@ def _export_import_and_rebuild(
 
     return {
         "export_elapsed_ns": export_elapsed_ns,
+        "exported_directory_bytes": _tree_bytes(export_directory),
         "import_elapsed_ns": import_elapsed_ns,
+        "imported_database_and_wal_after_close": _database_sizes(import_database),
         "independent_rebuild_elapsed_ns": rebuild_elapsed_ns,
         "rebuild_ingestion_summary": rebuild_summary,
         "exact_equivalence_elapsed_ns": compare_elapsed_ns,
@@ -1120,6 +1162,7 @@ def _profile_repetition(
     manifest: dict[str, Any],
     repetition: int,
 ) -> dict[str, Any]:
+    repetition_started_ns = time.perf_counter_ns()
     with tempfile.TemporaryDirectory(
         prefix=f"xauusd-p1-repetition-{repetition}-",
         dir=str(scratch_root),
@@ -1157,6 +1200,7 @@ def _profile_repetition(
             "temporary_scratch_bytes_before_cleanup": scratch_bytes,
             "process_peak_rss_bytes": peak,
         }
+    result["total_repetition_elapsed_ns"] = time.perf_counter_ns() - repetition_started_ns
     return result
 
 
@@ -1175,6 +1219,15 @@ def _profile_real_sources(
             f"expected={expected_manifest_sha256}, actual={manifest['manifest_sha256']}"
         )
     scratch_root, filesystem, mount_point = _require_ext4_scratch_root(scratch_root)
+    catalogue_parent = catalogue_path.expanduser().resolve(strict=True).parent
+    archive_root_resolved = archive_root.expanduser().resolve(strict=True)
+    if scratch_root == archive_root_resolved or scratch_root.is_relative_to(archive_root_resolved):
+        raise ProfileError("scratch root must not be inside the immutable archive root")
+    if scratch_root == catalogue_parent or scratch_root.is_relative_to(catalogue_parent):
+        raise ProfileError("scratch root must not be inside the SQLite catalogue directory")
+    repository_root = Path(__file__).resolve().parents[3]
+    if scratch_root == repository_root or scratch_root.is_relative_to(repository_root):
+        raise ProfileError("scratch root must be outside the Git working tree")
     results = []
     for repetition in range(1, REAL_REPETITIONS + 1):
         results.append(
