@@ -24,8 +24,6 @@ from archive_catalogue import safe_join, source_object_id
 from csv_records import read_csv_records
 from source_admission import FactWriteContext, FactWriteResult
 from tick_fact_storage import (
-    EXPECTED_SYMBOL,
-    TICK_V1_HEADERS,
     TickRowStructuralError,
     convert_tick_row,
     tick_header_fingerprint,
@@ -303,7 +301,12 @@ def write_tick_archive_facts(
                         newline="",
                     ) as text_stream:
                         headers, records = read_csv_records(text_stream)
-                        validate_tick_v1_header(headers)
+                        try:
+                            validate_tick_v1_header(headers)
+                        except TickRowStructuralError as exc:
+                            raise TickArchiveWriteError(
+                                f"tick source header does not match ordered v1 schema: {exc}"
+                            ) from exc
                         header_fingerprint = tick_header_fingerprint(headers)
                         if header_fingerprint != source.header_fingerprint:
                             raise TickArchiveWriteError(
@@ -355,7 +358,13 @@ def write_tick_archive_facts(
                                         value is None for value in row.values()
                                     ):
                                         if not source.ends_with_line_terminator:
-                                            if next(row_iterator, sentinel) is sentinel:
+                                            try:
+                                                following = next(row_iterator, sentinel)
+                                            except csv.Error as exc:
+                                                raise TickArchiveWriteError(
+                                                    f"malformed CSV after short row at ordinal {ordinal}: {exc}"
+                                                ) from exc
+                                            if following is sentinel:
                                                 incomplete_tail = True
                                                 break
                                         raise TickArchiveWriteError(
