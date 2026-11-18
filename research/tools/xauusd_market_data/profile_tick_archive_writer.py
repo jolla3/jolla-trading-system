@@ -1004,8 +1004,16 @@ def _compare_databases(
     connections: list[duckdb.DuckDBPyConnection] = []
     compared_rows: dict[str, int] = {}
     try:
-        for path in paths:
-            connections.append(duckdb.connect(str(path), read_only=True))
+        for index, path in enumerate(paths):
+            spill_directory = path.parent / f"comparison-spill-{index + 1}"
+            spill_directory.mkdir(exist_ok=True)
+            connections.append(
+                duckdb.connect(
+                    str(path),
+                    read_only=True,
+                    config=_writer_config(spill_directory),
+                )
+            )
         for table, _query in STABLE_TABLE_QUERIES:
             infos = [_table_info(db, table) for db in connections]
             if infos[0] != infos[1] or infos[0] != infos[2]:
@@ -1023,6 +1031,7 @@ def _compare_databases(
             offset = 0
             while True:
                 batches = [cursor.fetchmany(4096) for cursor in cursors]
+                _enforce_rss_guard()
                 lengths = [len(batch) for batch in batches]
                 if lengths == [0, 0, 0]:
                     break
