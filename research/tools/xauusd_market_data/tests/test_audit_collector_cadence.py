@@ -586,7 +586,7 @@ class CadenceAuditTests(unittest.TestCase):
                 detail="from=ACTIVE to=STALLED_UNVERIFIED reason=boundary_mismatch",
             ),
         ]
-        self.add_source("events.csv", csv_bytes(EVENT_HEADER, rows))
+        self.replace_source_history_for_fixture("events.csv", csv_bytes(EVENT_HEADER, rows))
         self.db.commit()
 
         report = audit_collector_cadence(self.catalogue, self.archive)
@@ -668,7 +668,7 @@ class CadenceAuditTests(unittest.TestCase):
                 detail="from=ACTIVE to=ACTIVE reason=invalid_chain",
             ),
         ]
-        self.add_source("events.csv", csv_bytes(EVENT_HEADER, rows))
+        self.replace_source_history_for_fixture("events.csv", csv_bytes(EVENT_HEADER, rows))
         self.db.commit()
 
         report = audit_collector_cadence(self.catalogue, self.archive)
