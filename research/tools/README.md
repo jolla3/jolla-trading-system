@@ -816,7 +816,7 @@ The exporter and collector are unchanged. Implementation has not started. The fu
 
 `json_snapshot_storage.py` reads only registered `snapshot_objects` rows through read-only SQLite, validates exact HFM LIVE / XAUUSD / `xauusd.market-state.v1` scope and the null exporter `run_id`, then verifies the content-addressed gzip bytes through EOF/CRC and decompressed SHA-256/size. It runs the existing publisher decoder, schema and semantic checks before a second `Decimal` parse of the same bytes. Every JSON array element and each forming-bar singleton is recorded by parent object ID/hash and RFC 6901 pointer/index. The writer uses caller-owned DuckDB transactions; JSON facts remain outside the CSV source-family dispatcher.
 
-The focused module has **24 synthetic tests**. The writer uses two fully consumed `txid_current()` reads to require one explicit caller-owned DuckDB transaction and refuses autocommit writes. After pulling the implementation, run these terminal-only gates (no persistent test log):
+The focused module has **25 synthetic tests**. The writer uses two fully consumed `txid_current()` reads to require one explicit caller-owned DuckDB transaction and refuses autocommit writes. After pulling the implementation, run these terminal-only gates (no persistent test log):
 
 ~~~bash
 (
@@ -848,4 +848,13 @@ echo "=== BOTH JSON LINEAGE TEST GATES PASSED ==="
 )
 ~~~
 
-**Validation status: pending operator run.** The new focused test count is not a pass result. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.70 and architecture §16.8.70.
+The lower-level extractor accepts finite Python floats from already-decoded JSON mappings, serializes them as compact JSON numbers and rejects non-finite floats. The verified production projection still reparses source bytes with `Decimal` for exact numeric preservation. This regression was added after the first pinned-host run returned 23/24 focused tests with one forming-bar serializer error; the shell did not proceed to the full suite.
+
+**Validation status: pending operator rerun.** The new focused test count is not a pass result. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.70 and architecture §16.8.70.
+
+
+### JSON snapshot lineage adapter — finite-float serializer fix (2026-11-20)
+
+The first pinned-host run exposed a direct-extractor fixture mismatch: the forming-bar test passed ordinary Python floats, but the canonical value serializer supported only `Decimal` and integers. The focused module reported 23/24 with one error; because the command used `set -e`, the complete research suite did not run.
+
+The extractor now supports finite float values as JSON `NUMBER` occurrences using compact standard JSON serialization and rejects non-finite floats. The production `build_snapshot_projection()` still uses the existing publisher validation followed by a second parse of the same verified bytes with `Decimal`; exact source decimal preservation is unchanged. A regression test was added, bringing the focused module to **25 tests**. **The focused and complete pinned-host reruns remain pending; this is not a test pass claim.**
