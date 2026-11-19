@@ -406,6 +406,14 @@ class QuoteSnapshotAdapterTests(unittest.TestCase):
         self.assertEqual(bad_spread.quality_status, "REJECTED")
         self.assertIn("SPREAD_DOES_NOT_EQUAL_ASK_MINUS_BID", bad_spread.issue_codes)
 
+        bad_volume_real = convert_quote_snapshot_row(
+            quote_row(volume_real="-0.01000000"),
+            data_record_ordinal=1,
+            expected_run_id=SOURCE_RUN_ID,
+        )
+        self.assertEqual(bad_volume_real.quality_status, "REJECTED")
+        self.assertIn("NEGATIVE_VOLUME_REAL", bad_volume_real.issue_codes)
+
     def test_wrong_symbol_is_a_structural_identity_failure(self) -> None:
         with self.assertRaisesRegex(ValueError, "symbol must be 'XAUUSD'"):
             convert_quote_snapshot_row(

@@ -344,6 +344,8 @@ def convert_quote_snapshot_row(
         return _rejected("SPREAD_DOES_NOT_EQUAL_ASK_MINUS_BID")
     if last < 0:
         return _rejected("NEGATIVE_LAST")
+    if volume_real < 0:
+        return _rejected("NEGATIVE_VOLUME_REAL")
 
     if status == "quote_observed" and quote_age_ms < 0:
         return _rejected("QUOTE_OBSERVED_HAS_FUTURE_TIMESTAMP")
