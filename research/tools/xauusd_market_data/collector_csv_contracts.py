@@ -1,0 +1,173 @@
+"""Explicit collector CSV source-family contracts.
+
+The tick contract remains the legacy default. The two auxiliary contracts are
+bound to the exact v1.06 collector header order and run-local filenames.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from source_admission import SourcePathKey
+
+EXPECTED_MODE = "LIVE"
+EXPECTED_SERVER = "HFMarketsKE-Live2"
+EXPECTED_SYMBOL = "XAUUSD"
+
+TICK_SOURCE_NAMESPACE = "hfm-mt5-ticks-v1"
+POLL_METRICS_SOURCE_NAMESPACE = "hfm-mt5-poll-metrics-v1"
+COLLECTOR_EVENTS_SOURCE_NAMESPACE = "hfm-mt5-collector-events-v1"
+
+TICK_REQUIRED_HEADERS = frozenset({
+    "symbol",
+    "run_id",
+    "batch_sequence",
+    "tick_sequence",
+    "tick_time_server",
+    "tick_time_msc_server",
+    "flags",
+    "bid",
+    "ask",
+})
+
+POLL_METRICS_V1_HEADERS = (
+    "run_id",
+    "poll_sequence",
+    "symbol",
+    "batch_sequence",
+    "requested_from_msc",
+    "requested_count",
+    "cursor_initialized_before",
+    "cursor_msc_before",
+    "cursor_occurrences_before",
+    "call_started_server_time_calculated",
+    "call_finished_server_time_calculated",
+    "call_started_gmt_time",
+    "call_finished_gmt_time",
+    "started_monotonic_us",
+    "finished_monotonic_us",
+    "duration_us",
+    "returned_count",
+    "copy_error",
+    "api_status",
+    "boundary_status",
+    "batch_capped",
+    "cursor_msc_after",
+    "cursor_occurrences_after",
+    "rows_persisted",
+    "outcome",
+)
+
+COLLECTOR_EVENTS_V1_HEADERS = (
+    "capture_server_time_calculated",
+    "last_quote_server_time",
+    "capture_gmt_time",
+    "capture_local_time",
+    "calculated_server_minus_gmt_seconds",
+    "last_quote_lag_ms",
+    "clock_quality",
+    "poll_sequence",
+    "code",
+    "symbol",
+    "detail",
+    "run_id",
+    "batch_sequence",
+    "interval_start_msc",
+    "interval_end_msc",
+)
+
+
+class SourceContractError(ValueError):
+    """A source key does not belong to one of the explicitly allowed families."""
+
+
+@dataclass(frozen=True)
+class CsvSourceContract:
+    source_namespace: str
+    relative_path_pattern: str
+    ordered_headers: tuple[str, ...] | None
+    required_headers: frozenset[str]
+    run_id_field: str
+    symbol_field: str | None = None
+    required_symbol: str | None = None
+
+
+TICK_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=TICK_SOURCE_NAMESPACE,
+    relative_path_pattern=r"(?:.*/)?ticks_XAUUSD_[A-Za-z0-9_.-]+\.csv",
+    ordered_headers=None,
+    required_headers=TICK_REQUIRED_HEADERS,
+    run_id_field="run_id",
+    symbol_field="symbol",
+    required_symbol=EXPECTED_SYMBOL,
+)
+
+POLL_METRICS_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=POLL_METRICS_SOURCE_NAMESPACE,
+    relative_path_pattern=r"(?:.*/)?tick_poll_metrics\.csv",
+    ordered_headers=POLL_METRICS_V1_HEADERS,
+    required_headers=frozenset(POLL_METRICS_V1_HEADERS),
+    run_id_field="run_id",
+    symbol_field="symbol",
+    required_symbol=EXPECTED_SYMBOL,
+)
+
+COLLECTOR_EVENTS_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+    relative_path_pattern=r"(?:.*/)?events\.csv",
+    ordered_headers=COLLECTOR_EVENTS_V1_HEADERS,
+    required_headers=frozenset(COLLECTOR_EVENTS_V1_HEADERS),
+    run_id_field="run_id",
+    # Event symbol is payload and may be empty or include timeframe labels.
+    symbol_field=None,
+    required_symbol=None,
+)
+
+SOURCE_CONTRACTS = {
+    contract.source_namespace: contract
+    for contract in (
+        TICK_SOURCE_CONTRACT,
+        POLL_METRICS_SOURCE_CONTRACT,
+        COLLECTOR_EVENTS_SOURCE_CONTRACT,
+    )
+}
+
+
+def source_contract_for_namespace(source_namespace: str) -> CsvSourceContract:
+    try:
+        return SOURCE_CONTRACTS[source_namespace]
+    except (KeyError, TypeError) as exc:
+        raise SourceContractError(
+            f"source namespace is not an explicitly supported collector CSV family: {source_namespace!r}"
+        ) from exc
+
+
+def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
+    """Return the source-run suffix and exact contract, rejecting unsafe scope/path."""
+    contract = source_contract_for_namespace(key.source_namespace)
+    parts = key.run_id.split("|", 2)
+    if len(parts) != 3:
+        raise SourceContractError("run_id must be MODE|SERVER|source_run_id")
+    mode, server, source_run_id = parts
+    if mode != EXPECTED_MODE or server != EXPECTED_SERVER or not source_run_id:
+        raise SourceContractError(
+            "only LIVE / HFMarketsKE-Live2 collector runs are allowed"
+        )
+
+    relative = key.source_relative_path
+    path = PurePosixPath(relative)
+    if (
+        not isinstance(relative, str)
+        or not relative
+        or path.is_absolute()
+        or ".." in path.parts
+        or "\\" in relative
+        or path.as_posix() != relative
+        or re.fullmatch(contract.relative_path_pattern, relative) is None
+    ):
+        raise SourceContractError(
+            f"source path does not match the {contract.source_namespace!r} filename contract"
+        )
+    return source_run_id, contract
