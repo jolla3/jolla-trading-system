@@ -8,9 +8,7 @@ import duckdb
 
 from collector_csv_common import (
     CollectorRowConversion,
-    CollectorRowStructuralError,
     conversion,
-    optional_text,
     required_text,
     strict_bool,
     strict_int,
@@ -19,7 +17,6 @@ from collector_csv_common import (
 )
 from collector_csv_contracts import (
     POLL_METRICS_SOURCE_CONTRACT,
-    POLL_METRICS_SOURCE_NAMESPACE,
     POLL_METRICS_V1_HEADERS,
 )
 from source_admission import FactWriteContext, FactWriteResult
@@ -80,20 +77,9 @@ CREATE TABLE IF NOT EXISTS {POLL_FACT_TABLE} (
 """
 
 
-class PollMetricConversionError(RuntimeError):
-    """Internal conversion failure. Source identity failures use structural errors."""
-
-
 def initialize_tick_poll_metrics_schema(db: duckdb.DuckDBPyConnection) -> None:
     """Create poll-metrics fact and occurrence-quality tables."""
     db.execute(POLL_METRICS_DDL)
-
-
-def _expected_run_id(context: FactWriteContext) -> str:
-    parts = context.key.run_id.split("|", 2)
-    if len(parts) != 3:
-        raise CollectorRowStructuralError("collector source key has invalid run identity")
-    return parts[2]
 
 
 def convert_tick_poll_metric_row(
