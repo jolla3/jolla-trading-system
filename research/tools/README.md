@@ -591,3 +591,10 @@ The operator reran the repaired test module and the complete research suite afte
 The printed `ERROR run=...` for `broken-live-run/manifest.csv` is deliberate negative-path output from `test_selected_dry_run_manifest_error_returns_nonzero`. It verifies that invalid UTF-8 manifest bytes cause dry-run failure and no archive publication. It does not indicate a unittest failure.
 
 The 10k/100k synthetic benchmark also completed for all seven functions with stable three-repeat digests; its exact measurements are above. This closes the warning-visible unit-test and initial synthetic profile gate only. It does not approve a 1m run until host memory headroom is checked, nor does it accept streaming adapters, source-row lineage, production DuckDB, a descriptive LIVE report or an SLO.
+
+
+### One-million-slot synthetic bar-integrity result
+
+The first 1m profile was run for `bar_integrity` only, with three sequential fresh-process repetitions. Each run processed 998,002 synthetic bar DTOs against 1,000,000 expected slots. The fixture deliberately includes missing expected slots and duplicate/conflicting/invalid observations; the net 1,998 row-count difference is not the number of missing bars. Median time was 3.496088 s; maximum input RSS 947,588 KiB; maximum process peak RSS 1,320,540 KiB (~1.26 GiB); maximum peak increment 372,968 KiB (~364 MiB). All digests matched (`faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9`).
+
+The pre-run host check showed 7.6 GiB available and 1 MiB swap used. Proceed to the other six functions at 1m sequentially, after another MemAvailable check; do not run them concurrently. This is synthetic profiling only and does not accept all-seven scale, source ingestion throughput or an SLO.
