@@ -223,6 +223,95 @@ class JsonSnapshotStorageTests(unittest.TestCase):
         self.assertEqual(deeper.value_json, "2")
         self.assertEqual(deeper.array_index, 0)
 
+    def test_every_v1_array_family_and_nested_measurement_references_are_preserved(self) -> None:
+        packet = make_packet()
+        packet["measurements"] = [{
+            "name": "probe",
+            "value": 12.5,
+            "unit": "ratio",
+            "window": "test",
+            "formula_id": "probe.v1",
+            "formula_version": "1",
+            "observed_at": packet["captured_at"],
+            "input_refs": ["quote.bid", "bars.M15.completed_bars.0"],
+            "quality": "valid",
+        }]
+        packet["external_context"]["macro"] = [{
+            "source": "test-feed",
+            "series_id": "SERIES",
+            "observation_date": "2026-11-19",
+            "value": 1.25,
+            "unit": "index",
+            "published_at": None,
+            "retrieved_at": "2026-11-19T00:00:00Z",
+            "vintage_id": None,
+            "quality": "observed",
+        }]
+        packet["external_context"]["news"] = [{
+            "source": "test-feed",
+            "publisher": "test-publisher",
+            "headline": "Test headline",
+            "published_at": None,
+            "retrieved_at": "2026-11-19T00:00:00Z",
+            "affected_entities": ["XAUUSD"],
+            "corroboration": ["second-source"],
+            "status": "confirmed",
+        }]
+        for timeframe, series in packet["bars"].items():
+            series["raw_chunk_refs"] = [f"{timeframe}-chunk"]
+        packet["ticks"]["raw_chunk_refs"] = ["tick-chunk"]
+        packet["provenance"]["source_refs"].append("source-two")
+        packet["provenance"]["calculation_versions"].append("calc-v2")
+
+        raw = json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        row = self.register(raw)
+        projection = self.build(row)
+        by_pointer = {item.json_pointer: item for item in projection.children}
+
+        self.assertEqual(by_pointer["/measurements/0"].child_family, "measurement")
+        self.assertEqual(
+            by_pointer["/measurements/0/input_refs/1"].child_family,
+            "measurement_input_ref",
+        )
+        self.assertEqual(by_pointer["/external_context/macro/0"].child_family, "external_macro")
+        self.assertEqual(by_pointer["/external_context/news/0"].child_family, "external_news")
+        self.assertEqual(
+            by_pointer["/external_context/news/0/affected_entities/0"].child_family,
+            "external_context_nested_value",
+        )
+        self.assertEqual(by_pointer["/data_quality/issues/0"].child_family, "data_quality_issue")
+        self.assertEqual(by_pointer["/provenance/source_refs/1"].child_family, "provenance_source_ref")
+        self.assertEqual(
+            by_pointer["/provenance/calculation_versions/1"].child_family,
+            "calculation_version",
+        )
+        self.assertEqual(by_pointer["/bars/H4/raw_chunk_refs/0"].child_family, "bar_raw_chunk_ref")
+        self.assertEqual(by_pointer["/ticks/raw_chunk_refs/0"].child_family, "tick_raw_chunk_ref")
+
+    def test_snapshot_with_excessive_open_event_nesting_is_rejected_boundedly(self) -> None:
+        packet = make_packet()
+        nested: dict = {"leaf": [1]}
+        for index in range(140):
+            nested = {f"level-{index}": nested}
+        packet["external_context"]["events"] = [{
+            "event_id": "deep-event",
+            "source": "test",
+            "name": "Deep nested value",
+            "country_or_currency": "USD",
+            "scheduled_at": None,
+            "published_at": None,
+            "retrieved_at": "2026-11-19T00:00:00Z",
+            "consensus": None,
+            "previous": None,
+            "revised_previous": None,
+            "actual": nested,
+            "quality": "scheduled",
+        }]
+        raw = json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        row = self.register_unchecked_for_test(raw)
+        with self.assertRaisesRegex(storage.SnapshotLineageError, "nesting"):
+            self.build(row)
+
     def test_equal_values_at_different_array_positions_remain_distinct(self) -> None:
         children = storage.extract_snapshot_occurrences(
             {"measurements": ["same", "same"]},
