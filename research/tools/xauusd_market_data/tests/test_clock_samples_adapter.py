@@ -17,6 +17,7 @@ if str(TOOL_DIR) not in sys.path:
 
 import duckdb
 
+import catalogue_snapshot
 from archive_catalogue import header_fingerprint, source_object_id
 from clock_samples_storage import (
     CLOCK_FACT_TABLE,
@@ -440,6 +441,38 @@ class ClockSamplesAdapterTests(unittest.TestCase):
                 )
             )
 
+    def test_catalogue_verifier_accepts_clock_path_identity_without_row_run_id_or_symbol(self) -> None:
+        raw = csv_bytes(CLOCK_SAMPLE_V1_HEADERS, [clock_row()])
+        digest = hashlib.sha256(raw).hexdigest()
+        archive_path = self.archive_root / "clock-catalogue.csv.gz"
+        archive_path.write_bytes(gzip.compress(raw, mtime=0))
+        metadata = catalogue_snapshot._ObjectMetadata(
+            source_object_id="clock-catalogue-object",
+            run_id=RUN_ID,
+            relative_path=self.clock_path,
+            sha256=digest,
+            original_size=len(raw),
+            archive_path="objects/clock-catalogue.csv.gz",
+            record_count=1,
+            header_fingerprint=header_fingerprint(CLOCK_SAMPLE_V1_HEADERS),
+            chunk_row_count=1,
+            chunk_archive_path="objects/clock-catalogue.csv.gz",
+            chunk_validation_status="VALID",
+        )
+        verified = catalogue_snapshot._parse_tick_csv(
+            archive_path,
+            metadata,
+            SOURCE_RUN_ID,
+            allow_incomplete_tail=False,
+            ends_with_line_terminator=True,
+            contract=CLOCK_SAMPLE_SOURCE_CONTRACT,
+        )
+        self.assertEqual(verified.record_count, 1)
+        self.assertEqual(
+            verified.header_fingerprint,
+            header_fingerprint(CLOCK_SAMPLE_V1_HEADERS),
+        )
+
     def test_converter_preserves_raw_naive_clocks_and_accepts_negative_last_quote_lag(self) -> None:
         row = clock_row(
             server_time_calculated="2026.11.19 10:01:10",
@@ -633,6 +666,118 @@ class ClockSamplesAdapterTests(unittest.TestCase):
                 (clock_result.source_epoch_id,),
             ).fetchone()[0],
             1,
+        )
+
+    def test_new_manifest_epoch_cannot_extend_existing_clock_epoch(self) -> None:
+        manifest_result, _, _ = self.admit_manifest_baseline()
+        clock_result, clock_source, clock_raw = self.admit_clock_baseline([clock_row()])
+        old_manifest_epoch = manifest_result.source_epoch_id
+        new_manifest_epoch = "clock-manifest-reconciled-epoch"
+
+        self.db.execute(
+            """
+            INSERT INTO source_path_epochs (
+                source_epoch_id, source_namespace, run_id, source_relative_path,
+                state, opening_decision_id, opened_at
+            )
+            SELECT ?, source_namespace, run_id, source_relative_path,
+                   'ACTIVE', ?, CURRENT_TIMESTAMP
+            FROM source_path_epochs
+            WHERE source_epoch_id=?
+            """,
+            (new_manifest_epoch, "clock-manifest-reconciled-opening", old_manifest_epoch),
+        )
+        self.db.execute(
+            """
+            INSERT INTO source_path_checkpoints (
+                source_epoch_id, source_object_id, source_sha256, original_size,
+                record_count, header_fingerprint, prefix_sha256,
+                accepted_observation_id, accepted_observation_count, updated_at
+            )
+            SELECT ?, source_object_id, source_sha256, original_size,
+                   record_count, header_fingerprint, prefix_sha256,
+                   accepted_observation_id, accepted_observation_count, updated_at
+            FROM source_path_checkpoints
+            WHERE source_epoch_id=?
+            """,
+            (new_manifest_epoch, old_manifest_epoch),
+        )
+        self.db.execute(
+            f"""
+            INSERT INTO {MANIFEST_SCOPE_TABLE} (
+                source_epoch_id, run_id, source_relative_path,
+                source_object_id, source_sha256, scope_status,
+                collector_name, collector_version, account_mode, server,
+                broker_company, configured_symbols_raw, configured_symbols_json,
+                run_status, run_status_history_json, issue_codes_json,
+                source_record_count
+            )
+            SELECT ?, run_id, source_relative_path,
+                   source_object_id, source_sha256, scope_status,
+                   collector_name, collector_version, account_mode, server,
+                   broker_company, configured_symbols_raw, configured_symbols_json,
+                   run_status, run_status_history_json, issue_codes_json,
+                   source_record_count
+            FROM {MANIFEST_SCOPE_TABLE}
+            WHERE source_epoch_id=?
+            """,
+            (new_manifest_epoch, old_manifest_epoch),
+        )
+        self.db.execute(
+            """
+            UPDATE source_path_epochs
+            SET state='CLOSED', closing_decision_id='clock-manifest-reconciled-closing',
+                closed_at=CURRENT_TIMESTAMP
+            WHERE source_epoch_id=?
+            """,
+            (old_manifest_epoch,),
+        )
+        self.db.execute(
+            """
+            UPDATE source_path_control
+            SET active_source_epoch_id=?, state='ACTIVE',
+                active_quarantine_event_id=NULL
+            WHERE source_namespace=? AND run_id=? AND source_relative_path=?
+            """,
+            (
+                new_manifest_epoch,
+                MANIFEST_HISTORY_SOURCE_NAMESPACE,
+                RUN_ID,
+                self.manifest_path,
+            ),
+        )
+        current_scope = get_verified_xauusd_manifest_scope(self.db, RUN_ID)
+        self.assertIsNotNone(current_scope)
+        self.assertEqual(current_scope.source_epoch_id, new_manifest_epoch)
+
+        second = clock_row(
+            poll_sequence="12",
+            server_time_calculated="2026.11.19 10:01:15",
+            last_quote_server_time="2026.11.19 10:01:14",
+            gmt_time="2026.11.19 07:01:15",
+            local_time="2026.11.19 13:01:15",
+        )
+        with self.assertRaises(ClockManifestEpochChangedError):
+            self.append_clock_row(
+                previous_source=clock_source,
+                previous_raw=clock_raw,
+                row=second,
+            )
+
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {CLOCK_FACT_TABLE} WHERE source_epoch_id=?",
+                (clock_result.source_epoch_id,),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT manifest_source_epoch_id FROM {CLOCK_MANIFEST_BINDING_TABLE} "
+                "WHERE clock_source_epoch_id=?",
+                (clock_result.source_epoch_id,),
+            ).fetchone()[0],
+            old_manifest_epoch,
         )
 
     def test_non_increasing_poll_sequence_rolls_back_facts_binding_and_checkpoint(self) -> None:
