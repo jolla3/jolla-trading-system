@@ -850,11 +850,16 @@ echo "=== BOTH JSON LINEAGE TEST GATES PASSED ==="
 
 The lower-level extractor accepts finite Python floats from already-decoded JSON mappings, serializes them as compact JSON numbers and rejects non-finite floats. The verified production projection still reparses source bytes with `Decimal` for exact numeric preservation. This regression was added after the first pinned-host run returned 23/24 focused tests with one forming-bar serializer error; the shell did not proceed to the full suite.
 
-**Validation status: pending operator rerun.** The new focused test count is not a pass result. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.71 and architecture §16.8.71.
+**Pinned-host synthetic acceptance PASS (2026-11-20):** 25/25 focused JSON lineage tests (5.480 s) and 517/517 complete research tests (36.127 s). Both used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The expected malformed-UTF-8 negative-path diagnostic was printed. Exit code 0. This is not LIVE ingestion or production-worker acceptance. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.71 and architecture §16.8.71.
 
 
 ### JSON snapshot lineage adapter — finite-float serializer fix (2026-11-20)
 
 The first pinned-host run exposed a direct-extractor fixture mismatch: the forming-bar test passed ordinary Python floats, but the canonical value serializer supported only `Decimal` and integers. The focused module reported 23/24 with one error; because the command used `set -e`, the complete research suite did not run.
 
-The extractor now supports finite float values as JSON `NUMBER` occurrences using compact standard JSON serialization and rejects non-finite floats. The production `build_snapshot_projection()` still uses the existing publisher validation followed by a second parse of the same verified bytes with `Decimal`; exact source decimal preservation is unchanged. A regression test was added, bringing the focused module to **25 tests**. **The focused and complete pinned-host reruns remain pending; this is not a test pass claim.**
+The extractor now supports finite float values as JSON `NUMBER` occurrences using compact standard JSON serialization and rejects non-finite floats. The production `build_snapshot_projection()` still uses the existing publisher validation followed by a second parse of the same verified bytes with `Decimal`; exact source decimal preservation is unchanged. A regression test was added, bringing the focused module to **25 tests**. The successful pinned-host rerun is recorded below.
+
+
+### JSON snapshot lineage adapter — pinned-host synthetic acceptance (2026-11-20)
+
+At tested code head `d530e192c1a0a38f3e729479252f6e2be47fea40`, operator-run pinned-host gates passed: focused JSON lineage module **25/25** (5.480 s), complete warning-visible research suite **517/517** (36.127 s), final exit code **0**. Both commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The malformed-UTF-8 ERROR diagnostic is the expected negative-path fixture. This accepts synthetic adapter behavior only, including the direct-extractor finite-float regression and the production Decimal projection path. It is not GitHub CI, LIVE ingestion, production worker/database/report, restore/rebuild or SLO acceptance. No LIVE snapshot or production archive/catalogue/database was modified. A serialized worker and its separate authorization gates remain future work.
