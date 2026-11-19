@@ -35,6 +35,7 @@ from collector_csv_contracts import (
     SourceContractError,
     TICK_SOURCE_CONTRACT,
     source_contract_for_namespace,
+    validate_source_key,
 )
 
 
@@ -231,6 +232,18 @@ def _validate_key(key: SourcePathKey) -> str:
         raise CatalogueIntegrityError(
             "SOURCE_PATH_NOT_ALLOWED",
             f"Source path does not match the {contract.source_namespace!r} filename contract",
+        )
+    try:
+        validated_run_id, validated_contract = validate_source_key(key)
+    except SourceContractError as exc:
+        raise CatalogueIntegrityError(
+            "SOURCE_PATH_NOT_ALLOWED",
+            str(exc),
+        ) from exc
+    if validated_run_id != source_run_id or validated_contract != contract:
+        raise CatalogueIntegrityError(
+            "SOURCE_PATH_RUN_BINDING_MISMATCH",
+            "Source-path run binding differs from the validated source key",
         )
     return source_run_id
 
