@@ -2099,3 +2099,18 @@ That run also exposed 22 SQLite test-fixture connection leaks across `test_catal
 Both issues are corrected in commit `b0ffda3298ad36441b664c0561fffba62681bd5c`: all 22 sites now close their connections while preserving transaction semantics; profiler RSS baseline/peak accounting includes both current-RSS samples and the process high-water reading; and a deterministic test reproduces the lagging high-water case. The existing assertion has not been relaxed.
 
 **Post-fix host validation is still required.** Run the affected modules with ResourceWarnings promoted to errors, the complete research suite, and the 10k/100k profile again. Review the new RSS figures before approving any 1m run. No real HFM observations, source adapters, archive files, collector runtime or production database were involved in the repair.
+
+
+### 11.43 Synthetic analysis profiler validation accepted at 10k/100k; warning-free research suite (2026-11-19)
+
+The operator fast-forwarded the local review branch to remote HEAD `ca770ef156f918937060119962dce6d4568c8ecb`. Following the final test-fixture connection fix, the pinned-host warning-visible rerun completed:
+
+- `test_archive_catalogue.py`: **49/49 passed in 0.371 seconds**.
+- All research `test_*.py` modules: **381/381 passed in 22.747 seconds**.
+- Both commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted.
+
+The full-suite output's malformed-manifest `ERROR run=...` is an expected diagnostic from `test_selected_dry_run_manifest_error_returns_nonzero`: the fixture writes invalid UTF-8 bytes, asserts the dry-run returns 1 and reports the error, and confirms that no archive is created. The unittest suite itself ends with `OK`.
+
+Combined with the post-repair 10k/100k synthetic profile in §11.42, this closes the profiler's initial host-validation gate. All seven analysis functions have stable three-repeat result digests at both sizes. The largest observed 100k process peak was 163,992 KiB for bar integrity; process RSS includes prepared DTO inputs. This is not a benchmark of real HFM price data or CSV/archive/database ingestion.
+
+**Still open:** selected 1m profiling after review of live host memory headroom; bounded source adapters and exact source-object/logical-record lineage; production worker and normalized DuckDB integration; restore/rebuild acceptance; first admitted HFM LIVE XAUUSD descriptive report; and separately declared/confirmed throughput and freshness SLOs. Do not infer a market edge, execution readiness or production throughput from synthetic analysis timings. The active HFM LIVE collector was not touched by this validation.
