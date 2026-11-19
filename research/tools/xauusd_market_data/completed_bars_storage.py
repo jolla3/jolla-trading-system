@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 import duckdb
 
