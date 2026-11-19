@@ -650,9 +650,9 @@ Pinned-host results (operator-run, not CI):
 
 The catalogue and complete-suite commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The printed malformed-UTF-8 ERROR line is expected negative-path output from a dry-run test.
 
-This accepts synthetic adapter behavior and regression compatibility only. It does not prove HFM LIVE ingestion, source completeness/cadence, production worker operation, normalized DuckDB operation, a LIVE report or an ingestion/freshness SLO. The subsequent callback-dispatch implementation and its separate pending host gate are documented below.
+This accepts synthetic adapter behavior and regression compatibility only. It does not prove HFM LIVE ingestion, source completeness/cadence, production worker operation, normalized DuckDB operation, a LIVE report or an ingestion/freshness SLO. The subsequent callback-dispatch implementation and its pinned-host acceptance are documented below.
 
-### Explicit source-family writer dispatch — implementation committed, host validation pending (2026-11-19)
+### Explicit source-family writer dispatch — pinned-host validation PASS (2026-11-19)
 
 `source_family_dispatch.py` resolves exactly three existing writers by exact namespace: ticks, poll metrics and collector events. Unknown namespaces fail closed. Its `write_source_family_facts(db, context)` callback is passed into `source_admission.apply_snapshot()` or `reconcile_quarantine()`; it does not open a transaction, commit, update checkpoints, create a connection or start a worker. `initialize_source_family_storage(db)` creates admission state before the three fact/quality table families.
 
