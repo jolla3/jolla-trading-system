@@ -749,3 +749,24 @@ Both sources are run-local and carry `symbol` in each row but no row-level `run_
 Keep all timestamps as raw naive collector/server strings. In forming rows, `TimeCurrent()` may refer to the last quote from any Market Watch instrument; it is not proof of XAUUSD quote freshness. Do not infer sample cadence from missing forming rows.
 
 The adapters are being designed as separate typed fact/quality families on the existing bounded single-writer source-admission path. This design does not change or compile the active MQL5 collector, admit HFM LIVE data, create production `research.duckdb`, or authorize a production worker.
+
+
+### Bar adapter verification commands
+
+After pulling the implementation branch, run the focused bar-source contract/admission tests and the extended dispatcher tests before the complete suite. These commands print directly to the terminal and create no persistent test log:
+
+```bash
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+TESTS="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116/research/tools/xauusd_market_data/tests"
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_bar_source_adapters.py' -v
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_source_family_dispatch.py' -v
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_*.py' -q
+```
+
+The third command is the acceptance gate. A failure in any gate means the adapter milestone remains pending. The bar tests use temporary synthetic archives and temporary DuckDB databases; they do not read or mutate MT5 Common Files.
