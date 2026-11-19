@@ -314,6 +314,34 @@ class SessionSymbolSpecificationAdapterTests(unittest.TestCase):
         self.assertEqual(appended.action, AdmissionAction.APPEND)
         self.assertEqual(appended.source_epoch_id, baseline.source_epoch_id)
 
+        # Re-observe the exact accepted immutable head. The source-family
+        # writer must not replay facts or move the checkpoint on a NOOP.
+        no_op_snapshot = PathSnapshot(
+            account_mode="LIVE",
+            server=EXPECTED_SERVER,
+            symbol=EXPECTED_SYMBOL,
+            observations=(),
+            head=ObservedHead(
+                observation_id=2,
+                observation_count=2,
+                source_object_id=appended_source.source_object_id,
+                sha256=appended_source.sha256,
+                original_size=appended_source.original_size,
+                record_count=2,
+                header_fingerprint=appended_source.header_fingerprint,
+                archive_verified=True,
+            ),
+        )
+        no_op = self.admit(
+            namespace=namespace,
+            relative_path=relative_path,
+            source=appended_source,
+            snapshot=no_op_snapshot,
+            decision_id=f"noop-{namespace}",
+            exact_prefix_matches_checkpoint=True,
+        )
+        self.assertEqual(no_op.action, AdmissionAction.NOOP)
+
         occurrences = self.db.execute(
             f"SELECT source_epoch_id, data_record_ordinal FROM {fact_table} ORDER BY data_record_ordinal"
         ).fetchall()
