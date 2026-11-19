@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
-import sqlite3
 import sys
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from decimal import Decimal
 
 import duckdb
 
@@ -157,7 +154,6 @@ class JsonSnapshotStorageTests(unittest.TestCase):
 
     def test_decimal_parse_retains_numeric_precision_in_child_json(self) -> None:
         payload = self.payload()
-        old = b'"name":"last_price","value":null'
         # The existing exporter fixture has an empty measurements array. Add
         # one valid measurement, then inject a high-precision JSON decimal token.
         packet = publisher._decode_json(payload, "fixture")
@@ -297,7 +293,11 @@ class JsonSnapshotStorageTests(unittest.TestCase):
             wrong["snapshot_id"], wrong["sha256"]
         )
         wrong["archive_path"] = storage.expected_snapshot_archive_path(wrong["sha256"])
-        with self.assertRaises(storage.SnapshotLineageError):
+        wrong_archive = self.archive_root / wrong["archive_path"]
+        wrong_archive.parent.mkdir(parents=True, exist_ok=True)
+        original_archive = self.archive_root / row["archive_path"]
+        wrong_archive.write_bytes(original_archive.read_bytes())
+        with self.assertRaisesRegex(storage.SnapshotLineageError, "SHA-256"):
             storage.read_verified_snapshot_payload(self.archive_root, wrong)
 
     def test_archive_crc_corruption_is_rejected(self) -> None:
@@ -326,15 +326,22 @@ class JsonSnapshotStorageTests(unittest.TestCase):
         with self.assertRaises(storage.SnapshotLineageError):
             storage.read_verified_snapshot_payload(self.archive_root, row)
 
-    def test_duplicate_json_keys_are_rejected(self) -> None:
-        duplicate = b'{"snapshot_id":"one","snapshot_id":"two"}'
+    def test_duplicate_json_keys_are_rejected_by_the_snapshot_adapter(self) -> None:
+        duplicate = (
+            b'{"snapshot_id":"XAUUSD_20261116_1200_duplicate",'
+            b'"snapshot_id":"XAUUSD_20261116_1200_duplicate"}'
+        )
+        row = self.register_unchecked_for_test(duplicate)
         with self.assertRaises(publisher.HandoffError):
-            publisher._decode_json(duplicate, "duplicate test")
+            self.build(row)
 
-    def test_non_finite_json_constants_are_rejected(self) -> None:
-        nonfinite = b'{"value":NaN}'
+    def test_non_finite_json_constants_are_rejected_by_the_snapshot_adapter(self) -> None:
+        nonfinite = (
+            b'{"snapshot_id":"XAUUSD_20261116_1200_nonfinite","value":NaN}'
+        )
+        row = self.register_unchecked_for_test(nonfinite)
         with self.assertRaises(publisher.HandoffError):
-            publisher._decode_json(nonfinite, "nonfinite test")
+            self.build(row)
 
     def test_publisher_semantic_contract_is_reused(self) -> None:
         packet = make_packet()
