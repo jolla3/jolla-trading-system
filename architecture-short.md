@@ -885,10 +885,15 @@ Persist raw manifest facts and quality separately from a source-epoch-linked run
 Reuse the existing bounded writer and caller-owned admission transaction. Test strict header/path identity, configured-symbol edge cases, lifecycle/repeat-key rules, partial snapshots, append/CRC rollback and fail-closed clock-scope lookup. No clock route, production worker/database or LIVE ingestion until manifest and clock gates are separately accepted. See PRD §17.58 and architecture §16.8.57.
 
 
-## 59. Manifest-history adapter implementation staged (2026-11-19)
+## 59. Manifest-history adapter pinned-host acceptance (2026-11-19)
 
 Code head `d24705e90f03df6663a780325cc91e40b45b7b4a` adds the fifth exact writer, root-level run-bound `manifest.csv` contract, ordered field/value facts and quality, plus a derived scope projection tied to the active source epoch/checkpoint. Exact identity and XAUUSD-only configuration plus valid RUNNING lifecycle are required. Duplicate singleton keys, invalid lifecycle/transition history and unconfigured tick-state symbols fail closed. Unknown and malformed-but-readable optional entries remain DEGRADED raw evidence.
 
 The cross-family helper requires exactly one exact run-local manifest path in ACTIVE control state, no quarantine, and matching active epoch/object/SHA/record count between projection and checkpoint. It is ready to serve as a prerequisite for a future clock adapter; no clock route is registered.
 
-**Host validation pending:** 24 focused synthetic tests were added. The earlier 419/419 pinned-host result predates this adapter. Run focused manifest tests, dispatcher tests and the complete warning-visible suite before accepting it. No HFM LIVE ingestion, production worker/database or SLO is claimed.
+**Pinned-host validation PASS:** manifest tests 24/24 (1.666 s), dispatcher 6/6 (0.713 s), complete warning-visible research suite 443/443 (23.809 s), at branch HEAD `d0c8e2e0fa69a02dbc096bb7ebeaaa693e4393e4`. No ResourceWarning appeared; malformed UTF-8 diagnostic was expected negative-path output. This accepts synthetic software behavior only, not HFM LIVE ingestion, clock records, production worker/database or SLO.
+
+
+## 60. Manifest adapter host gate (2026-11-19)
+
+The pinned Ubuntu host passed 24/24 manifest tests, 6/6 five-family dispatcher tests and 443/443 complete research tests in 23.809 s using `-B -W always::ResourceWarning`, with no ResourceWarning. The expected malformed-UTF-8 fixture diagnostic does not indicate failure. Clock samples remain unregistered; future clock admission must call the current-active-manifest scope helper inside the source-admission transaction. No LIVE ingestion or production acceptance is implied.
