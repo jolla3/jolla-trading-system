@@ -3671,7 +3671,7 @@ Cover catalogue and object ID identity, exact archive path, null run ID, HFM LIV
 
 No exporter or collector source is changed. No Common Files, published folder, raw archive or production database is read or modified by the synthetic unit tests.
 
-### 16.8.70 JSON snapshot lineage adapter: implementation staged, host validation pending (2026-11-19)
+### 16.8.70 JSON snapshot lineage adapter: implementation and host acceptance (2026-11-19 / 2026-11-20)
 
 `json_snapshot_storage.py` implements the §16.8.69 design as a separate immutable-object adapter, not a CSV dispatcher route.
 
@@ -3686,7 +3686,7 @@ The extractor traverses all arrays recursively, including nested arrays inside o
 **Pinned-host synthetic acceptance PASS; exact results are recorded in §16.8.72.** The test evidence is operator-run, not from the remote edit session. No archive, catalogue, published JSON, Common Files, MT5 terminal, exporter/collector source or production DuckDB was touched. This is not LIVE normalization or production worker acceptance.
 
 
-### 16.8.71 JSON snapshot occurrence serializer boundary fix: host validation pending (2026-11-20)
+### 16.8.71 JSON snapshot occurrence serializer boundary fix: host acceptance recorded (2026-11-20)
 
 The first pinned-host run at base head `4aec963d18bef0452e6416ca44d564b7d41d9a84` produced 23/24 focused cases passing and one error in the forming-bar singleton test. The fixture passes a decoded packet containing Python floats directly to `extract_snapshot_occurrences()`; the canonical serializer and value-kind classifier previously supported only `Decimal` and integers. The focused command stopped the shell before the complete research suite, so no full-suite result exists for that run.
 
