@@ -3341,3 +3341,18 @@ The clock family is now the sixth accepted synthetic source family. Completed-ba
 ### Synthetic acceptance gates
 
 Test exact MQL header parity; exact root/run path binding; completed filename timeframe/date parsing; catalogue preflight for exact XAUUSD symbol; row/file symbol, timeframe and date agreement; all five allowed timeframes and unsupported timeframe refusal; raw naive timestamp preservation; strict decimal/int/bool conversion; OHLC envelope and nonnegative volume/spread; completed-only flag; historical-seed preservation; completed chronological append and rollback on regression; sparse forming observations with repeated bar-open times and duplicate values retained by ordinal; no false time-order/cadence assumptions; baseline/append/no-op; wrong header/identity; invalid UTF-8, malformed rows, prefix/hash/CRC failures after an Appender batch; and full dispatcher compatibility with eight exact routes. Run the two focused adapter modules, dispatcher tests and complete `-B -W always::ResourceWarning` research suite on the pinned host. Synthetic acceptance is not LIVE data acceptance.
+
+
+## 17.65 Completed-bar and forming-bar adapter implementation status (2026-11-19)
+
+Implementation has been added to `work/xauusd-snapshot-exporter-20261116` after the §17.64 contract review:
+
+- `collector_csv_contracts.py`: two exact namespaces, ordered headers, XAUUSD row scope, supported timeframe and run-folder/filename validation.
+- `catalogue_snapshot.py`: catalogue-side source key validation now applies the same run-folder binding.
+- `auxiliary_csv_writer.py`: both explicit contracts are admitted through the existing bounded gzip/CSV/Appender path.
+- `completed_bars_storage.py`: dedicated typed fact/quality tables, exact Decimal/integer/boolean conversion, path date/timeframe agreement, source-wide chronology and persisted-order verification.
+- `forming_bar_samples_storage.py`: separate typed fact/quality tables, exact conversion, no false cadence or global time-order constraint.
+- `source_family_dispatch.py`: eight exact source-family routes and idempotent schema initialization.
+- `tests/test_bar_source_adapters.py` and updates to `tests/test_source_family_dispatch.py`: source header parity, path/run/date rules, five timeframe paths, scalar/OHLC validation, seed retention, interleaving, repeated occurrence identity, append chronology and CRC rollback after a flushed batch.
+
+**Acceptance status: implemented, not yet host-verified.** The new tests have not been executed in the pinned Ubuntu/DuckDB environment during this remote repository edit. Do not mark this milestone complete until the focused bar-adapter and dispatcher modules plus the full warning-visible research suite pass locally. No LIVE catalogue rows have been admitted, no production `research.duckdb` has been created, and no production ingestion worker or SLO has been authorized.
