@@ -3375,4 +3375,21 @@ The quote-snapshot contract, optional row-level run-id contract seam, conditiona
 
 The fact projection has exactly the 20 ordered CSV fields. It does not duplicate a run_id absent from the source row; its `source_epoch_id` foreign key resolves to `source_path_epochs`, which retains the complete validated namespace/run/path identity. The generic writer's one-value-per-source-column invariant remains intact.
 
-**Validation status: pending pinned-host execution.** The previously reported 405/405 suite predates this code and is not quote-adapter evidence. Run the new focused module, dispatcher tests and the entire warning-visible research suite on the pinned host. No production or HFM LIVE ingestion is claimed. Clock samples remain unregistered until manifest history proves exact XAUUSD-only scope.
+**Pinned-host software validation: PASS (2026-11-19; see §16.8.56).** The prior 405/405 suite predates this code and is not quote-adapter evidence. After the dispatcher import fix at `4d7c1513789746cb79807a935571305a820285e3`, quote-focused tests passed 14/14, dispatcher tests 6/6, and the full warning-visible research suite 419/419 in 23.003 seconds. This is synthetic regression acceptance only, not HFM LIVE ingestion. Clock samples remain unregistered until manifest history proves exact XAUUSD-only scope.
+
+
+### 16.8.56 Quote-snapshot adapter: pinned-host validation PASS (2026-11-19)
+
+The operator pulled `work/xauusd-snapshot-exporter-20261116` through corrected branch HEAD `4d7c1513789746cb79807a935571305a820285e3`. The first run at the preceding code head failed during import because the quote namespace was referenced by the dispatcher but omitted from its import list; that run executed no quote tests. The import was fixed and the gates were rerun successfully.
+
+| Gate | Result | Time |
+|---|---:|---:|
+| `test_quote_snapshot_adapter.py` | 14/14 | 1.348 s |
+| `test_source_family_dispatch.py` | 6/6 | 0.700 s |
+| Complete `test_*.py` research suite | 419/419 | 23.003 s |
+
+The commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The malformed-UTF-8 `ERROR run=.../broken-live-run` diagnostic is expected negative-path test output. The full suite completed with `OK`.
+
+This accepts the quote adapter's synthetic contract, conversion, occurrence identity, append/replay and transactional failure behavior, plus its exact route through the four-family dispatcher. It does not establish HFM LIVE source ingestion, live coverage, production worker operation, production DuckDB, a LIVE report or an SLO. No MT5 collector/runtime, Common Files, raw archive or production database was changed.
+
+**Next prerequisite for clock samples:** implement an ordered manifest-history validator/projection that proves, per source run, collector identity/version, LIVE account mode, exact HFM server, run identity and the exact configured-symbol set containing only XAUUSD. The two-column manifest is an ordered event history, not a last-value dictionary; duplicate/repeated keys need explicit per-key semantics. Do not register or ingest `clock_samples.csv` until that proof is available and tested.
