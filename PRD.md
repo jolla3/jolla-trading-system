@@ -2683,3 +2683,23 @@ The operator fast-forwarded the clean local branch to remote HEAD `ca770ef156f91
 The full-suite output includes an `ERROR run=...` diagnostic for the intentionally malformed `broken-live-run/manifest.csv` negative-path fixture. This is expected: `test_selected_dry_run_manifest_error_returns_nonzero` writes invalid UTF-8 bytes, asserts that dry-run returns status 1 and reports the error, and verifies that no archive is created. It is not an unittest failure. The final unittest summary is `Ran 381 tests ... OK`.
 
 **Accepted at this tested scope:** the research unit suite is functionally passing and no longer reports SQLite ResourceWarnings under the warning-visible run. This is operator-run host evidence, not CI. It does not accept million-record scale, bounded source adapters, exact source-object/logical-record lineage, production worker/normalized DuckDB integration, a descriptive HFM LIVE report, or a throughput/freshness SLO. The 10k/100k synthetic profiler measurements in §17.45 remain the accepted baseline; inspect current available memory before selecting any 1m profiles. No collector, mutable Common Files, raw archive, production catalogue or active MT5 process was touched by this test run.
+
+
+## 17.47 First one-million-slot synthetic profile: bar integrity (2026-11-19)
+
+The operator ran the bar-integrity profiler alone at `--counts 1000000 --functions bar_integrity --repeats 3`. Each repetition ran in its own fresh child process. All three completed, produced the same result digest (`faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9`), and reported:
+
+| Metric | Observed result |
+|---|---:|
+| Requested / expected slots | 1,000,000 |
+| Actual bar DTO rows | 998,002 |
+| Median wall time | 3.496088 s |
+| Input RSS (maximum across repetitions) | 947,588 KiB |
+| Peak process RSS (maximum) | 1,320,540 KiB |
+| Peak increment (maximum) | 372,968 KiB |
+
+The actual row count is not a missing-bar count: the deterministic fixture injects missing expected slots as well as duplicate/conflicting/invalid bars, so the DTO-row versus expected-slot difference is a net result of those cases. The profiler's output includes the same expected-slot population on each run.
+
+The peak was about 1.26 GiB process RSS, including the prepared input; the measured increment above the baseline was about 364 MiB. The operator's pre-run `free -h` showed 7.6 GiB available and only 1 MiB of 4 GiB swap used. The three isolated workers completed without OOM or swap pressure indicated in their output. This justifies proceeding with the remaining six 1m functions sequentially, with a fresh `MemAvailable` guard before the batch. It does not justify parallel runs.
+
+This is synthetic software characterization only. It is not a real HFM market-data sample, parser/archive/DuckDB ingest benchmark, production throughput estimate, or accepted SLO. It does not yet establish one-million-record acceptance for the full seven-function suite.
