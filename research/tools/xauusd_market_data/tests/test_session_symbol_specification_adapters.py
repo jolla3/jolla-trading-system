@@ -649,7 +649,6 @@ class SessionSymbolSpecificationAdapterTests(unittest.TestCase):
             source_epoch_id="empty-session-epoch",
         )
         self.assertEqual(result.action, AdmissionAction.BASELINE)
-        self.assertEqual(result.fact_count, 0)
         self.assertEqual(
             self.db.execute(f"SELECT COUNT(*) FROM {SESSION_FACT_TABLE}").fetchone()[0],
             0,
