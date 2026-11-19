@@ -673,4 +673,4 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
   -p 'test_*.py' -q
 ~~~
 
-Host validation is pending. Do not infer HFM LIVE ingestion, normalized production-store operation, production-worker operation, report availability or throughput from this callback implementation.
+Pinned-host operator validation passed on 2026-11-19: the focused module passed **6/6 in 0.848 seconds** and the complete warning-visible research suite passed **405/405 in 23.275 seconds**. Both runs used `-B -W always::ResourceWarning` and emitted no ResourceWarning. The printed malformed-UTF-8 `ERROR run=...broken-live-run` diagnostic is expected negative-path output from the dry-run failure test; the suite completed `OK`. This is synthetic software regression evidence, not CI. It does not prove HFM LIVE ingestion, normalized production-store operation, a production worker, report availability or throughput.
