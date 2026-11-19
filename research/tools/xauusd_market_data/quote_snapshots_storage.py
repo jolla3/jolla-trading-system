@@ -60,7 +60,6 @@ CREATE TABLE IF NOT EXISTS {QUOTE_QUALITY_TABLE} (
 CREATE TABLE IF NOT EXISTS {QUOTE_FACT_TABLE} (
     source_epoch_id VARCHAR NOT NULL,
     data_record_ordinal BIGINT NOT NULL CHECK (data_record_ordinal > 0),
-    run_id VARCHAR NOT NULL,
     poll_sequence BIGINT NOT NULL CHECK (poll_sequence > 0),
     symbol VARCHAR NOT NULL CHECK (symbol = 'XAUUSD'),
     capture_server_time_calculated VARCHAR NOT NULL,
@@ -120,7 +119,6 @@ CREATE TABLE IF NOT EXISTS {QUOTE_FACT_TABLE} (
 """
 
 QUOTE_FACT_VALUE_COLUMNS = (
-    "run_id",
     "poll_sequence",
     "symbol",
     "capture_server_time_calculated",
@@ -268,7 +266,6 @@ def convert_quote_snapshot_row(
             return _rejected("MISSING_STATUS_PAYLOAD_CONTRADICTION")
         issues.add("MISSING_QUOTE")
         fact_values = (
-            expected_run_id,
             poll_sequence,
             symbol,
             capture_server,
@@ -356,7 +353,6 @@ def convert_quote_snapshot_row(
         issues.add("FUTURE_TICK")
 
     fact_values = (
-        expected_run_id,
         poll_sequence,
         symbol,
         capture_server,

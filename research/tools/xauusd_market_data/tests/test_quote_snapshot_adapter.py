@@ -346,9 +346,9 @@ class QuoteSnapshotAdapterTests(unittest.TestCase):
             expected_run_id=SOURCE_RUN_ID,
         )
         self.assertEqual(converted.quality_status, "ACCEPTED")
-        self.assertEqual(converted.fact_values[13], Decimal("4000.12000"))
-        self.assertEqual(converted.fact_values[14], Decimal("4000.22000"))
-        self.assertEqual(converted.fact_values[15], Decimal("0.10000"))
+        self.assertEqual(converted.fact_values[12], Decimal("4000.12000"))
+        self.assertEqual(converted.fact_values[13], Decimal("4000.22000"))
+        self.assertEqual(converted.fact_values[14], Decimal("0.10000"))
 
     def test_exact_missing_sentinel_is_degraded_and_maps_unavailable_values_to_null(self) -> None:
         converted = convert_quote_snapshot_row(
@@ -358,7 +358,7 @@ class QuoteSnapshotAdapterTests(unittest.TestCase):
         )
         self.assertEqual(converted.quality_status, "DEGRADED")
         self.assertIn("MISSING_QUOTE", converted.issue_codes)
-        self.assertTrue(all(value is None for value in converted.fact_values[10:20]))
+        self.assertTrue(all(value is None for value in converted.fact_values[9:19]))
 
     def test_contradictory_missing_payload_is_rejected_not_coerced(self) -> None:
         converted = convert_quote_snapshot_row(
@@ -387,7 +387,7 @@ class QuoteSnapshotAdapterTests(unittest.TestCase):
         self.assertEqual(converted.quality_status, "DEGRADED")
         self.assertIn("FUTURE_TICK", converted.issue_codes)
         self.assertIn("CLOCK_QUALITY_LABEL_CONTRADICTS_LAG", converted.issue_codes)
-        self.assertEqual(converted.fact_values[20], "future_tick")
+        self.assertEqual(converted.fact_values[19], "future_tick")
 
     def test_internal_timestamp_and_spread_inconsistencies_are_rejected(self) -> None:
         bad_age = convert_quote_snapshot_row(
