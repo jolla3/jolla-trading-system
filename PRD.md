@@ -2728,22 +2728,40 @@ The operator's pre-run memory checks before the two 1m batches each showed 7.6 G
 **Accepted:** the current in-memory pure-analysis API has reproducible synthetic 1m workload profiles for all seven functions on the pinned host. **Not accepted:** production-scale ingestion, streaming/bounded-memory behavior, parsing/archive/DuckDB throughput, exact source-object/logical-record lineage, a descriptive HFM LIVE report, or throughput/freshness SLOs. This profile does not read or describe actual broker market data.
 
  
-## 17.49 Volatility and bar-integrity allocation review (2026-11-19)
- 
-A measured code review of the accepted synthetic 1m baseline identified avoidable retained structures in two pure analysis functions. The review changes are committed on the existing review branch:
- 
-- `market_analysis.py` commit `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`.
-- `test_market_analysis.py` regression coverage commit `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`.
- 
-**Volatility:** the prior implementation retained all squared and absolute log returns solely to calculate a sum, mean and maximum. It now accumulates the squared-return sum, absolute-return sum, maximum absolute return and return count while traversing the same verified-interval price groups. The price groups, input materialization, selected-price rules, Decimal calculation context, return order and interval boundaries remain unchanged. This removes the two return arrays; it does not make the public API streaming or bounded-input.
- 
-**Bar integrity:** the prior implementation kept a completed-key set and a separate dictionary of lists of valid observations, plus a temporary list of every expected key for duplicate validation. It now uses one completed-key state map. Each key retains only its first valid bar, valid-sighting count and conflict flag; duplicate and conflicting-sighting totals are accumulated in the original definition (for a conflicting group, every valid sighting after the first counts as a conflicting sighting). Degraded, rejected, invalid, forming, missing and unusable classifications remain distinct. Expected-slot duplicate detection no longer creates an intermediate key list.
- 
-Regression coverage now checks volatility mean/max outputs and the bar case where identical sightings precede the first conflicting payload, including keys seen only with degraded or invalid observations. Formula versions and output schemas were not changed.
- 
-**Acceptance pending:** rerun the focused analysis tests and full research suite on the pinned Ubuntu host, then rerun the complete seven-function 1m profile with three fresh processes per function. Require all prior per-function result SHA-256 digests to remain identical. Capture new time, input RSS, peak RSS and peak increment; accept the optimization only if the output parity holds and the measurements support the claimed allocation reduction. No test or benchmark result has yet been supplied for these commits. Do not update the accepted baseline measurements until those host results are available.
- 
-This work does not change the active HFM LIVE collector, admit any new market-data source, add source adapters, or accept streaming ingestion, exact source-object/logical-record lineage, production DuckDB integration, an HFM LIVE descriptive report, or a throughput/freshness SLO.
+## 17.49 Volatility and bar-integrity allocation review: host acceptance PASS (2026-11-19)
+
+**Status: accepted at the pure in-memory analysis and synthetic 1m profiling scope.** The operator pulled documentation HEAD `968d67caee1d5a998a3c2074089d735acea822ae`, ran the focused analysis tests, complete research suite and all seven one-million-record profiles.
+
+### Host test evidence
+
+- Focused `test_market_analysis.py`: **24/24 passed**.
+- Complete research suite: **382/382 passed in 22.759 seconds**.
+- Both commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted.
+- The printed invalid-UTF-8 `ERROR run=...` line is expected output from the dry-run negative test; the test suite ended `OK`.
+- Initial host snapshot: 7.0 GiB available RAM and approximately 1.1 MiB swap used. All seven profiling cases ran sequentially, each in three fresh child processes.
+
+### Before/after 1m measurements
+
+| Function | Rows | Previous median | New median | Previous maximum peak RSS | New maximum peak RSS | Previous maximum increment | New maximum increment |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Tick frequency | 1,000,000 | 0.905193 s | 0.917141 s | 654,412 KiB | 654,452 KiB | 23,360 KiB | 23,368 KiB |
+| Spread distribution | 1,000,000 | 1.900715 s | 1.990663 s | 774,884 KiB | 774,920 KiB | 143,820 KiB | 143,868 KiB |
+| Quote gaps | 1,000,000 | 2.484198 s | 2.609296 s | 790,744 KiB | 790,792 KiB | 159,764 KiB | 159,760 KiB |
+| Volatility | 1,000,000 | 11.675421 s | 11.674689 s | 1,006,268 KiB | 762,520 KiB | 375,204 KiB | 131,392 KiB |
+| Sessions | 1,000,000 | 2.098914 s | 2.300134 s | 707,492 KiB | 707,436 KiB | 76,448 KiB | 76,336 KiB |
+| Bar integrity | 998,002 DTOs / 1m expected slots | 3.496088 s | 2.804172 s | 1,320,540 KiB | 1,162,604 KiB | 372,968 KiB | 215,080 KiB |
+| Clock consistency | 1,000,000 | 6.964909 s | 6.330848 s | 630,956 KiB | 631,252 KiB | 236,388 KiB | 236,612 KiB |
+
+All seven new per-function SHA-256 digests exactly match the prior accepted v1. The bar-integrity synthetic fixture still contains 998,002 observation DTOs against 1,000,000 expected slots; its injected missing/duplicate/conflict/invalid cases mean the difference is not a missing-bar count.
+
+### Decision
+
+- **Volatility memory:** peak increment fell from 375,204 to 131,392 KiB, a **65.0% reduction**. Process peak fell by 243,748 KiB (about 24.2%). Runtime was effectively unchanged at about 11.675 seconds; Decimal logarithms remain the dominant measured work. Do not claim a speedup.
+- **Bar integrity:** peak increment fell from 372,968 to 215,080 KiB, a **42.3% reduction**. Process peak fell by 157,936 KiB (about 12.0%), and median runtime improved by **19.8%**.
+- Unmodified functions showed small timing/RSS movement in either direction. No functional output changed.
+
+Implementation is commit `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`; regression tests are commit `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`. The seven-function pure-analysis synthetic 1m gate is accepted with exact digest parity. This does **not** accept bounded source adapters, CSV/gzip/DuckDB ingestion throughput, production normalized data, a LIVE report, concurrency, or any SLO. Input DTOs are still materialized.
+
 
 ## 17.50 Family-specific bounded source-adapter design review (2026-11-19)
 
