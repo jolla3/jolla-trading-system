@@ -2919,3 +2919,55 @@ Writes remain inside the caller-owned source-admission transaction. The writer o
 Reuse the existing csv_records.py ordinal authority, SQLite read-only catalogue snapshot and source_admission.py state machine. Generalize only the verified-source descriptor and catalogue verifier seams required for these two contracts; preserve the existing tick writer's public function, tick tables and current behavior. Add explicit poll and event converters, typed DDL, bounded archive writers, and tests for baseline, no-op, append, exact-prefix verification, duplicate domain values, rejected rows, degraded rows, partial tails, malformed source structure, transaction rollback and persisted-row verification.
 
 Do not build a plugin registry or a generic event bus. Do not merge the two fact families into one nullable mega-table. Do not infer tick continuity from poll metrics. Do not count empty CopyTicks polls as market ticks. Do not change the MT5 collector/exporter, active terminal or Common Files. This phase does not integrate a production worker, create research.duckdb, claim a live report or authorize a strategy/model.
+
+
+## 17.53 Poll-metrics and collector-events adapter implementation (2026-11-19)
+
+**Code status:** the first two auxiliary collector CSV adapters are now implemented on this branch. **Validation status: pending pinned-host execution.** Do not mark them accepted until the focused and full research test commands below pass with ResourceWarnings visible.
+
+### Added implementation
+
+- research/tools/xauusd_market_data/collector_csv_contracts.py defines the existing tick family plus distinct poll-metrics and collector-events namespaces, exact path suffixes and the exact ordered v1.06 headers (25 and 15 fields).
+- collector_csv_common.py supplies canonical int64 decimal parsing, exact lowercase booleans, strict source timestamp syntax, run identity validation and stable issue-code serialization. Time text remains naive source text; no timezone conversion occurs.
+- catalogue_snapshot.py now selects the explicit family contract for source-path admission and archive preflight. The tick path retains its prior default header behavior and its public writer has not been replaced. The two new families require exact ordered headers; event symbol is payload and may be empty or timeframe-qualified.
+- tick_poll_metrics_storage.py defines tick_poll_metrics and tick_poll_metric_occurrence_quality, with source-order facts and the collector's count/cursor/timing/status invariants.
+- collector_events_storage.py defines collector_events and collector_event_occurrence_quality. Event codes stay open-ended; empty symbol/detail are preserved; unknown clock-quality labels and incoherent clock cross-check labels remain DEGRADED evidence.
+- auxiliary_csv_writer.py is intentionally limited to those two contracts. It streams one gzip object, assigns logical ordinals, rechecks the complete SHA-256/size/EOF/CRC and accepted byte prefix, checks file identity before/after open, buffers at most 4,096 occurrences, uses sequential Appenders, and verifies persisted quality/fact ranges. It does not commit or move a checkpoint; source_admission.py owns that transaction.
+- tests/test_auxiliary_collector_csv_adapters.py adds 13 tests for the contracts, preflight, converters, source outcomes, baseline writes, duplicates, append, changed-prefix rollback, terminal partial tails, run mismatch and rejected complete rows.
+
+### Deliberate boundaries
+
+The poll metrics are one row per collector CopyTicks attempt, not market ticks. Empty polls are retained as operational observations and never counted as tick observations. Neither poll metrics nor events may establish tick continuity, fill tick gaps or create prices. Event code, poll sequence, batch sequence, timestamps and interval values are domain attributes, never occurrence keys. Occurrence identity remains (source_epoch_id, data_record_ordinal) with object/hash provenance.
+
+Only complete, typed ACCEPTED/DEGRADED rows create facts. A complete but semantically invalid row retains its occurrence and becomes REJECTED without a fact. Structural ambiguity, wrong run identity, wrong header/order, malformed encoding/quoting, gzip/CRC failure, unsafe path or changed accepted prefix blocks/quarantines the source path. A single unterminated terminal append tail is deferred and does not create a fact.
+
+### Pinned-host validation gate
+
+Use the pinned research virtual environment. Commands are terminal-only; bytecode writes are disabled and temporary database fixtures self-clean:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_auxiliary_collector_csv_adapters.py' -v
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_catalogue_snapshot.py' -q
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_tick_archive_writer.py' -q
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_source_admission.py' -q
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -q
+~~~
+
+No test has been executed for this adapter change in this session. A test pass on synthetic fixtures would prove software behavior only, not HFM LIVE ingestion, archive discovery/cadence, production DuckDB operation or a report. These adapters are not yet wired into a production worker. The MT5 collector/exporter, terminal, Common Files, tick formulas and market-analysis outputs were not changed. No research database or live data file was created.
