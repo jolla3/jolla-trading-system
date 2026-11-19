@@ -1,0 +1,564 @@
+"""Typed, ordered and provenance-preserving storage for collector manifest history.
+
+The v1.06 manifest is an append-only two-column field/value stream. It must
+never be collapsed into a last-write-wins dictionary. The run-scope projection
+is derived from the complete accepted epoch and is only authoritative while
+that epoch remains active in source_path_control.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import PurePosixPath
+from typing import Any, Mapping
+
+import duckdb
+
+from collector_csv_common import (
+    CollectorRowConversion,
+    CollectorRowStructuralError,
+    conversion,
+    required_text,
+    strict_int,
+    strict_timestamp,
+)
+from collector_csv_contracts import (
+    EXPECTED_MODE,
+    EXPECTED_SERVER,
+    EXPECTED_SYMBOL,
+    MANIFEST_HISTORY_SOURCE_CONTRACT,
+    MANIFEST_HISTORY_SOURCE_NAMESPACE,
+)
+from source_admission import FactWriteContext, FactWriteResult
+
+MANIFEST_QUALITY_TABLE = "collector_manifest_occurrence_quality"
+MANIFEST_FACT_TABLE = "collector_manifest_entries"
+MANIFEST_SCOPE_TABLE = "collector_manifest_run_scope"
+
+_COLLECTOR_NAME = "JollaGoldReadOnlyCollector"
+_COLLECTOR_VERSION = "1.06"
+
+_RUN_STATUS_VALUES = {
+    "STARTING",
+    "RUNNING",
+    "FAILED_NO_SYMBOLS",
+    "FAILED_TIMER",
+    "STOPPED",
+}
+_VALID_RUN_STATUS_HISTORIES = {
+    ("STARTING",),
+    ("STARTING", "RUNNING"),
+    ("STARTING", "RUNNING", "STOPPED"),
+    ("STARTING", "FAILED_NO_SYMBOLS"),
+    ("STARTING", "FAILED_TIMER"),
+}
+_TICK_STREAM_STATUS_VALUES = {
+    "INITIALIZING",
+    "RETRYING_SYMBOL_INFO_ERROR",
+    "RETRYING_COPY_ERROR",
+    "STALLED_PERSISTENCE",
+    "STALLED_COPY_ERROR",
+    "STALLED_UNVERIFIED",
+    "STALLED_CAP_NO_PROGRESS",
+    "ACTIVE",
+}
+
+_BOOLEAN_FIELDS = {
+    "account_trade_allowed",
+    "account_expert_allowed",
+    "terminal_trade_allowed",
+}
+_INTEGER_FIELDS = {
+    "account_leverage",
+    "terminal_build",
+    "timer_milliseconds",
+    "max_ticks_per_poll",
+    "bar_retry_seconds",
+    "initial_tick_lookback_minutes",
+    "stop_reason",
+    "poll_count",
+}
+_TIMESTAMP_FIELDS = {
+    "start_server_time_calculated",
+    "start_last_quote_server_time",
+    "start_gmt_time",
+    "stop_server_time_calculated",
+    "stop_last_quote_server_time",
+    "stop_gmt_time",
+    "deinit_local_time",
+}
+_REQUIRED_SCOPE_FIELDS = {
+    "collector_name",
+    "collector_version",
+    "run_id",
+    "account_mode",
+    "server",
+    "configured_symbols",
+}
+_CRITICAL_SINGLETON_FIELDS = _REQUIRED_SCOPE_FIELDS
+_SINGLETON_FIELDS = {
+    *_REQUIRED_SCOPE_FIELDS,
+    "broker_company",
+    "account_currency",
+    "account_leverage",
+    "account_margin_mode",
+    *_BOOLEAN_FIELDS,
+    "terminal_build",
+    "timer_milliseconds",
+    "max_ticks_per_poll",
+    "bar_retry_seconds",
+    "initial_tick_lookback_minutes",
+    *_TIMESTAMP_FIELDS,
+    "stop_reason",
+    "poll_count",
+}
+_TICK_STATE_KEY = re.compile(
+    r"tick_stream_state_(?P<symbol>[A-Za-z0-9_#.?*/:-]+)_(?P<transition>[1-9][0-9]*)\Z",
+    flags=re.ASCII,
+)
+_FINAL_STATUS_KEY = re.compile(
+    r"tick_stream_final_status_(?P<symbol>[A-Za-z0-9_#.?*/:-]+)\Z",
+    flags=re.ASCII,
+)
+_FINAL_STALLED_KEY = re.compile(
+    r"tick_stream_final_cursor_stalled_(?P<symbol>[A-Za-z0-9_#.?*/:-]+)\Z",
+    flags=re.ASCII,
+)
+
+MANIFEST_HISTORY_DDL = f"""
+CREATE TABLE IF NOT EXISTS {MANIFEST_QUALITY_TABLE} (
+    source_epoch_id VARCHAR NOT NULL,
+    data_record_ordinal BIGINT NOT NULL CHECK (data_record_ordinal > 0),
+    source_object_id VARCHAR NOT NULL,
+    source_sha256 VARCHAR NOT NULL CHECK (length(source_sha256) = 64),
+    quality_status VARCHAR NOT NULL
+        CHECK (quality_status IN ('ACCEPTED', 'DEGRADED', 'REJECTED')),
+    issue_codes_json VARCHAR NOT NULL,
+    PRIMARY KEY (source_epoch_id, data_record_ordinal),
+    FOREIGN KEY (source_epoch_id)
+        REFERENCES source_path_epochs(source_epoch_id)
+);
+
+CREATE TABLE IF NOT EXISTS {MANIFEST_FACT_TABLE} (
+    source_epoch_id VARCHAR NOT NULL,
+    data_record_ordinal BIGINT NOT NULL CHECK (data_record_ordinal > 0),
+    field VARCHAR NOT NULL CHECK (length(field) > 0),
+    value VARCHAR NOT NULL,
+    PRIMARY KEY (source_epoch_id, data_record_ordinal),
+    FOREIGN KEY (source_epoch_id, data_record_ordinal)
+        REFERENCES {MANIFEST_QUALITY_TABLE}(source_epoch_id, data_record_ordinal)
+);
+
+CREATE TABLE IF NOT EXISTS {MANIFEST_SCOPE_TABLE} (
+    source_epoch_id VARCHAR PRIMARY KEY,
+    run_id VARCHAR NOT NULL,
+    source_relative_path VARCHAR NOT NULL,
+    source_object_id VARCHAR NOT NULL,
+    source_sha256 VARCHAR NOT NULL CHECK (length(source_sha256) = 64),
+    scope_status VARCHAR NOT NULL
+        CHECK (scope_status IN ('PENDING', 'VERIFIED_XAUUSD', 'OUT_OF_SCOPE', 'CONTRADICTORY')),
+    collector_name VARCHAR,
+    collector_version VARCHAR,
+    account_mode VARCHAR,
+    server VARCHAR,
+    broker_company VARCHAR,
+    configured_symbols_raw VARCHAR,
+    configured_symbols_json VARCHAR,
+    run_status VARCHAR,
+    run_status_history_json VARCHAR NOT NULL,
+    issue_codes_json VARCHAR NOT NULL,
+    source_record_count BIGINT NOT NULL CHECK (source_record_count >= 0),
+    FOREIGN KEY (source_epoch_id)
+        REFERENCES source_path_epochs(source_epoch_id)
+);
+"""
+
+
+class ManifestHistoryError(RuntimeError):
+    """A collector manifest cannot establish a coherent run history."""
+
+
+def initialize_manifest_history_schema(db: duckdb.DuckDBPyConnection) -> None:
+    """Create raw ordered manifest, quality and derived run-scope tables."""
+    db.execute(MANIFEST_HISTORY_DDL)
+
+
+def _rejected(issue: str) -> CollectorRowConversion:
+    return conversion("REJECTED", {issue}, None)
+
+
+def _tick_stream_key(field: str) -> re.Match[str] | None:
+    return _TICK_STATE_KEY.fullmatch(field)
+
+
+def _known_manifest_field(field: str) -> bool:
+    return (
+        field in _SINGLETON_FIELDS
+        or field == "run_status"
+        or _tick_stream_key(field) is not None
+        or _FINAL_STATUS_KEY.fullmatch(field) is not None
+        or _FINAL_STALLED_KEY.fullmatch(field) is not None
+    )
+
+
+def convert_manifest_history_row(
+    row: Mapping[str, Any],
+    *,
+    data_record_ordinal: int,
+    expected_run_id: str,
+) -> CollectorRowConversion:
+    """Convert one ordered field/value occurrence without flattening its key."""
+    if (
+        not isinstance(data_record_ordinal, int)
+        or isinstance(data_record_ordinal, bool)
+        or data_record_ordinal <= 0
+    ):
+        raise ValueError("INVALID_DATA_RECORD_ORDINAL")
+    if not isinstance(expected_run_id, str) or not expected_run_id:
+        raise CollectorRowStructuralError("verified source run identity is missing")
+
+    try:
+        field = required_text(row, "field")
+        value = row.get("value")
+        if not isinstance(value, str):
+            raise ValueError("INVALID_MANIFEST_VALUE")
+    except ValueError as exc:
+        return _rejected(str(exc))
+
+    if field != field.strip():
+        return _rejected("MANIFEST_FIELD_HAS_SURROUNDING_WHITESPACE")
+
+    # These values must independently agree with the path/catalogue scope.
+    expected_identity = {
+        "collector_name": _COLLECTOR_NAME,
+        "collector_version": _COLLECTOR_VERSION,
+        "run_id": expected_run_id,
+        "account_mode": EXPECTED_MODE,
+        "server": EXPECTED_SERVER,
+    }
+    if field in expected_identity and value != expected_identity[field]:
+        raise CollectorRowStructuralError(
+            f"manifest {field!r} does not match the verified collector/source identity"
+        )
+
+    if field in _BOOLEAN_FIELDS:
+        if value not in {"true", "false"}:
+            return _rejected(f"INVALID_BOOLEAN:{field}")
+    elif field in _INTEGER_FIELDS:
+        try:
+            strict_int(value, field, minimum=0)
+        except ValueError as exc:
+            return _rejected(str(exc))
+    elif field in _TIMESTAMP_FIELDS:
+        try:
+            strict_timestamp(value, field)
+        except ValueError as exc:
+            return _rejected(str(exc))
+    elif field in {
+        "collector_name",
+        "collector_version",
+        "run_id",
+        "account_mode",
+        "broker_company",
+        "server",
+        "account_currency",
+        "account_margin_mode",
+        "configured_symbols",
+    }:
+        if not value:
+            return _rejected(f"EMPTY_MANIFEST_VALUE:{field}")
+    elif field == "run_status":
+        if value not in _RUN_STATUS_VALUES:
+            return conversion("DEGRADED", {"UNKNOWN_RUN_STATUS"}, (field, value))
+    else:
+        state_match = _tick_stream_key(field)
+        final_status_match = _FINAL_STATUS_KEY.fullmatch(field)
+        final_stalled_match = _FINAL_STALLED_KEY.fullmatch(field)
+        if state_match is not None or final_status_match is not None:
+            if value not in _TICK_STREAM_STATUS_VALUES:
+                return conversion("DEGRADED", {"UNKNOWN_TICK_STREAM_STATUS"}, (field, value))
+        elif final_stalled_match is not None:
+            if value not in {"true", "false"}:
+                return _rejected("INVALID_BOOLEAN:tick_stream_final_cursor_stalled")
+        elif field.startswith("tick_stream_state_"):
+            return conversion(
+                "DEGRADED",
+                {"MALFORMED_TICK_STREAM_TRANSITION_KEY"},
+                (field, value),
+            )
+        else:
+            return conversion(
+                "DEGRADED" if not _known_manifest_field(field) else "ACCEPTED",
+                {"UNKNOWN_MANIFEST_FIELD"} if not _known_manifest_field(field) else (),
+                (field, value),
+            )
+
+    return conversion("ACCEPTED", (), (field, value))
+
+
+def _parse_configured_symbols(raw: str | None) -> tuple[list[str] | None, str | None]:
+    if not isinstance(raw, str) or not raw:
+        return None, "CONFIGURED_SYMBOLS_MISSING"
+    tokens = [part.strip() for part in raw.split(",")]
+    if not tokens or any(not token for token in tokens):
+        return None, "CONFIGURED_SYMBOLS_EMPTY_TOKEN"
+    if len(tokens) != len(set(tokens)):
+        return None, "CONFIGURED_SYMBOLS_DUPLICATE_TOKEN"
+    return tokens, None
+
+
+def _project_manifest_history(
+    db: duckdb.DuckDBPyConnection,
+    context: FactWriteContext,
+) -> None:
+    """Validate the complete accepted epoch and refresh its run-scope projection.
+
+    The query is consumed in bounded batches. Manifest metadata is small by
+    design, but the projection does not materialize all source rows at once.
+    """
+    singleton_values: dict[str, str] = {}
+    duplicate_fields: set[str] = set()
+    run_status_history: list[str] = []
+    tick_transitions: dict[str, list[tuple[int, int, str]]] = {}
+    final_status: dict[str, str] = {}
+    final_stalled: dict[str, str] = {}
+    issue_codes: set[str] = set()
+    source_record_count = 0
+
+    cursor = db.execute(
+        f"""
+        SELECT data_record_ordinal, field, value
+        FROM {MANIFEST_FACT_TABLE}
+        WHERE source_epoch_id=?
+        ORDER BY data_record_ordinal
+        """,
+        (context.source_epoch_id,),
+    )
+    while True:
+        batch = cursor.fetchmany(512)
+        if not batch:
+            break
+        for ordinal, field, value in batch:
+            source_record_count += 1
+            if field == "run_status":
+                run_status_history.append(value)
+                continue
+            if field in _SINGLETON_FIELDS:
+                if field in singleton_values:
+                    duplicate_fields.add(field)
+                else:
+                    singleton_values[field] = value
+                continue
+
+            state_match = _tick_stream_key(field)
+            if state_match is not None:
+                symbol_slug = state_match.group("symbol")
+                transition = int(state_match.group("transition"))
+                tick_transitions.setdefault(symbol_slug, []).append(
+                    (ordinal, transition, value)
+                )
+                continue
+
+            final_status_match = _FINAL_STATUS_KEY.fullmatch(field)
+            if final_status_match is not None:
+                slug = final_status_match.group("symbol")
+                if slug in final_status:
+                    issue_codes.add("DUPLICATE_FINAL_TICK_STREAM_STATUS")
+                final_status[slug] = value
+                continue
+
+            final_stalled_match = _FINAL_STALLED_KEY.fullmatch(field)
+            if final_stalled_match is not None:
+                slug = final_stalled_match.group("symbol")
+                if slug in final_stalled:
+                    issue_codes.add("DUPLICATE_FINAL_TICK_STREAM_CURSOR")
+                final_stalled[slug] = value
+                continue
+
+            if field.startswith("tick_stream_state_"):
+                issue_codes.add("MALFORMED_TICK_STREAM_TRANSITION_KEY")
+            else:
+                issue_codes.add("UNKNOWN_MANIFEST_FIELDS")
+
+    for slug, transitions in tick_transitions.items():
+        ordered = sorted(transitions, key=lambda item: item[0])
+        sequence = [item[1] for item in ordered]
+        if sequence != list(range(1, len(sequence) + 1)):
+            issue_codes.add("TICK_STREAM_TRANSITION_SEQUENCE_INVALID")
+        if any(item[2] not in _TICK_STREAM_STATUS_VALUES for item in ordered):
+            issue_codes.add("UNKNOWN_TICK_STREAM_STATUS")
+    for slug in set(final_status) | set(final_stalled):
+        if slug not in final_status or slug not in final_stalled:
+            issue_codes.add("INCOMPLETE_FINAL_TICK_STREAM_FIELDS")
+
+    for field in duplicate_fields:
+        issue_codes.add(f"DUPLICATE_MANIFEST_FIELD:{field}")
+
+    collector_name = singleton_values.get("collector_name")
+    collector_version = singleton_values.get("collector_version")
+    account_mode = singleton_values.get("account_mode")
+    server = singleton_values.get("server")
+    broker_company = singleton_values.get("broker_company")
+    configured_raw = singleton_values.get("configured_symbols")
+    parsed_symbols, symbols_error = _parse_configured_symbols(configured_raw)
+    if symbols_error:
+        issue_codes.add(symbols_error)
+
+    valid_run_status_history = tuple(run_status_history) in _VALID_RUN_STATUS_HISTORIES
+    if run_status_history and not valid_run_status_history:
+        issue_codes.add("RUN_STATUS_HISTORY_INVALID")
+
+    missing_fields = _REQUIRED_SCOPE_FIELDS.difference(singleton_values)
+    if missing_fields:
+        issue_codes.add("MANIFEST_SCOPE_FIELDS_MISSING")
+
+    if duplicate_fields.intersection(_CRITICAL_SINGLETON_FIELDS):
+        scope_status = "CONTRADICTORY"
+    elif run_status_history and not valid_run_status_history:
+        scope_status = "CONTRADICTORY"
+    elif symbols_error == "CONFIGURED_SYMBOLS_DUPLICATE_TOKEN":
+        scope_status = "CONTRADICTORY"
+    elif symbols_error == "CONFIGURED_SYMBOLS_EMPTY_TOKEN":
+        scope_status = "CONTRADICTORY"
+    elif parsed_symbols is not None and parsed_symbols != [EXPECTED_SYMBOL]:
+        scope_status = "OUT_OF_SCOPE"
+    elif missing_fields or not run_status_history:
+        scope_status = "PENDING"
+    elif tuple(run_status_history) in {
+        ("STARTING", "FAILED_NO_SYMBOLS"),
+        ("STARTING", "FAILED_TIMER"),
+        ("STARTING",),
+    }:
+        scope_status = "PENDING"
+    elif (
+        collector_name == _COLLECTOR_NAME
+        and collector_version == _COLLECTOR_VERSION
+        and account_mode == EXPECTED_MODE
+        and server == EXPECTED_SERVER
+        and parsed_symbols == [EXPECTED_SYMBOL]
+        and "RUNNING" in run_status_history
+    ):
+        scope_status = "VERIFIED_XAUUSD"
+    else:
+        scope_status = "CONTRADICTORY"
+
+    last_status = run_status_history[-1] if run_status_history else None
+    configured_json = (
+        json.dumps(parsed_symbols, ensure_ascii=False, separators=(",", ":"))
+        if parsed_symbols is not None
+        else None
+    )
+    issue_json = json.dumps(sorted(issue_codes), separators=(",", ":"))
+    run_status_json = json.dumps(
+        run_status_history,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+    db.execute(
+        f"DELETE FROM {MANIFEST_SCOPE_TABLE} WHERE source_epoch_id=?",
+        (context.source_epoch_id,),
+    )
+    db.execute(
+        f"""
+        INSERT INTO {MANIFEST_SCOPE_TABLE} (
+            source_epoch_id, run_id, source_relative_path,
+            source_object_id, source_sha256, scope_status,
+            collector_name, collector_version, account_mode, server,
+            broker_company, configured_symbols_raw, configured_symbols_json,
+            run_status, run_status_history_json, issue_codes_json,
+            source_record_count
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            context.source_epoch_id,
+            context.key.run_id,
+            context.key.source_relative_path,
+            context.verified_source.source_object_id,
+            context.verified_source.sha256,
+            scope_status,
+            collector_name,
+            collector_version,
+            account_mode,
+            server,
+            broker_company,
+            configured_raw,
+            configured_json,
+            last_status,
+            run_status_json,
+            issue_json,
+            source_record_count,
+        ),
+    )
+
+
+def write_manifest_history_archive_facts(
+    db: duckdb.DuckDBPyConnection,
+    context: FactWriteContext,
+    *,
+    batch_size: int = 4096,
+) -> FactWriteResult:
+    """Write a verified manifest and refresh its derived projection atomically."""
+    from auxiliary_csv_writer import write_auxiliary_csv_archive_facts
+
+    result = write_auxiliary_csv_archive_facts(
+        db,
+        context,
+        contract=MANIFEST_HISTORY_SOURCE_CONTRACT,
+        quality_table=MANIFEST_QUALITY_TABLE,
+        fact_table=MANIFEST_FACT_TABLE,
+        converter=convert_manifest_history_row,
+        batch_size=batch_size,
+    )
+    _project_manifest_history(db, context)
+    return result
+
+
+def has_verified_xauusd_manifest_scope(
+    db: duckdb.DuckDBPyConnection,
+    run_id: str,
+) -> bool:
+    """Return true only for the current active, non-quarantined manifest epoch."""
+    if not isinstance(run_id, str):
+        return False
+    parts = run_id.split("|", 2)
+    if len(parts) != 3 or parts[0] != EXPECTED_MODE or parts[1] != EXPECTED_SERVER:
+        return False
+    source_run_id = parts[2]
+    rows = db.execute(
+        f"""
+        SELECT
+            c.source_relative_path,
+            c.active_source_epoch_id,
+            c.state,
+            c.active_quarantine_event_id,
+            s.scope_status,
+            cp.source_epoch_id
+        FROM source_path_control AS c
+        LEFT JOIN {MANIFEST_SCOPE_TABLE} AS s
+          ON s.source_epoch_id=c.active_source_epoch_id
+        LEFT JOIN source_path_checkpoints AS cp
+          ON cp.source_epoch_id=c.active_source_epoch_id
+        WHERE c.source_namespace=? AND c.run_id=?
+        """,
+        (MANIFEST_HISTORY_SOURCE_NAMESPACE, run_id),
+    ).fetchall()
+
+    candidates = []
+    for relative_path, epoch_id, state, quarantine_id, scope_status, checkpoint_epoch in rows:
+        path = PurePosixPath(relative_path)
+        if path.name == "manifest.csv" and path.parent.name == source_run_id:
+            candidates.append(
+                (epoch_id, state, quarantine_id, scope_status, checkpoint_epoch)
+            )
+    if len(candidates) != 1:
+        return False
+    epoch_id, state, quarantine_id, scope_status, checkpoint_epoch = candidates[0]
+    return (
+        isinstance(epoch_id, str)
+        and state == "ACTIVE"
+        and quarantine_id is None
+        and scope_status == "VERIFIED_XAUUSD"
+        and checkpoint_epoch == epoch_id
+    )
