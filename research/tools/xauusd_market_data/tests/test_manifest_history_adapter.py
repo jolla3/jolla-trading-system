@@ -430,6 +430,47 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         self.assertEqual(scope[0], "CONTRADICTORY")
         self.assertIn("CONFIGURED_SYMBOLS_EMPTY_TOKEN", scope[5])
 
+    def test_empty_configured_symbols_value_is_preserved_but_cannot_prove_scope(self) -> None:
+        self.admit_baseline(manifest_rows(configured_symbols=""))
+        scope = self.scope_row()
+        self.assertEqual(scope[0], "CONTRADICTORY")
+        self.assertEqual(scope[1], "")
+        quality = self.db.execute(
+            f"""
+            SELECT quality_status, issue_codes_json
+            FROM {MANIFEST_QUALITY_TABLE}
+            WHERE source_epoch_id=? AND data_record_ordinal=?
+            """,
+            ("manifest-test-epoch", 14),
+        ).fetchone()
+        self.assertEqual(quality, ("DEGRADED", '["EMPTY_MANIFEST_VALUE:configured_symbols"]'))
+
+    def test_malformed_optional_value_is_preserved_as_degraded_raw_evidence(self) -> None:
+        rows = manifest_rows()
+        terminal_build_index = rows.index(("terminal_build", "5000"))
+        rows[terminal_build_index] = ("terminal_build", "not-an-integer")
+        self.admit_baseline(rows)
+        scope = self.scope_row()
+        self.assertEqual(scope[0], "VERIFIED_XAUUSD")
+        ordinal = terminal_build_index + 1
+        fact = self.db.execute(
+            f"""
+            SELECT field, value FROM {MANIFEST_FACT_TABLE}
+            WHERE source_epoch_id=? AND data_record_ordinal=?
+            """,
+            ("manifest-test-epoch", ordinal),
+        ).fetchone()
+        quality = self.db.execute(
+            f"""
+            SELECT quality_status, issue_codes_json
+            FROM {MANIFEST_QUALITY_TABLE}
+            WHERE source_epoch_id=? AND data_record_ordinal=?
+            """,
+            ("manifest-test-epoch", ordinal),
+        ).fetchone()
+        self.assertEqual(fact, ("terminal_build", "not-an-integer"))
+        self.assertEqual(quality, ("DEGRADED", '["INVALID_INTEGER:terminal_build"]'))
+
     def test_duplicate_critical_singleton_is_not_last_write_wins(self) -> None:
         rows = manifest_rows() + [("configured_symbols", "XAUUSD")]
         self.admit_baseline(rows)
