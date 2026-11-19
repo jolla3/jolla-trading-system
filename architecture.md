@@ -2928,3 +2928,13 @@ No numeric `lambda`, outage `D`, recovery window `R`, headroom `H` or normalized
 #### Implementation sequence
 
 Pure analysis functions and synthetic regression fixtures may be developed immediately, in parallel with the unchanged LIVE collection and the separate archive/recovery work. Production fact ingestion and LIVE reports remain gated by source-family contracts, source provenance, recovery acceptance and metric-specific coverage. The production database is not created merely to make the project look further along.
+
+### 16.8.38 Initial pure analysis layer committed; validation and scale gates remain open (2026-11-19)
+
+The initial pure module is `research/tools/xauusd_market_data/market_analysis.py`; its deterministic regression suite is `tests/test_market_analysis.py`. Seven calculation entry points exist for tick frequency, spread distributions, quote inter-arrival gaps, realized log volatility, caller-defined session windows, bar integrity and clock consistency. The module has no MT5, filesystem, SQLite or DuckDB I/O and is separated from archive parsing and normalized ingestion.
+
+Every result carries a formula version, source-set fingerprint, collector run ID, time basis, input/eligible/excluded counts and separate degraded/rejected counts. Mixed collector runs are rejected. Verified intervals define time coverage and are never crossed for gap/volatility calculations. MQL5 Bid/Ask/Last update flags define quote/last samples. Bar expected slots are supplied by a separately verified calendar; forming bars do not satisfy completed slots. Clock values remain raw naive source clocks and server-minus-GMT is labelled an estimate, not UTC proof.
+
+The module currently materializes observations for source-order validation and exact distribution calculation. It is an initial calculation implementation, not a demonstrated million-record production engine. Focused and full tests have not yet been run on the pinned host. Memory/throughput profiling, CLI/report interfaces, complete source-family adapters, production worker integration and the production DuckDB remain open. Do not create a production store or report LIVE market conclusions from synthetic tests.
+
+Next: run the focused and full pinned-host test suites; correct failures; benchmark memory/runtime with deterministic synthetic fixtures only; then design a bounded streaming/normalized-input adapter for admitted HFM LIVE XAUUSD sources. Collection remains independent and the running LIVE collector must not be interrupted.
