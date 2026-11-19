@@ -446,7 +446,7 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
   -p 'test_market_analysis.py' -v
 ~~~
 
-Then run the complete suite using the full-suite command in the test section below. The recorded operator result is 23/23 focused analysis tests and 372/372 complete research tests in 26.832 seconds at branch HEAD 3c41492; this is not CI evidence. The initial disposable synthetic profiler is committed as profile_market_analysis.py. Its own focused tests and host run are pending.
+Then run the complete suite using the full-suite command in the test section below. The recorded operator result is 23/23 focused analysis tests and 372/372 complete research tests in 26.832 seconds at branch HEAD 3c41492; this is not CI evidence. The initial disposable synthetic profiler is committed as research/tools/xauusd_market_data/profile_market_analysis.py, with eight focused tests in tests/test_profile_market_analysis.py. Its focused tests and host profiling run are pending.
 
 The raw archive remains immutable. SQLite `index.sqlite3` is the raw-source catalogue. DuckDB `research.duckdb` is the intended normalized analytical store but must not be created until typed source-family contracts, provenance, transactional replay/recovery, multi-run and restore/rebuild gates are accepted. The raw archiver is operator-invoked; it is not a scheduler. Collection, archive freshness and normalized-writer recovery capacity are separate operational concerns.
 
@@ -527,3 +527,26 @@ After reviewing the first run's RSS numbers, profile one metric at a time at one
 ~~~
 
 Counts above one million require explicit --allow-large. Do not jump to larger counts until the measured peak RSS and available memory have been reviewed. The profiler is synthetic-only and does not read broker data, MT5, the archive, SQLite or DuckDB. Its peak RSS includes the prepared synthetic input; input_rss_kib and peak_increment_kib help distinguish the baseline input footprint from additional process high-water growth. Runtime is measured around the analysis call after input preparation.
+
+
+### Validate the synthetic profiler before running it
+
+Run its focused tests first:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_profile_market_analysis.py' -v
+~~~
+
+The first default profile is 10k and 100k records for each of the seven entry points, three fresh-process repetitions each:
+
+~~~bash
+"$PY" -B research/tools/xauusd_market_data/profile_market_analysis.py \
+  --counts 10000 100000 --repeats 3
+~~~
+
+Do not run the profile until the focused profiler tests pass. Inspect peak RSS and available memory before starting any 1m profile. The profiler's eight test cases and benchmark have not yet been executed on the pinned host; no profiler acceptance result is claimed.
