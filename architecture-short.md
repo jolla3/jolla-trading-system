@@ -1007,3 +1007,10 @@ At tested code head `d530e192c1a0a38f3e729479252f6e2be47fea40`, the pinned Ubunt
 **Blocking gaps:** bounded read-only CSV path inventory; keyset-paged JSON catalogue reads (current reader materializes up to 500,000 rows); public consistent admission-state lookup; generalized catalogue-integrity quarantine beyond tick files; combined schema preflight/init for CSV + JSON. Existing subprocess tests exercise primitives, not an integrated worker.
 
 Next: implement and test those prerequisites, then a one-shot worker on disposable file-backed DuckDB. Prove baseline/append/replay, pre-COMMIT and post-COMMIT crash recovery, partial-tail DEFER, quarantine, bounded resource behavior and independent rebuild. No production database or LIVE admission is authorized. Full challenge: PRD §17.73 and architecture §16.8.73.
+
+
+## 74. M11.2 serialized-ingestion prerequisites (2026-11-20)
+
+**Implementation committed; host validation pending.** Added bounded CSV inventory (512/page, manifest before clock), keyset JSON catalogue paging (256/page), a public consistency-checking admission-state reader, typed integrity-only quarantine for all ten CSV families, and a separate versioned schema initializer/preflight for all CSV plus JSON tables. Transient catalogue availability/I/O failures are not quarantined. The worker must use page APIs, refuse missing/uninitialized databases, and never initialize schema itself.
+
+The new 14-test prerequisite module and three JSON page regressions are synthetic and not yet run on the pinned host. Run focused and full warning-visible suites before M11.3. No worker loop, LIVE ingestion or production database is included. Full detail: PRD §17.74 and architecture §16.8.74.

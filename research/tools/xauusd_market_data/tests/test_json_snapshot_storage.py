@@ -375,6 +375,64 @@ class JsonSnapshotStorageTests(unittest.TestCase):
         self.assertEqual(rows[0].snapshot_object_id, second["snapshot_object_id"])
         self.assertNotEqual(first["snapshot_object_id"], rows[0].snapshot_object_id)
 
+    def test_keyset_catalogue_pages_are_bounded_deterministic_and_read_only(self) -> None:
+        identifiers = ("M11_Page_001", "M11_Page_002", "M11_Page_003")
+        for identifier in identifiers:
+            self.register(self.payload(identifier), snapshot_id=identifier)
+
+        before = self.catalogue_path.read_bytes()
+        first = storage.read_catalogued_snapshot_page(
+            self.catalogue_path, limit=2
+        )
+        second = storage.read_catalogued_snapshot_page(
+            self.catalogue_path, after=first.next_cursor, limit=2
+        )
+        self.assertEqual(
+            [row.snapshot_id for row in first.rows],
+            list(identifiers[:2]),
+        )
+        self.assertTrue(first.has_more)
+        self.assertEqual(
+            first.next_cursor,
+            (identifiers[1], first.rows[-1].snapshot_object_id),
+        )
+        self.assertEqual(
+            [row.snapshot_id for row in second.rows],
+            [identifiers[2]],
+        )
+        self.assertFalse(second.has_more)
+        self.assertIsNone(second.next_cursor)
+        self.assertEqual(self.catalogue_path.read_bytes(), before)
+
+    def test_duplicate_snapshot_identity_across_page_boundary_is_rejected(self) -> None:
+        identifier = "M11_Duplicate_Page_Boundary"
+        first_payload = self.payload(identifier, bid=4000.0)
+        second_payload = self.payload(identifier, bid=4001.0)
+        self.register(first_payload, snapshot_id=identifier)
+        self.register(second_payload, snapshot_id=identifier)
+
+        first = storage.read_catalogued_snapshot_page(
+            self.catalogue_path, limit=1
+        )
+        self.assertEqual(len(first.rows), 1)
+        self.assertTrue(first.has_more)
+        with self.assertRaisesRegex(
+            storage.SnapshotLineageError,
+            "spans the JSON catalogue keyset page boundary",
+        ):
+            storage.read_catalogued_snapshot_page(
+                self.catalogue_path,
+                after=first.next_cursor,
+                limit=1,
+            )
+
+    def test_keyset_catalogue_page_size_is_hard_bounded(self) -> None:
+        with self.assertRaises(ValueError):
+            storage.read_catalogued_snapshot_page(
+                self.catalogue_path,
+                limit=storage.MAX_SNAPSHOT_CATALOGUE_PAGE_SIZE + 1,
+            )
+
     def test_wrong_catalogue_scope_run_id_hash_object_id_and_path_are_rejected(self) -> None:
         row = self.register(self.payload())
         mutations = (

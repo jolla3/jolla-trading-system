@@ -29,8 +29,13 @@ from source_admission import (
     PathSnapshot,
     SourcePathKey,
     VerifiedTickSource,
+    AdmissionResult,
+    apply_catalogue_failure,
 )
 from collector_csv_contracts import (
+    CLOCK_SAMPLE_SOURCE_NAMESPACE,
+    MANIFEST_HISTORY_SOURCE_NAMESPACE,
+    SOURCE_CONTRACTS,
     CsvSourceContract,
     SourceContractError,
     TICK_SOURCE_CONTRACT,
@@ -55,6 +60,8 @@ REQUIRED_TICK_HEADERS = {
     "ask",
 }
 READ_BATCH_SIZE = 256
+MAX_INVENTORY_PAGE_SIZE = 512
+DEFAULT_INVENTORY_PAGE_SIZE = 128
 HASH_BLOCK_SIZE = 1024 * 1024
 
 
@@ -92,6 +99,22 @@ class SnapshotBundle:
     exact_prefix_matches_checkpoint: bool | None
     accepted_prefix_sha256: str
     verified_tick_source: VerifiedTickSource
+
+
+@dataclass(frozen=True)
+class SourcePathInventoryCursor:
+    """Stable keyset cursor for the read-only CSV source-path inventory."""
+
+    run_id: str
+    sort_priority: int
+    source_relative_path: str
+
+
+@dataclass(frozen=True)
+class SourcePathInventoryPage:
+    keys: tuple[SourcePathKey, ...]
+    next_cursor: SourcePathInventoryCursor | None
+    has_more: bool
 
 
 @dataclass(frozen=True)
@@ -276,6 +299,234 @@ def _required_schema(connection: sqlite3.Connection) -> None:
                 "CATALOGUE_SCHEMA_INVALID",
                 f"Required catalogue table {table!r} is missing or lacks columns {sorted(missing)}",
             )
+
+    head_columns = connection.execute(
+        "PRAGMA table_info(source_path_heads)"
+    ).fetchall()
+    head_primary_key = [
+        row["name"]
+        for row in sorted(head_columns, key=lambda item: item["pk"])
+        if row["pk"]
+    ]
+    if head_primary_key != ["run_id", "relative_path"]:
+        raise CatalogueIntegrityError(
+            "CATALOGUE_SCHEMA_INVALID",
+            "source_path_heads must have the composite primary key (run_id, relative_path)",
+        )
+
+
+
+
+
+def apply_catalogue_integrity_failure(
+    db,
+    key: SourcePathKey,
+    *,
+    error: CatalogueIntegrityError,
+    decision_id: str,
+) -> AdmissionResult:
+    """Persist only a typed catalogue-integrity failure as source quarantine.
+
+    CatalogueUnavailableError and ordinary filesystem/SQLite I/O exceptions
+    are deliberately rejected. They must remain retryable and must not mutate
+    durable admission state.
+    """
+    if not isinstance(error, CatalogueIntegrityError):
+        raise TypeError(
+            "error must be a CatalogueIntegrityError; unavailable/transient failures are retryable"
+        )
+    return apply_catalogue_failure(
+        db,
+        key,
+        decision_id=decision_id,
+        reason_code=error.reason_code,
+        detail=error.detail,
+        observed_observation_id=error.observed_observation_id,
+        source_object_id=error.source_object_id,
+        observed_relationship=error.observed_relationship,
+    )
+
+
+def _inventory_source_namespace(relative_path: str) -> str:
+    if not isinstance(relative_path, str) or not relative_path:
+        raise CatalogueIntegrityError(
+            "SOURCE_PATH_NOT_ALLOWED",
+            "Catalogue inventory contains an empty or non-text source path",
+        )
+    matches = [
+        contract
+        for contract in SOURCE_CONTRACTS.values()
+        if re.fullmatch(contract.relative_path_pattern, relative_path) is not None
+    ]
+    if len(matches) != 1:
+        code = "SOURCE_PATH_CONTRACT_AMBIGUOUS" if matches else "SOURCE_PATH_NOT_ALLOWED"
+        raise CatalogueIntegrityError(
+            code,
+            f"Catalogue path {relative_path!r} does not resolve to exactly one allow-listed XAUUSD CSV family",
+        )
+    return matches[0].source_namespace
+
+
+def _inventory_sort_priority(source_namespace: str) -> int:
+    if source_namespace == MANIFEST_HISTORY_SOURCE_NAMESPACE:
+        return 0
+    if source_namespace == CLOCK_SAMPLE_SOURCE_NAMESPACE:
+        return 1
+    return 2
+
+
+def read_source_path_inventory_page(
+    catalogue_path: Path,
+    *,
+    after: SourcePathInventoryCursor | None = None,
+    limit: int = DEFAULT_INVENTORY_PAGE_SIZE,
+    timeout: float = 1.0,
+) -> SourcePathInventoryPage:
+    """Return one bounded, read-only keyset page of exact-scope CSV source paths.
+
+    Candidates are ordered by run ID, then manifest, clock, then other CSV
+    families. This guarantees that a run's manifest candidate precedes its
+    clock-sample candidate without materializing the full catalogue.
+    """
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_INVENTORY_PAGE_SIZE:
+        raise ValueError(
+            f"limit must be between 1 and {MAX_INVENTORY_PAGE_SIZE}"
+        )
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
+        raise ValueError("timeout must be a positive number")
+    if after is not None:
+        if not isinstance(after, SourcePathInventoryCursor):
+            raise TypeError("after must be a SourcePathInventoryCursor")
+        try:
+            cursor_namespace = _inventory_source_namespace(after.source_relative_path)
+            cursor_key = SourcePathKey(
+                cursor_namespace, after.run_id, after.source_relative_path
+            )
+            validate_source_key(cursor_key)
+        except (SourceContractError, ValueError) as exc:
+            raise ValueError("after cursor does not identify a valid allow-listed CSV path") from exc
+        if (
+            not isinstance(after.sort_priority, int)
+            or isinstance(after.sort_priority, bool)
+            or after.sort_priority != _inventory_sort_priority(cursor_namespace)
+        ):
+            raise ValueError("after cursor sort priority does not match its source family")
+
+    path = Path(catalogue_path).expanduser()
+    if path.is_symlink() or not path.is_file():
+        raise CatalogueUnavailableError(
+            f"existing regular SQLite catalogue is required: {path}"
+        )
+
+    connection: sqlite3.Connection | None = None
+    try:
+        uri = path.resolve(strict=True).as_uri() + "?mode=ro"
+        connection = sqlite3.connect(
+            uri, uri=True, timeout=float(timeout), isolation_level=None
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("BEGIN")
+        _required_schema(connection)
+
+        priority_sql = """
+            CASE
+                WHEN h.relative_path LIKE '%/manifest.csv' THEN 0
+                WHEN h.relative_path LIKE '%/clock_samples.csv' THEN 1
+                ELSE 2
+            END
+        """
+        prefix = f"{EXPECTED_MODE}|{EXPECTED_SERVER}|"
+        query = f"""
+            SELECT r.run_id, h.relative_path,
+                   {priority_sql} AS sort_priority
+            FROM runs AS r
+            INNER JOIN source_path_heads AS h ON h.run_id = r.run_id
+            WHERE r.account_mode = ?
+              AND r.server = ?
+              AND substr(r.run_id, 1, ?) = ?
+        """
+        params: list[Any] = [EXPECTED_MODE, EXPECTED_SERVER, len(prefix), prefix]
+        if after is not None:
+            query += """
+                WHERE run_id > ?
+                   OR (
+                       run_id = ?
+                       AND (
+                           sort_priority > ?
+                           OR (
+                               sort_priority = ?
+                               AND relative_path > ?
+                           )
+                       )
+                   )
+            """
+            params.extend((
+                after.run_id,
+                after.run_id,
+                after.sort_priority,
+                after.sort_priority,
+                after.source_relative_path,
+            ))
+        query += """
+            ORDER BY run_id, sort_priority, relative_path
+            LIMIT ?
+        """
+        params.append(limit + 1)
+        cursor = connection.execute(query, params)
+        raw = cursor.fetchmany(limit + 1)
+        has_more = len(raw) > limit
+        selected = raw[:limit]
+
+        keys: list[SourcePathKey] = []
+        for row in selected:
+            run_id = row["run_id"]
+            relative_path = row["relative_path"]
+            try:
+                namespace = _inventory_source_namespace(relative_path)
+                key = SourcePathKey(namespace, run_id, relative_path)
+                validate_source_key(key)
+            except (SourceContractError, ValueError) as exc:
+                raise CatalogueIntegrityError(
+                    "SOURCE_PATH_NOT_ALLOWED",
+                    f"Catalogue candidate is outside the exact HFM LIVE XAUUSD CSV contracts: {exc}",
+                ) from exc
+            expected_priority = _inventory_sort_priority(namespace)
+            if row["sort_priority"] != expected_priority:
+                raise CatalogueIntegrityError(
+                    "SOURCE_INVENTORY_ORDER_INVALID",
+                    "Catalogue path priority disagrees with its validated source family",
+                )
+            keys.append(key)
+
+        next_cursor = None
+        if has_more and keys:
+            last = keys[-1]
+            next_cursor = SourcePathInventoryCursor(
+                run_id=last.run_id,
+                sort_priority=_inventory_sort_priority(last.source_namespace),
+                source_relative_path=last.source_relative_path,
+            )
+
+        connection.execute("COMMIT")
+        return SourcePathInventoryPage(tuple(keys), next_cursor, has_more)
+    except CatalogueSnapshotError:
+        if connection is not None and connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
+    except sqlite3.Error as exc:
+        if connection is not None and connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise _classify_sqlite_error(exc) from exc
+    except (PermissionError, OSError) as exc:
+        if connection is not None and connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise CatalogueUnavailableError(
+            f"Cannot read SQLite source-path inventory: {exc}"
+        ) from exc
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def _fetchmany(cursor: sqlite3.Cursor) -> list[sqlite3.Row]:

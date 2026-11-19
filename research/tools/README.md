@@ -885,3 +885,44 @@ Before worker implementation, close these audited gaps:
 The worker must not read MT5 Common Files, invoke raw `ingest.py`, write SQLite, auto-reconcile quarantined paths, repair archive objects, combine multiple source objects in one transaction, or report success after candidate failures. It is a one-shot operator-invoked CLI first; external scheduling is a later decision.
 
 **M11.1 is design-only.** Full audit, transaction/crash matrix and challenge are recorded in PRD §17.73 and architecture §16.8.73. The next implementation slice is the bounded inventory/state/failure/schema prerequisites on disposable fixtures, not the worker loop and not LIVE ingestion.
+
+
+## M11.2 serialized-ingestion prerequisites — implementation committed; validation pending (2026-11-20)
+
+The prerequisite APIs are now implemented before the worker loop:
+
+- catalogue_snapshot.read_source_path_inventory_page() returns a read-only, keyset-paged CSV inventory, maximum 512 candidates, exact HFM LIVE / HFMarketsKE-Live2 / XAUUSD source-family validation. Within a run, manifest.csv sorts before clock_samples.csv, including across page boundaries. Unknown paths inside eligible runs fail closed.
+- json_snapshot_storage.read_catalogued_snapshot_page() returns read-only JSON catalogue pages, maximum 256 candidates, deterministic (snapshot_id, snapshot_object_id) cursor and duplicate snapshot_id detection across page boundaries. The worker must not use the legacy read_catalogued_snapshot_rows() bulk reader.
+- source_admission.read_source_path_state() exposes UNSEEN, ACTIVE and QUARANTINED with epoch/checkpoint/event consistency checks. catalogue_snapshot.apply_catalogue_integrity_failure() accepts only a typed CatalogueIntegrityError, so transient unavailability/I/O errors cannot be quarantined through the worker-facing API.
+- normalized_store_schema.initialize_normalized_store() explicitly initializes a pristine database with all ten CSV families and JSON parent/child tables in one transaction. preflight_normalized_store() validates the schema marker, required tables and structural table/column fingerprint without mutation. require_existing_database_file() rejects missing, empty, symlink and non-regular paths. The worker must preflight and must never auto-initialize.
+
+CSV and JSON transaction ownership is unchanged. The CSV path transaction remains inside apply_snapshot(). The worker will own a JSON transaction around one write_snapshot_projection() call.
+
+The new test_m11_prerequisites.py has 14 synthetic tests; the JSON storage test module adds three keyset-page regressions. They are committed but have not yet been run on the pinned host. No result is claimed.
+
+### M11.2 pinned-host verification commands
+
+~~~bash
+(
+set -Eeuo pipefail
+trap 'rc=$?; printf "\n=== COMMAND EXIT CODE: %s ===\n" "$rc"; read -r -p "Copy output, then press Enter..." _ || true' EXIT
+
+REPO="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+TESTS="$REPO/research/tools/xauusd_market_data/tests"
+
+cd "$REPO"
+export PYTHONDONTWRITEBYTECODE=1
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_m11_prerequisites.py' -v
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_json_snapshot_storage.py' -v
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_*.py' -q
+)
+~~~
+
+Terminal output only. No persistent test log. Synthetic software tests only. No worker loop, LIVE ingestion, production normalized database, MT5/Common Files access, process-kill worker acceptance, rebuild equivalence or SLO is included in M11.2.

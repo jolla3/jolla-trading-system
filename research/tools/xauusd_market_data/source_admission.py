@@ -19,6 +19,8 @@ from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator
 
+from collector_csv_contracts import SourceContractError, validate_source_key
+
 try:
     import duckdb
 except ImportError as exc:  # pragma: no cover - depends on selected research venv
@@ -47,6 +49,10 @@ UNSAFE_RELATIONSHIPS = {
     RELATIONSHIP_PREFIX_UNKNOWN,
     RELATIONSHIP_MIGRATION_BOOTSTRAP,
 }
+
+
+class SourceAdmissionStateError(RuntimeError):
+    """Persisted source-path control/checkpoint state is internally inconsistent."""
 
 
 class AdmissionAction(str, Enum):
@@ -124,6 +130,15 @@ class AcceptedCheckpoint:
     prefix_sha256: str
     accepted_observation_id: int
     accepted_observation_count: int
+
+
+@dataclass(frozen=True)
+class SourcePathState:
+    state: str
+    active_source_epoch_id: str | None
+    active_quarantine_event_id: str | None
+    last_observed_observation_id: int | None
+    checkpoint: AcceptedCheckpoint | None
 
 
 @dataclass(frozen=True)
@@ -635,6 +650,173 @@ def _load_control(
     return row
 
 
+
+def _validate_persisted_checkpoint(
+    checkpoint: AcceptedCheckpoint,
+    expected_epoch_id: str,
+) -> None:
+    if (
+        checkpoint.source_epoch_id != expected_epoch_id
+        or not _valid_object_id(checkpoint.source_object_id)
+        or not _valid_sha256(checkpoint.sha256)
+        or not _valid_sha256(checkpoint.prefix_sha256)
+        or not isinstance(checkpoint.original_size, int)
+        or isinstance(checkpoint.original_size, bool)
+        or checkpoint.original_size <= 0
+        or not isinstance(checkpoint.record_count, int)
+        or isinstance(checkpoint.record_count, bool)
+        or checkpoint.record_count < 0
+        or not isinstance(checkpoint.header_fingerprint, str)
+        or not checkpoint.header_fingerprint
+        or not isinstance(checkpoint.accepted_observation_id, int)
+        or isinstance(checkpoint.accepted_observation_id, bool)
+        or checkpoint.accepted_observation_id <= 0
+        or not isinstance(checkpoint.accepted_observation_count, int)
+        or isinstance(checkpoint.accepted_observation_count, bool)
+        or checkpoint.accepted_observation_count <= 0
+    ):
+        raise SourceAdmissionStateError(
+            "persisted source checkpoint is malformed or belongs to another source epoch"
+        )
+
+
+def read_source_path_state(
+    db: duckdb.DuckDBPyConnection,
+    key: SourcePathKey,
+) -> SourcePathState:
+    """Read one consistent public control/checkpoint snapshot without initializing state.
+
+    The caller must invoke this outside another DuckDB transaction. It never
+    creates tables, clears quarantine, repairs state, or changes checkpoints.
+    """
+    if not isinstance(key, SourcePathKey):
+        raise TypeError("key must be a SourcePathKey")
+    try:
+        validate_source_key(key)
+    except SourceContractError as exc:
+        raise ValueError(f"source key is outside the explicit CSV allow-list: {exc}") from exc
+
+    with _transaction(db):
+        control = _load_control(db, key)
+        if control is None:
+            historical = db.execute(
+                """
+                SELECT 1 FROM source_path_epochs
+                WHERE source_namespace=? AND run_id=? AND source_relative_path=?
+                UNION ALL
+                SELECT 1 FROM source_admission_events
+                WHERE source_namespace=? AND run_id=? AND source_relative_path=?
+                LIMIT 1
+                """,
+                (*_key_tuple(key), *_key_tuple(key)),
+            ).fetchone()
+            if historical is not None:
+                raise SourceAdmissionStateError(
+                    "source control is missing while epoch or admission-event history exists"
+                )
+            return SourcePathState("UNSEEN", None, None, None, None)
+
+        active_epoch_id, state, quarantine_event_id, last_observed_id = control
+        if (
+            last_observed_id is None
+            or not isinstance(last_observed_id, int)
+            or isinstance(last_observed_id, bool)
+            or last_observed_id < 0
+        ):
+            raise SourceAdmissionStateError("source control has an invalid observation cursor")
+        if state not in {"ACTIVE", "QUARANTINED"}:
+            raise SourceAdmissionStateError(f"source control has an unsupported state: {state!r}")
+
+        active_rows = db.execute(
+            """
+            SELECT source_epoch_id FROM source_path_epochs
+            WHERE source_namespace=? AND run_id=? AND source_relative_path=?
+              AND state='ACTIVE'
+            ORDER BY source_epoch_id
+            LIMIT 2
+            """,
+            _key_tuple(key),
+        ).fetchall()
+        active_ids = [row[0] for row in active_rows]
+        if len(active_ids) > 1:
+            raise SourceAdmissionStateError("source path has multiple active epochs")
+
+        checkpoint = None
+        if active_epoch_id is None:
+            if active_ids:
+                raise SourceAdmissionStateError(
+                    "source control omits an epoch that remains active"
+                )
+        else:
+            if active_ids != [active_epoch_id]:
+                raise SourceAdmissionStateError(
+                    "source control and active source epoch disagree"
+                )
+            epoch = db.execute(
+                """
+                SELECT state, source_namespace, run_id, source_relative_path
+                FROM source_path_epochs WHERE source_epoch_id=?
+                """,
+                (active_epoch_id,),
+            ).fetchall()
+            if len(epoch) != 1 or tuple(epoch[0]) != (
+                "ACTIVE", *_key_tuple(key)
+            ):
+                raise SourceAdmissionStateError(
+                    "active source epoch is missing or bound to another source path"
+                )
+            checkpoint = _load_checkpoint(db, active_epoch_id)
+            if checkpoint is None:
+                raise SourceAdmissionStateError(
+                    "active source epoch has no accepted checkpoint"
+                )
+            _validate_persisted_checkpoint(checkpoint, active_epoch_id)
+
+        if state == "ACTIVE":
+            if active_epoch_id is None or quarantine_event_id is not None or checkpoint is None:
+                raise SourceAdmissionStateError(
+                    "ACTIVE source control requires one active epoch/checkpoint and no quarantine event"
+                )
+            if last_observed_id != checkpoint.accepted_observation_id:
+                raise SourceAdmissionStateError(
+                    "ACTIVE source control cursor differs from its accepted checkpoint"
+                )
+        else:
+            if (
+                not isinstance(quarantine_event_id, str)
+                or not quarantine_event_id.strip()
+            ):
+                raise SourceAdmissionStateError(
+                    "QUARANTINED source control has no active quarantine event ID"
+                )
+            event = db.execute(
+                """
+                SELECT event_type, source_namespace, run_id, source_relative_path,
+                       source_epoch_id
+                FROM source_admission_events WHERE decision_id=?
+                """,
+                (quarantine_event_id,),
+            ).fetchall()
+            if len(event) != 1 or tuple(event[0]) != (
+                "QUARANTINED", *_key_tuple(key), active_epoch_id
+            ):
+                raise SourceAdmissionStateError(
+                    "active quarantine event is missing or belongs to another source path/epoch"
+                )
+            if checkpoint is not None and last_observed_id < checkpoint.accepted_observation_id:
+                raise SourceAdmissionStateError(
+                    "QUARANTINED source control cursor regresses behind its accepted checkpoint"
+                )
+
+        return SourcePathState(
+            state,
+            active_epoch_id,
+            quarantine_event_id,
+            last_observed_id,
+            checkpoint,
+        )
+
+
 def _insert_event(
     db: duckdb.DuckDBPyConnection,
     *,
@@ -1117,10 +1299,11 @@ def apply_catalogue_failure(
         raise ValueError("reason_code must be non-empty")
     if not isinstance(detail, str) or not detail.strip():
         raise ValueError("detail must be non-empty")
+    if not isinstance(key, SourcePathKey):
+        raise TypeError("key must be a SourcePathKey")
     run_parts = key.run_id.split("|")
     if (
-        key.source_namespace != "hfm-mt5-ticks-v1"
-        or len(run_parts) != 3
+        len(run_parts) != 3
         or run_parts[0] != EXPECTED_ACCOUNT_MODE
         or run_parts[1] != EXPECTED_SERVER
         or not run_parts[2]
@@ -1130,18 +1313,13 @@ def apply_catalogue_failure(
             "SOURCE_SCOPE_NOT_ALLOWED",
             "Catalogue failure is outside LIVE / HFMarketsKE-Live2",
         )
-    path = PurePosixPath(key.source_relative_path)
-    if (
-        path.is_absolute()
-        or ".." in path.parts
-        or path.as_posix() != key.source_relative_path
-        or "\\" in key.source_relative_path
-        or re.fullmatch(r"(?:.*/)?ticks_XAUUSD_[A-Za-z0-9_.-]+\.csv", key.source_relative_path) is None
-    ):
+    try:
+        validate_source_key(key)
+    except SourceContractError as exc:
         return AdmissionResult(
             AdmissionAction.REJECTED_SCOPE,
             "SOURCE_PATH_NOT_ALLOWED",
-            "Catalogue failure path is not a safe XAUUSD tick CSV path",
+            f"Catalogue failure path is not a registered exact-scope CSV source: {exc}",
         )
     if observed_observation_id is not None and (
         not isinstance(observed_observation_id, int)
@@ -1251,6 +1429,12 @@ def apply_catalogue_failure(
             active_epoch_id,
             decision_id,
         )
+
+
+# Explicit name for worker callers: only integrity-classified catalogue failures
+# may be routed here. CatalogueUnavailableError and transient I/O failures must
+# never be converted into persistent source quarantine.
+apply_catalogue_integrity_failure = apply_catalogue_failure
 
 
 def _validate_reconciliation_snapshot(snapshot: PathSnapshot) -> None:

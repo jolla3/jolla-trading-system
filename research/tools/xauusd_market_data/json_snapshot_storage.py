@@ -38,6 +38,8 @@ HASH_BLOCK_SIZE = 64 * 1024
 MAX_JSON_DEPTH = 128
 MAX_SNAPSHOT_CHILDREN = 100_000
 MAX_PROJECTED_VALUE_BYTES = 8_000_000
+MAX_SNAPSHOT_CATALOGUE_PAGE_SIZE = 256
+DEFAULT_SNAPSHOT_CATALOGUE_PAGE_SIZE = 128
 SNAPSHOT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z", flags=re.ASCII)
 SHA256_RE = re.compile(r"[0-9a-f]{64}\Z", flags=re.ASCII)
 
@@ -174,6 +176,13 @@ class SnapshotProjection:
 
 
 @dataclass(frozen=True)
+class SnapshotCataloguePage:
+    rows: tuple[SnapshotCatalogueRow, ...]
+    next_cursor: tuple[str, str] | None
+    has_more: bool
+
+
+@dataclass(frozen=True)
 class SnapshotWriteResult:
     snapshot_object_id: str
     snapshot_id: str
@@ -260,6 +269,148 @@ def validate_catalogue_row(
         schema_version=EXPECTED_SCHEMA_VERSION,
         published_utc=published,
     )
+
+
+
+def read_catalogued_snapshot_page(
+    catalogue_path: Path,
+    *,
+    after: tuple[str, str] | None = None,
+    limit: int = DEFAULT_SNAPSHOT_CATALOGUE_PAGE_SIZE,
+    timeout: float = 1.0,
+) -> SnapshotCataloguePage:
+    """Read one bounded keyset page of immutable JSON snapshot catalogue rows."""
+    if (
+        not isinstance(limit, int)
+        or isinstance(limit, bool)
+        or not 1 <= limit <= MAX_SNAPSHOT_CATALOGUE_PAGE_SIZE
+    ):
+        raise ValueError(
+            f"limit must be between 1 and {MAX_SNAPSHOT_CATALOGUE_PAGE_SIZE}"
+        )
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
+        raise ValueError("timeout must be a positive number")
+    if after is not None:
+        if (
+            not isinstance(after, tuple)
+            or len(after) != 2
+            or not isinstance(after[0], str)
+            or SNAPSHOT_ID_RE.fullmatch(after[0]) is None
+            or not isinstance(after[1], str)
+            or SHA256_RE.fullmatch(after[1]) is None
+        ):
+            raise ValueError("after cursor must be a valid (snapshot_id, snapshot_object_id) pair")
+
+    path = Path(catalogue_path).expanduser()
+    if path.is_symlink() or not path.is_file():
+        raise SnapshotLineageError(
+            f"existing regular read-only catalogue is required: {path}"
+        )
+    connection: sqlite3.Connection | None = None
+    try:
+        connection = sqlite3.connect(
+            path.resolve(strict=True).as_uri() + "?mode=ro",
+            uri=True,
+            timeout=float(timeout),
+            isolation_level=None,
+        )
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("BEGIN")
+
+        tables = {
+            item[0]
+            for item in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        if not {"snapshot_objects", "catalogue_schema_migrations"}.issubset(tables):
+            raise SnapshotLineageError(
+                "archive catalogue schema is missing snapshot object tables"
+            )
+        migration = connection.execute(
+            "SELECT 1 FROM catalogue_schema_migrations WHERE migration_id=?",
+            (catalogue.SCHEMA_MIGRATION_ID,),
+        ).fetchone()
+        if migration is None:
+            raise SnapshotLineageError(
+                "archive catalogue hardening migration is not recorded"
+            )
+        columns = {
+            item[1]
+            for item in connection.execute(
+                "PRAGMA table_info(snapshot_objects)"
+            ).fetchall()
+        }
+        expected_columns = {
+            "snapshot_object_id", "snapshot_id", "run_id", "account_mode", "server",
+            "sha256", "original_size", "archive_path", "schema_version", "published_utc",
+        }
+        if not expected_columns.issubset(columns):
+            raise SnapshotLineageError(
+                "snapshot_objects catalogue columns are incomplete"
+            )
+
+        scope_params = (
+            EXPECTED_ACCOUNT_MODE, EXPECTED_SERVER, EXPECTED_SCHEMA_VERSION
+        )
+        query = """
+            SELECT snapshot_object_id, snapshot_id, run_id, account_mode, server,
+                   sha256, original_size, archive_path, schema_version, published_utc
+            FROM snapshot_objects
+            WHERE account_mode=? AND server=? AND schema_version=?
+        """
+        params: list[Any] = list(scope_params)
+        if after is not None:
+            query += """
+                AND (
+                    snapshot_id > ?
+                    OR (snapshot_id = ? AND snapshot_object_id > ?)
+                )
+            """
+            params.extend((after[0], after[0], after[1]))
+        query += " ORDER BY snapshot_id, snapshot_object_id LIMIT ?"
+        params.append(limit + 1)
+        raw = connection.execute(query, params).fetchmany(limit + 1)
+        has_more = len(raw) > limit
+        rows = tuple(validate_catalogue_row(item) for item in raw[:limit])
+
+        if len({item.snapshot_id for item in rows}) != len(rows):
+            raise SnapshotLineageError(
+                "catalogue page contains multiple object rows for one snapshot_id"
+            )
+        if after is not None and rows and rows[0].snapshot_id == after[0]:
+            raise SnapshotLineageError(
+                "duplicate snapshot_id spans the JSON catalogue keyset page boundary"
+            )
+        if len({item.snapshot_object_id for item in rows}) != len(rows):
+            raise SnapshotLineageError(
+                "catalogue page contains duplicate snapshot_object_id rows"
+            )
+
+        next_cursor = None
+        if has_more and rows:
+            next_cursor = (rows[-1].snapshot_id, rows[-1].snapshot_object_id)
+        connection.execute("COMMIT")
+        return SnapshotCataloguePage(rows, next_cursor, has_more)
+    except SnapshotLineageError:
+        if connection is not None and connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
+    except sqlite3.Error as exc:
+        if connection is not None and connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise SnapshotLineageError(
+            f"cannot read bounded snapshot catalogue page: {exc}"
+        ) from exc
+    except OSError as exc:
+        if connection is not None and connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise SnapshotLineageError(
+            f"cannot open snapshot catalogue for read-only paging: {exc}"
+        ) from exc
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def read_catalogued_snapshot_rows(
