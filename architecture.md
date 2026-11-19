@@ -3050,3 +3050,77 @@ The test changes assert volatility mean/max values and the delayed-conflict case
 **Host acceptance pending:** the operator must run focused analysis tests, all research tests with ResourceWarnings visible, and all seven 1m synthetic profiles with three fresh child processes. Every function must retain its previously recorded result SHA-256 digest. Record post-change wall time, input RSS, process peak RSS and peak increment; do not claim an improvement from code structure alone. The previous accepted benchmark remains the reference until this rerun passes.
  
 These changes only affect the pure in-memory descriptive analysis library. They do not modify the MT5 collector or market-data archives and do not close the bounded source-adapter, exact source-object/logical-record lineage, production ingestion/worker, restore/rebuild, LIVE report or SLO gates.
+
+### 16.8.48 Family-specific bounded source-adapter design review (2026-11-19)
+
+**Status: design review only.** No additional non-tick source adapter, generalized production writer or orchestration worker is implemented by this section.
+
+#### Existing tick boundary
+
+The current repository already has five distinct tick-path components:
+- csv_records.py: strict, lazy logical CSV records with one-based data_record_ordinal, physical line-span diagnostics, and explicit blank/missing/surplus flags.
+- catalogue_snapshot.py: read-only SQLite source-history snapshot and immutable gzip/source verification, restricted to the exact XAUUSD tick namespace.
+- source_admission.py: source-path epochs, exact revision decisions, durable quarantine and a caller-transaction write callback.
+- tick_fact_storage.py: exact ordered 25-column v1 conversion and typed occurrence/fact schema.
+- tick_archive_writer.py: transaction callback that hashes the same decompressed stream consumed by the CSV parser, verifies the old raw-byte prefix, converts/validates all complete logical rows, writes only the new ordinal suffix in sequential bounded Appender batches and independently queries persisted transaction rows.
+
+This is not an end-to-end production ingestion worker. ingest.py archives and catalogues raw sources; the tick callback remains a separately invoked building block. Do not reimplement this path or broaden its accepted source namespace.
+
+#### Exact v1.06 source-family contracts
+
+The ordered headers are grounded in JollaGoldReadOnlyCollector.mq5 v1.06 and its tests. Header constants must be copied into versioned family contracts only from those exact sources, with byte/hash-bound tests:
+
+| Family / path | Ordered header count | Identity and semantic rules |
+|---|---:|---|
+| Ticks / ticks_XAUUSD_*.csv | 25 | Existing exact v1 tick adapter. Source occurrence is path epoch plus logical data ordinal; retain same-ms/equal-value sightings. |
+| Poll metrics / tick_poll_metrics.csv | 25 | Occurrence by logical ordinal; keep poll and batch sequences as domain fields. Distinguish returned from newly persisted rows; preserve boundary, errors, cap and outcome. |
+| Quote snapshots / quote_snapshots.csv | 20 | Occurrence by logical ordinal; quote can be missing only under explicit status/nullability rules. Keep capture, last-quote and event clocks distinct. |
+| Clock samples / clock_samples.csv | 10 | Occurrence by logical ordinal; server/GMT/local are separate naive source clocks. Calculated server offset is an estimate, not UTC proof. |
+| Completed bars / bars_*.csv | 12 | Occurrence by logical ordinal; canonical semantic key is symbol/timeframe/server open time. Every appearance remains a sighting; seed/completion flags stay explicit. |
+| Forming bars / forming_bars.csv | 13 | Each row is a sampled observation; never satisfies or mutates completed-bar facts. |
+| Sessions / sessions.csv | 8 | Run-scoped schedule observation; session_type, weekday and session index are domain attributes, not market-activity evidence. |
+| Symbol specifications / symbols.csv | 35 | Time-stamped spec observation; preserve reason and fingerprint. Do not apply later specs retrospectively. |
+| Events / events.csv | 15 | Append-only event occurrence; preserve detail/code and all clock/poll/batch/interval references. A parseable over-wide row may be a rejected occurrence with ordinal provenance, not rewritten. |
+| Manifest / manifest.csv | 2 (field,value) | Ordered append-only history. Repeated run_status and tick-stream transitions are intentional; preserve ordinal and validate repeat rules before projecting state. |
+| Exporter snapshots / xauusd.market-state.v1 JSON | JSON Schema | Whole-object identity by snapshot/object ID, hash, bytes and version. Nested observations use parent identity plus JSON Pointer/array position; not CSV ordinals. |
+
+The family table is an inventory, not permission to infer scope from filenames. Every source must match its verified run manifest, HFM/LIVE/HFMarketsKE-Live2 context, exact XAUUSD configuration, safe relative path, object history and exact family contract. Files with no symbol column inherit symbol scope only from the separately verified run manifest.
+
+#### Common envelope, family-specific schema
+
+The proposed common source-occurrence envelope for append-aware CSV consists of:
+- family namespace and explicit schema/contract version;
+- fully qualified run ID, safe source-relative path and source-path epoch;
+- source object ID, full decompressed SHA-256 and byte size;
+- ordered header fingerprint;
+- one-based logical data_record_ordinal;
+- optional physical line start/end for diagnostics only;
+- parse/quality disposition and issue codes.
+
+A family adapter is responsible for exact ordered headers, typed field conversion, explicit nullable values, domain invariants, raw timestamp basis and ACCEPTED/DEGRADED/REJECTED issue rules. Do not use a generic permissive dict-to-row converter. Use strict Decimal, signed integer and boolean parsing. Empty values stay NULL only where the family contract explicitly permits them; they never become numeric zero. Keep time values as raw broker/terminal clocks plus named basis; no UTC inference from TimeTradeServer.
+
+A complete and unambiguously delimited logical row with semantic/type failures can be a REJECTED occurrence and creates no usable fact. Missing/surplus cell handling is family-specific and only retainable as a rejected occurrence when the parser gives an unambiguous ordinal and the adapter can preserve its malformed shape without fabricating fields. Invalid UTF-8, broken CSV quoting that prevents reliable record boundaries, wrong ordered headers, unsafe path, identity mismatch, gzip CRC/EOF failure, byte/hash/count mismatch or contradictory source history blocks/quarantines the source object and rolls back the transaction. An incomplete non-terminated append tail may be deferred under an explicit family contract; it is not an occurrence until complete.
+
+CSV ordinal identity remains data_record_ordinal from csv_records.py. Physical line numbers are not logical record IDs. DuckDB native CSV ordinality is rejected. Domain keys remain additional fields: poll/batch sequence, bar identity, quote poll, clock poll or spec fingerprint never replace the source occurrence key. Events must not be silently fixed. Manifest must not be flattened into a last-write-wins dictionary. Forming-bar samples are not completed bars.
+
+For JSON exporter snapshots, use the existing duplicate-key/non-finite rejection and xauusd.market-state.v1 JSON Schema contract. Verify exact bytes, hash, size, HFM LIVE scope, publisher object metadata and schema version. Represent extracted nested rows with the immutable parent snapshot object/hash plus deterministic JSON Pointer and array index. Keep this as a separate adapter; do not invent a CSV source epoch/ordinal for JSON children.
+
+#### Bounded writer and transaction rules
+
+The shared execution shape is one verified immutable source object at a time, one logical record parsed/converted at a time, no whole-file row materialization, and at most 4,096 pending source occurrences per batch initially. Flush each family Appender sequentially on the one DuckDB connection. Retain one writer process under the canonical sidecar lock. Facts, occurrence quality, admission events and accepted checkpoint must share one transaction. After Appender flush, query the transaction-visible tables to prove exact ordinal coverage, matching object/hash provenance and quality-to-fact cardinality. Any parser, gzip, hash, prefix, conversion, batch, SQL or verification failure rolls back all family writes and checkpoint/admission changes. Persistently test pre-COMMIT SIGKILL, lost acknowledgement after COMMIT, replay/no-op, append, reversion, partial-tail completion and writer reacquisition for every new family.
+
+Do not prematurely rename or migrate the existing tick_occurrence_quality/tick_facts schema. First define compatibility-preserving shared source context/result contracts against the existing FactWriteContext and FactWriteResult; then add one family at a time with its own typed table and quality policy. A broad generic framework or family-wide table migration before one second family is proven is overkill.
+
+#### Plan challenge and sequence
+
+- **What can break:** poll sequence used as a PK; same-ms ticks deduplicated; missing quote fields coerced to zero; calculated server time relabelled UTC; current symbol spec applied to old bars/ticks; forming bars satisfy completed slots; repeated manifest keys overwritten; malformed events repaired; empty poll rows treated as missing market ticks; source object or checkpoint advanced before all records are verified.
+- **Overengineering to avoid:** plugin registries, event buses, multiple writers, Kafka, services or permanent Parquet mirrors. Keep a local single-writer and immutable source objects.
+- **Still open:** normalized tables/constraints for non-tick families, shared source descriptor/context, exact per-family malformed/nullable policies, cross-family semantic joins, JSON child lineage and integrated orchestration. No adapter should be coded until each contract and failure matrix is reviewed.
+
+Recommended first new adapters are tick_poll_metrics.csv and events.csv: they directly qualify collection completeness and explain source-quality exceptions. Then add quote/clock observations, completed/forming bars, sessions, symbol specifications and ordered manifest state. JSON snapshots remain a separate final adapter.
+
+#### I/O efficiency observation
+
+catalogue_snapshot._verify_object() currently decompresses the full object once for SHA-256/size/CRC and again to parse its CSV rows. tick_archive_writer.write_tick_archive_facts() later independently reopens, hashes and parses within the transaction. The two preflight passes can likely be combined into a single hash-and-parse scan; the transaction-time recheck must remain to protect the commit boundary against replacement/TOCTOU. Measure and test this separately. Do not remove CRC/EOF, full digest/size, row-count, prefix or opened-file identity checks.
+
+This review does not authorize changing the v1.06 collector/exporter, touching Common Files, creating production research.duckdb, producing a LIVE descriptive report, accepting an SLO, training/authorizing a model or issuing broker commands.
