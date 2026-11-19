@@ -735,3 +735,17 @@ Preserve four raw naive timestamps, verify the collector's exact server-minus-GM
 
 
 Implementation is committed through code head 842b2732440d33c561f23de450aeef86436d24ce. The clock writer revalidates the manifest's current projection/checkpoint inside the source-admission transaction and binds each clock source epoch to one immutable manifest source epoch. Ordinary manifest appends within that epoch are allowed; a new epoch or lost scope is not. The manifest-epoch FK points to stable source_path_epochs so projection replacement does not block manifest append. Run the 15 focused clock tests, dispatcher tests and full warning-visible suite before acceptance. The suite includes fail-closed tests proving a missing binding cannot be silently recreated during append and a corrupted manifest-path binding cannot authorize another append.
+
+
+## Completed bars and forming-bar samples: adapter design
+
+The collector writes two different market-data products. They must remain separate in normalized storage.
+
+- `bars_XAUUSD_PERIOD_<TF>_YYYYMMDD.csv` contains completed bars obtained with `CopyRates(..., 1, ...)` after the history series reports synchronized. The v1.06 header has 12 columns. The collector supports M1, M5, M15, H1 and H4, chunks each timeframe by the bar-open server date, writes oldest-first, marks `is_completed=true`, and retains `is_historical_seed`. A full recovery buffer may still leave older history unavailable; the seed flag is not a coverage certificate.
+- `forming_bars.csv` contains current unfinished-bar observations obtained with `CopyRates(..., 0, 1, ...)`. Its 13-column rows are emitted only when the bar's OHLC, volume, spread or open-time signature changes. The signature omits sample clocks. This is change-triggered sparse output, not a fixed-cadence poll stream.
+
+Both sources are run-local and carry `symbol` in each row but no row-level `run_id`; source-path folder identity binds the run. Only exact XAUUSD rows are in scope. The completed-bars path's timeframe and date must agree with its row values. Both retain source epoch plus logical CSV ordinal as occurrence identity; never deduplicate bars across runs or treat a forming sample as a completed candle.
+
+Keep all timestamps as raw naive collector/server strings. In forming rows, `TimeCurrent()` may refer to the last quote from any Market Watch instrument; it is not proof of XAUUSD quote freshness. Do not infer sample cadence from missing forming rows.
+
+The adapters are being designed as separate typed fact/quality families on the existing bounded single-writer source-admission path. This design does not change or compile the active MQL5 collector, admit HFM LIVE data, create production `research.duckdb`, or authorize a production worker.
