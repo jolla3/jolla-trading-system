@@ -39,6 +39,7 @@ from completed_bars_storage import (
     COMPLETED_BAR_QUALITY_TABLE,
     CompletedBarOrderError,
     convert_completed_bar_row,
+    write_completed_bars_archive_facts,
 )
 from forming_bar_samples_storage import (
     FORMING_BAR_FACT_TABLE,
@@ -231,6 +232,7 @@ class BarSourceAdapterTests(unittest.TestCase):
         decision_id: str,
         exact_prefix_matches_checkpoint: bool | None,
         source_epoch_id: str | None = None,
+        fact_writer=None,
     ):
         key = SourcePathKey(namespace, RUN_ID_PREFIX + run, relative_path)
         return apply_snapshot(
@@ -242,7 +244,7 @@ class BarSourceAdapterTests(unittest.TestCase):
             decision_id=decision_id,
             source_epoch_id=source_epoch_id,
             verified_source=source,
-            write_facts=write_source_family_facts,
+            write_facts=fact_writer or write_source_family_facts,
         )
 
     def test_exact_v106_headers_match_mql5_writer_methods(self) -> None:
@@ -590,7 +592,10 @@ class BarSourceAdapterTests(unittest.TestCase):
         run = "forming-interleaved-run"
         relative = self.forming_path(run)
         first = forming_row(timeframe="PERIOD_M1")
-        second = forming_row(timeframe="PERIOD_M5")
+        second = forming_row(
+            timeframe="PERIOD_M5",
+            sampled_server_time_calculated="2026.11.19 10:00:03",
+        )
         third = forming_row(timeframe="PERIOD_M1")
         raw = csv_bytes(FORMING_BAR_SAMPLE_V1_HEADERS, [first, second, third])
         source = self.make_source(
@@ -626,7 +631,7 @@ class BarSourceAdapterTests(unittest.TestCase):
             ).fetchall(),
             [
                 (1, "PERIOD_M1", COMPLETED_STAMP, FORMING_STAMP),
-                (2, "PERIOD_M5", COMPLETED_STAMP, FORMING_STAMP),
+                (2, "PERIOD_M5", COMPLETED_STAMP, "2026.11.19 10:00:03"),
                 (3, "PERIOD_M1", COMPLETED_STAMP, FORMING_STAMP),
             ],
         )
@@ -701,6 +706,158 @@ class BarSourceAdapterTests(unittest.TestCase):
             ).fetchall(),
             [(1, COMPLETED_STAMP), (2, COMPLETED_STAMP)],
         )
+
+    def test_completed_rejected_numeric_occurrence_is_kept_without_a_fact(self) -> None:
+        run = "completed-rejected-row-run"
+        relative = self.completed_path(run)
+        raw = csv_bytes(
+            COMPLETED_BAR_V1_HEADERS,
+            [completed_row(open="-1")],
+        )
+        source = self.make_source(
+            run=run,
+            relative_path=relative,
+            headers=COMPLETED_BAR_V1_HEADERS,
+            raw=raw,
+            complete_records=1,
+        )
+        result = self.admit(
+            namespace=COMPLETED_BAR_SOURCE_NAMESPACE,
+            run=run,
+            relative_path=relative,
+            source=source,
+            snapshot=self.snapshot_for(
+                source,
+                run=run,
+                observation_id=1,
+                observation_count=1,
+                relationship="FIRST_SEEN",
+                previous_sha256=None,
+            ),
+            decision_id="completed-rejected-row",
+            exact_prefix_matches_checkpoint=None,
+            source_epoch_id="completed-rejected-row-epoch",
+        )
+        self.assertEqual(result.action, AdmissionAction.BASELINE)
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT data_record_ordinal, quality_status, issue_codes_json "
+                f"FROM {COMPLETED_BAR_QUALITY_TABLE}"
+            ).fetchone(),
+            (1, "REJECTED", '["NON_POSITIVE_OHLC"]'),
+        )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {COMPLETED_BAR_FACT_TABLE}").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT record_count FROM source_path_checkpoints WHERE source_epoch_id=?",
+                (result.source_epoch_id,),
+            ).fetchone(),
+            (1,),
+        )
+
+    def test_identical_completed_bar_sightings_across_runs_are_not_deduplicated(self) -> None:
+        for run in ("same-bar-run-a", "same-bar-run-b"):
+            relative = self.completed_path(run)
+            raw = csv_bytes(COMPLETED_BAR_V1_HEADERS, [completed_row()])
+            source = self.make_source(
+                run=run,
+                relative_path=relative,
+                headers=COMPLETED_BAR_V1_HEADERS,
+                raw=raw,
+                complete_records=1,
+            )
+            self.admit(
+                namespace=COMPLETED_BAR_SOURCE_NAMESPACE,
+                run=run,
+                relative_path=relative,
+                source=source,
+                snapshot=self.snapshot_for(
+                    source,
+                    run=run,
+                    observation_id=1,
+                    observation_count=1,
+                    relationship="FIRST_SEEN",
+                    previous_sha256=None,
+                ),
+                decision_id=f"identical-bar-{run}",
+                exact_prefix_matches_checkpoint=None,
+                source_epoch_id=f"identical-bar-epoch-{run}",
+            )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*), COUNT(DISTINCT source_epoch_id), "
+                f"COUNT(DISTINCT data_record_ordinal) FROM {COMPLETED_BAR_FACT_TABLE} "
+                "WHERE bar_open_server_time=? AND timeframe='PERIOD_M1'",
+                (COMPLETED_STAMP,),
+            ).fetchone(),
+            (2, 2, 1),
+        )
+
+    def test_completed_crc_failure_after_flushed_batch_rolls_back_admission(self) -> None:
+        run = "completed-crc-run"
+        relative = self.completed_path(run)
+        rows = [
+            completed_row(
+                bar_open_server_time="2026.11.19 10:00:00",
+            ),
+            completed_row(
+                bar_open_server_time="2026.11.19 10:01:00",
+                open="4000.200",
+                high="4000.400",
+                low="4000.100",
+                close="4000.300",
+                is_historical_seed="false",
+            ),
+        ]
+        raw = csv_bytes(COMPLETED_BAR_V1_HEADERS, rows)
+        source = self.make_source(
+            run=run,
+            relative_path=relative,
+            headers=COMPLETED_BAR_V1_HEADERS,
+            raw=raw,
+            complete_records=2,
+        )
+        archive_path = self.archive_root / source.archive_relative_path
+        corrupted = bytearray(archive_path.read_bytes())
+        corrupted[-8] ^= 0x01
+        archive_path.write_bytes(corrupted)
+        with self.assertRaisesRegex(RuntimeError, "gzip integrity/CRC failure"):
+            self.admit(
+                namespace=COMPLETED_BAR_SOURCE_NAMESPACE,
+                run=run,
+                relative_path=relative,
+                source=source,
+                snapshot=self.snapshot_for(
+                    source,
+                    run=run,
+                    observation_id=1,
+                    observation_count=1,
+                    relationship="FIRST_SEEN",
+                    previous_sha256=None,
+                ),
+                decision_id="completed-crc-failure",
+                exact_prefix_matches_checkpoint=None,
+                source_epoch_id="completed-crc-epoch",
+                fact_writer=lambda db, context: write_completed_bars_archive_facts(
+                    db, context, batch_size=1
+                ),
+            )
+        for table in (
+            "source_path_epochs",
+            "source_path_checkpoints",
+            "source_path_control",
+            "source_admission_events",
+            COMPLETED_BAR_QUALITY_TABLE,
+            COMPLETED_BAR_FACT_TABLE,
+        ):
+            self.assertEqual(
+                self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                0,
+                table,
+            )
 
     def test_dispatcher_has_eight_exact_routes_and_creates_both_bar_schemas(self) -> None:
         from completed_bars_storage import write_completed_bars_archive_facts
