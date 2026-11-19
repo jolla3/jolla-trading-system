@@ -23,8 +23,20 @@ from clock_samples_storage import (
     CLOCK_QUALITY_TABLE,
     write_clock_samples_archive_facts,
 )
+from completed_bars_storage import (
+    COMPLETED_BAR_FACT_TABLE,
+    COMPLETED_BAR_QUALITY_TABLE,
+    write_completed_bars_archive_facts,
+)
+from forming_bar_samples_storage import (
+    FORMING_BAR_FACT_TABLE,
+    FORMING_BAR_QUALITY_TABLE,
+    write_forming_bar_samples_archive_facts,
+)
 from collector_csv_contracts import (
     CLOCK_SAMPLE_SOURCE_NAMESPACE,
+    COMPLETED_BAR_SOURCE_NAMESPACE,
+    FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_V1_HEADERS,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
@@ -344,7 +356,7 @@ class SourceFamilyDispatchTests(unittest.TestCase):
             2,
         )
 
-    def test_resolver_maps_only_the_six_exact_registered_writers(self) -> None:
+    def test_resolver_maps_only_the_eight_exact_registered_writers(self) -> None:
         self.assertIs(
             resolve_source_fact_writer(TICK_SOURCE_NAMESPACE),
             tick_archive_writer.write_tick_archive_facts,
@@ -368,6 +380,14 @@ class SourceFamilyDispatchTests(unittest.TestCase):
         self.assertIs(
             resolve_source_fact_writer(CLOCK_SAMPLE_SOURCE_NAMESPACE),
             write_clock_samples_archive_facts,
+        )
+        self.assertIs(
+            resolve_source_fact_writer(COMPLETED_BAR_SOURCE_NAMESPACE),
+            write_completed_bars_archive_facts,
+        )
+        self.assertIs(
+            resolve_source_fact_writer(FORMING_BAR_SAMPLE_SOURCE_NAMESPACE),
+            write_forming_bar_samples_archive_facts,
         )
 
     def test_unknown_namespace_fails_closed_without_tick_fallback(self) -> None:
@@ -399,6 +419,10 @@ class SourceFamilyDispatchTests(unittest.TestCase):
                 CLOCK_QUALITY_TABLE,
                 CLOCK_FACT_TABLE,
                 CLOCK_MANIFEST_BINDING_TABLE,
+                COMPLETED_BAR_QUALITY_TABLE,
+                COMPLETED_BAR_FACT_TABLE,
+                FORMING_BAR_QUALITY_TABLE,
+                FORMING_BAR_FACT_TABLE,
             }.issubset(tables)
         )
 
