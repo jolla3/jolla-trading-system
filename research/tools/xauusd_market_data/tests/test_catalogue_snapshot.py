@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import gzip
 import hashlib
@@ -124,7 +125,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
         archive_path = self.archive_root / archive_rel
         archive_path.parent.mkdir(parents=True, exist_ok=True)
         archive_path.write_bytes(gzip.compress(data, mtime=0))
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             if record_id_gap:
                 db.execute(
                     """
@@ -241,7 +242,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_generation_mismatch_is_integrity_failure(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute(
                 "UPDATE source_path_heads SET observation_count=4 WHERE run_id=? AND relative_path=?",
                 (RUN_ID, RELATIVE),
@@ -252,7 +253,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_head_last_observation_mismatch_is_integrity_failure(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute(
                 "UPDATE source_path_heads SET head_sha256=? WHERE run_id=? AND relative_path=?",
                 ("f" * 64, RUN_ID, RELATIVE),
@@ -263,7 +264,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_missing_head_can_be_quarantined_without_fabricated_identity(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute("DELETE FROM source_path_heads WHERE run_id=? AND relative_path=?", (RUN_ID, RELATIVE))
         with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
@@ -353,7 +354,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_missing_chunk_metadata_is_an_integrity_failure(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute("DELETE FROM chunks WHERE run_id=?", (RUN_ID,))
         with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
             adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
@@ -519,7 +520,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_gzip_crc_trailer_corruption_is_rejected(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             archive_rel = db.execute(
                 "SELECT archive_path FROM source_objects WHERE run_id=?",
                 (RUN_ID,),
@@ -534,7 +535,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_source_object_record_count_mismatch_is_rejected(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute(
                 "UPDATE source_objects SET record_count=99 WHERE run_id=?",
                 (RUN_ID,),
@@ -550,7 +551,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
     def test_corrupt_gzip_is_integrity_failure(self) -> None:
         data = self._first_data()
         _, _, digest, _ = self._add_revision(data, "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             archive_path = db.execute(
                 "SELECT archive_path FROM source_objects WHERE sha256=?", (digest,)
             ).fetchone()[0]
@@ -573,7 +574,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
         _, _, digest, _ = self._add_revision(data, "FIRST_SEEN", None)
         bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
         self.assertEqual(bundle.snapshot.head.header_fingerprint, header_fingerprint(HEADERS))
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute(
                 "UPDATE source_objects SET header_fingerprint=? WHERE sha256=?",
                 ("0" * 64, digest),
@@ -584,7 +585,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_archive_symlink_is_rejected(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             archive_rel = db.execute(
                 "SELECT archive_path FROM source_objects WHERE run_id=?",
                 (RUN_ID,),
@@ -600,7 +601,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_source_object_identity_mismatch_is_rejected(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute(
                 "UPDATE source_objects SET run_id=? WHERE run_id=?",
                 ("LIVE|HFMarketsKE-Live2|forged-run", RUN_ID),
@@ -611,7 +612,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_catalogue_row_count_mismatch_is_rejected(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute(
                 "UPDATE chunks SET row_count=99 WHERE run_id=?",
                 (RUN_ID,),
@@ -622,7 +623,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_archive_path_traversal_is_rejected(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             db.execute(
                 "UPDATE source_objects SET archive_path=? WHERE run_id=?",
                 ("../../outside.gz", RUN_ID),
@@ -639,7 +640,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self._add_revision(first, "FIRST_SEEN", None)
         baseline = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
         checkpoint = self._checkpoint(baseline)
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             archive_rel = db.execute(
                 "SELECT archive_path FROM source_objects WHERE source_object_id=?",
                 (checkpoint.source_object_id,),
@@ -669,7 +670,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
         first_id, _, _, _ = self._add_revision(first, "FIRST_SEEN", None)
         second = first + (",".join(sample_row(2)) + "\n").encode()
         second_id, _, _, _ = self._add_revision(second, "APPEND_ONLY", hashlib.sha256(first).hexdigest())
-        with sqlite3.connect(self.catalogue_path) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
             first_archive = db.execute(
                 "SELECT archive_path FROM source_objects WHERE sha256=?",
                 (hashlib.sha256(first).hexdigest(),),
@@ -704,7 +705,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
             bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
         self.assertEqual(writer_completed, [True])
         self.assertEqual(bundle.snapshot.head.observation_count, 1)
-        with sqlite3.connect(self.catalogue_path) as reader:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as reader, reader:
             current_generation = reader.execute(
                 "SELECT observation_count FROM source_path_heads WHERE run_id=? AND relative_path=?",
                 (RUN_ID, RELATIVE),
