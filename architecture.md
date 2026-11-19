@@ -3037,19 +3037,32 @@ The operator's pre-run memory checks before the two 1m batches each showed 7.6 G
 **Accepted:** the current in-memory pure-analysis API has reproducible synthetic 1m workload profiles for all seven functions on the pinned host. **Not accepted:** production-scale ingestion, streaming/bounded-memory behavior, parsing/archive/DuckDB throughput, exact source-object/logical-record lineage, a descriptive HFM LIVE report, or throughput/freshness SLOs. This profile does not read or describe actual broker market data.
 
  
-### 16.8.47 Volatility and bar-integrity allocation review (2026-11-19)
- 
-A review of the seven-function 1m synthetic profile was followed by two narrow allocation changes on the review branch. Implementation: `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`; regression tests: `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`.
- 
-Volatility previously retained both squared and absolute log-return arrays after retaining selected prices in per-interval groups. It now aggregates squared-return sum, absolute-return sum, maximum absolute return and count in the same pair order and same local Decimal precision context. Price selection and grouping, accepted-quality filter, flag rules, verified interval isolation, output fields and formula version are unchanged. The selected-price groups remain materialized; this is not a streaming implementation.
- 
-Bar integrity previously retained an observed-completed-key set and a second dictionary of valid observation lists, and built an intermediate list of expected keys before checking uniqueness. It now stores one state per completed key: first accepted valid bar (or none), valid sighting count and whether any accepted valid payload differs from the first. Duplicate counts and conflict totals are accumulated during input traversal. For a key with any conflicting valid payload, `conflicting_sightings` remains all accepted valid sightings after the first, including earlier identical sightings and later sightings. Degraded/rejected/invalid rows still establish completed-key presence but do not count as valid duplicates; forming rows still do not satisfy a completed slot. Missing and unusable expected-slot outputs retain their original classification.
- 
-The test changes assert volatility mean/max values and the delayed-conflict case (two identical valid sightings followed by differing valid sightings), while keeping degraded-only and invalid-only expected keys unusable rather than missing. Formula versions and public result schemas are unchanged.
- 
-**Host acceptance pending:** the operator must run focused analysis tests, all research tests with ResourceWarnings visible, and all seven 1m synthetic profiles with three fresh child processes. Every function must retain its previously recorded result SHA-256 digest. Record post-change wall time, input RSS, process peak RSS and peak increment; do not claim an improvement from code structure alone. The previous accepted benchmark remains the reference until this rerun passes.
- 
-These changes only affect the pure in-memory descriptive analysis library. They do not modify the MT5 collector or market-data archives and do not close the bounded source-adapter, exact source-object/logical-record lineage, production ingestion/worker, restore/rebuild, LIVE report or SLO gates.
+### 16.8.47 Volatility and bar-integrity allocation review: pinned-host acceptance PASS (2026-11-19)
+
+**Accepted scope:** pure in-memory analysis correctness and three-repeat synthetic 1m profiles on the operator's pinned Ubuntu host. This does not establish source-adapter, archive parser, DuckDB ingestion or production streaming performance.
+
+Implementation: `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`. Regression tests: `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`.
+
+The operator pulled docs HEAD `968d67caee1d5a998a3c2074089d735acea822ae`. Focused analysis tests passed **24/24**. The full research suite passed **382/382 in 22.759 seconds** under `-B -W always::ResourceWarning`, with no ResourceWarnings. The malformed-UTF-8 ERROR line is expected output from a negative-path test, not a test failure.
+
+All seven 1m functions completed three sequential fresh-process repetitions. Their SHA-256 result digests exactly match the previous accepted v1 outputs:
+
+| Function | Rows | Median wall time | Maximum input RSS | Maximum peak RSS | Maximum peak increment | Result SHA-256 |
+|---|---:|---:|---:|---:|---:|---|
+| tick frequency | 1,000,000 | 0.917141 s | 631,096 KiB | 654,452 KiB | 23,368 KiB | `c96582f0733727a9ed63eb9cce2302eae77996b3f794f29830109323a30b3d26` |
+| spread distribution | 1,000,000 | 1.990663 s | 631,056 KiB | 774,920 KiB | 143,868 KiB | `6c9ef4d847c6c6b344b2c2b03c27084ae2dfd869030b87b204ccf015ec3fc7c9` |
+| quote gaps | 1,000,000 | 2.609296 s | 631,060 KiB | 790,792 KiB | 159,760 KiB | `5c61b06d3023702eaeea144f133d0c41ac3d38a0b219d1478760dff0d2f6dfc4` |
+| volatility | 1,000,000 | 11.674689 s | 631,128 KiB | 762,520 KiB | 131,392 KiB | `501968f0cfd4ba1cd43ff984799705dff4fef0cec696273612589c99fae12616` |
+| sessions | 1,000,000 | 2.300134 s | 631,108 KiB | 707,436 KiB | 76,336 KiB | `2abd5668103829c136bbc39ac0c8fdabd8e71fa7fd61a5bbf02ccaa58cec401e` |
+| bar integrity | 998,002 DTO rows / 1,000,000 expected slots | 2.804172 s | 947,544 KiB | 1,162,604 KiB | 215,080 KiB | `faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9` |
+| clock consistency | 1,000,000 | 6.330848 s | 394,640 KiB | 631,252 KiB | 236,612 KiB | `13213998fa37f98799abb2bc1825825b61b460f76372371f55ca9573515101ca` |
+
+Compared with the prior accepted baseline, volatility's maximum analysis increment fell from 375,204 to 131,392 KiB (**65.0% reduction**) and process peak fell from 1,006,268 to 762,520 KiB; its runtime stayed effectively unchanged. Bar integrity's maximum increment fell from 372,968 to 215,080 KiB (**42.3% reduction**), process peak fell from 1,320,540 to 1,162,604 KiB, and median runtime improved from 3.496088 to 2.804172 seconds (**19.8% faster**). Small changes to unmodified functions are recorded rather than attributed to the code change.
+
+The initial host memory snapshot showed 7.0 GiB available and about 1.1 MiB swap used. Workers ran sequentially. Process peak includes each prepared DTO input. The bar fixture has 998,002 DTO observations against 1,000,000 expected slots by design; the net difference is not a missing-bar count.
+
+This closes the seven-function pure-analysis synthetic 1m optimization gate with exact output parity. It does not change the formulas or formula versions. The API still materializes observations; bounded CSV source adapters, exact end-to-end source-row lineage, production worker integration, actual HFM LIVE reporting, restore/rebuild and throughput/freshness SLO gates remain open.
+
 
 ### 16.8.48 Family-specific bounded source-adapter design review (2026-11-19)
 
