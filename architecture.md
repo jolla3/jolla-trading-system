@@ -3003,3 +3003,12 @@ The archive catalogue test module passed **49/49 in 0.371 seconds**. The complet
 The suite also prints an `ERROR run=...` diagnostic for the intentionally malformed `broken-live-run/manifest.csv` fixture. This is expected negative-path output: `test_selected_dry_run_manifest_error_returns_nonzero` supplies invalid UTF-8 bytes, asserts a nonzero dry-run result and verifies that no archive is created. It is not an unittest error; the suite concludes with `OK`.
 
 This establishes a warning-clean research unit suite at the tested scope on the operator host; it is not CI evidence. It does not accept one-million-record scale, streaming source adapters, source-object/logical-record lineage, production worker/normalized DuckDB integration, a descriptive HFM LIVE report or a throughput/freshness SLO. The 10k/100k profile remains synthetic-only and includes prepared input in process RSS. Review available host memory before selected 1m profiles. No active collector, MT5 process, mutable Common Files, raw archive or production catalogue was touched.
+
+
+### 16.8.45 First one-million-slot synthetic bar-integrity profile (2026-11-19)
+
+The operator profiled `bar_integrity` with one million expected M1 slots, three repetitions in separate child processes. All repetitions completed and returned the same digest (`faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9`). Each processed 998,002 synthetic bar DTO rows; the fixture injects missing expected slots and duplicate/conflicting/invalid observations, so the net row-count difference must not be described as the count of missing bars.
+
+Median wall time was **3.496088 s**. Maximum observed input RSS was **947,588 KiB**; maximum process peak RSS was **1,320,540 KiB (~1.26 GiB)**; maximum peak increment was **372,968 KiB (~364 MiB)**. The operator's pre-run host snapshot showed 7.6 GiB available RAM and 1 MiB used swap out of 4 GiB. The three child workers were sequential and all completed successfully.
+
+This establishes the one-million-slot synthetic bar-integrity case only. Continue with the remaining six functions sequentially after rechecking `MemAvailable`; do not run the functions concurrently. Inputs are materialized DTOs and process RSS includes their preparation. This is not a source-parser/archive/database ingest benchmark, live HFM market statistic, production throughput measurement or SLO. Full seven-function 1m acceptance, streaming source adapters, exact source-object/logical-row lineage and production integration remain open.
