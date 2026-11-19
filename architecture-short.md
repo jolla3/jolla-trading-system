@@ -821,3 +821,17 @@ Occurrence identity is (source_epoch_id, data_record_ordinal) plus source object
 Reuse the logical CSV parser, read-only catalogue and admission state machine. Generalize only the verified-source and family-header seams while preserving the tick writer API/behavior. Use one bounded stream, one conversion at a time, <=4,096 pending rows, sequential Appenders and persisted source/range verification inside the caller transaction. No event bus, plugin framework, mega-table, collector change or production worker.
 
 Tests must prove exact schema and source identity, all collector-v1.06 poll outcomes, duplicate domain values kept at separate ordinals, baseline/no-op/append and prefix checks, rejected/degraded policy, partial-tail handling, malformed-source quarantine, rollback and persisted-row verification. Passing synthetic tests will not constitute LIVE ingestion evidence.
+
+
+## 53. Poll-metrics/events adapter implementation
+
+The first two non-tick adapters are coded, not yet host-validated:
+
+- hfm-mt5-poll-metrics-v1 → tick_poll_metrics + tick_poll_metric_occurrence_quality
+- hfm-mt5-collector-events-v1 → collector_events + collector_event_occurrence_quality
+
+They use exact v1.06 ordered headers, run-bound family path contracts and logical CSV ordinals. Poll values are strict typed counts/timing/statuses; empty/error polls remain operational evidence, never ticks. Event code stays open-ended; empty event symbol/detail are preserved, as are source clock bases. Occurrence identity is (source_epoch_id, data_record_ordinal), not poll number, event code or time.
+
+auxiliary_csv_writer.py streams gzip objects, validates complete digest/EOF/CRC and accepted raw prefix, uses a 4,096-row upper bound and sequential Appenders, and verifies persisted quality/fact lineage inside the existing caller-owned transaction. It does not commit or move checkpoints. The legacy tick writer/schema remain separate.
+
+Thirteen regression tests have been authored for source contracts, converters, baseline/append, duplicate rows, prefix-mismatch rollback, partial tail and rejected rows. **They have not been run yet.** Run the focused new tests, existing catalogue/tick-writer/admission tests, then the full warning-visible test suite in the pinned research venv. No production worker, HFM LIVE ingestion or LIVE report is accepted. Collector, terminal and Common Files were not touched.
