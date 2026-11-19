@@ -346,14 +346,21 @@ def profile_one(function: str, count: int) -> dict[str, object]:
     case = build_profile_case(function, count)
     gc.collect()
     input_rss_kib = _current_rss_kib()
-    baseline_peak_rss_kib = _peak_rss_kib()
+    # VmRSS is a live sample; ru_maxrss is the process high-water mark. Keep
+    # both measurements on the same baseline because Linux accounting can
+    # briefly report VmRSS above ru_maxrss.
+    baseline_peak_rss_kib = max(_peak_rss_kib(), input_rss_kib)
 
     start_ns = time.perf_counter_ns()
     result = case.run()
     elapsed_seconds = (time.perf_counter_ns() - start_ns) / 1_000_000_000
 
-    peak_rss_kib = _peak_rss_kib()
-    peak_increment_kib = max(0, peak_rss_kib - baseline_peak_rss_kib)
+    peak_rss_kib = max(
+        baseline_peak_rss_kib,
+        _peak_rss_kib(),
+        _current_rss_kib(),
+    )
+    peak_increment_kib = peak_rss_kib - baseline_peak_rss_kib
     digest = hashlib.sha256(repr(result).encode("utf-8")).hexdigest()
     return {
         "function": function,
