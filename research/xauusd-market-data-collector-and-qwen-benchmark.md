@@ -260,13 +260,13 @@ Keep development, validation and final chronological holdout by date/regime, not
 - [ ] Verify the current local terminal data paths, server, account mode and available disk.
 - [ ] Compile the research-only EA under the installed MetaEditor/Wine 10 build.
 - [ ] Inspect source for absence of trade/order/position-modification APIs.
-- [ ] Run first on Demo2; compare counts against the already captured bounded audit.
-- [ ] Run a short Live read-only capture only after Demo tests pass; do not enable terminal trade permissions.
+- [ ] Validate collection/parser behavior with deterministic synthetic fixtures; do not create a non-LIVE market-data corpus.
+- [ ] Preserve the existing HFM LIVE XAUUSD collection; do not interrupt or redeploy the active collector for this documentation/analysis milestone.
 - [ ] Force terminal restart and connection interruption; confirm new run IDs, gap events and no overwrite.
 - [ ] Verify cursor overlap, same-millisecond handling, batch cap, per-call metrics, per-row boundary/error metadata, cross-hour sequence continuity and restart gaps.
 - [ ] Force overlap mismatch with fresh rows and a partial CopyTicks error; verify raw rows are retained, linked to batch/interval events, and the cursor does not advance.
 - [ ] Force failed/unsynchronized CopyRates on initial load and candle transition; verify five-second retry and no premature history-ready state.
-- [ ] Observe synchronized XAUUSD/XAUUSD247 windows during overlapping weekday sessions and separate weekend sessions.
+- [ ] Validate session-boundary and weekend-gap handling with deterministic synthetic fixtures; do not collect an alternate-symbol comparison stream.
 
 Acceptance: raw tick/bar chunks are append-only, timestamp provenance is retained, every incomplete interval is flagged, and Demo/Live/run outputs cannot overwrite each other.
 
@@ -323,7 +323,7 @@ Acceptance: reproducible results are tied to immutable inputs and exact model/pr
 - Commission as a separate cost input.
 - Synthetic fixture versus economic evidence distinction.
 - Account-specific and instrument-specific contract fingerprints.
-- No silent interpretation of the XAUUSD247 schedule.
+- Use only the approved XAUUSD session-schedule observations; do not import or compare an alternate-symbol schedule.
 - Separate entry and position-management benchmark cases.
 
 ## 9. Implementation boundary
