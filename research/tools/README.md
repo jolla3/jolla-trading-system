@@ -725,3 +725,10 @@ The clock-scope helper requires exactly one matching manifest path, ACTIVE sourc
 
 
 Next bounded slice: implement `clock_samples.csv` only after this accepted manifest scope proof. The clock writer must invoke `has_verified_xauusd_manifest_scope()` inside the source-admission callback transaction before writing any facts. Keep raw server/GMT/local clocks unchanged and do not convert naive collector time to UTC. A test pass will still not establish live clock ingestion or production operation.
+
+
+### Clock-sample adapter design decision (2026-11-19)
+
+The next bounded source is the exact v1.06 ten-column clock_samples.csv written by WriteClockSample. It has no row-level run_id or symbol. The writer must call the accepted manifest scope lookup inside the same apply_snapshot() transaction and persist an immutable per-clock-epoch binding to the manifest epoch/object/SHA/record count. Appends must revalidate and match the original binding; stale/quarantined/changed manifest scope blocks the write.
+
+Preserve four raw naive timestamps, verify the collector's exact server-minus-GMT and server-minus-last-quote arithmetic, preserve the 5,000 ms clock-quality classification, and retain terminal booleans as observations. Do not convert to UTC/Nairobi, deduplicate by poll_sequence, or treat terminal_trade_allowed as permission. Strictly increasing persisted poll_sequence is required, with gaps allowed. The full failure matrix and synthetic gates are in PRD §17.61 / architecture §16.8.60. Clock route remains unregistered until implementation and tests.
