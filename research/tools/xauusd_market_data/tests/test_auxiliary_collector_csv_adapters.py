@@ -903,7 +903,7 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
     def test_short_and_surplus_width_rows_abort_and_roll_back(self) -> None:
         for suffix, epoch in (
             (b"too,few,fields\n", "event-short-row-epoch"),
-            (b"too,many,fields,for,the,contract\n", "event-surplus-row-epoch"),
+            (b"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16\n", "event-surplus-row-epoch"),
         ):
             with self.subTest(epoch=epoch):
                 relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
