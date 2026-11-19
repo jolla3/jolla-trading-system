@@ -278,6 +278,8 @@ class QuoteGapResult:
     intervals_without_quote_updates: int
     non_quote_update_count: int
     invalid_quote_count: int
+    degraded_tick_count: int
+    rejected_tick_count: int
     gap_count: int
     min_gap_ms: int | None
     median_gap_ms: Decimal | None
@@ -706,6 +708,8 @@ def analyze_quote_gaps(
         intervals_without_quote_updates=empty_intervals,
         non_quote_update_count=non_quote_updates,
         invalid_quote_count=invalid_quotes,
+        degraded_tick_count=degraded_ticks,
+        rejected_tick_count=rejected_ticks,
         gap_count=len(gaps),
         min_gap_ms=(int(stats[0]) if stats[0] is not None else None),
         median_gap_ms=stats[3],
