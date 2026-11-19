@@ -10,6 +10,7 @@ import csv
 import gzip
 import hashlib
 import io
+import json
 import os
 import re
 import stat
@@ -307,7 +308,6 @@ def write_auxiliary_csv_archive_facts(
     new_occurrence_count = 0
     sentinel = object()
     hashing_reader: _HashingRawReader | None = None
-    opened_compressed_bytes = 0
 
     try:
         with os.fdopen(file_descriptor, "rb", closefd=True) as raw_file:
@@ -320,7 +320,6 @@ def write_auxiliary_csv_archive_facts(
                 raise CollectorCsvWriteError(
                     "archive object changed between safe path validation and open"
                 )
-            opened_compressed_bytes = opened_stat.st_size
 
             gzip_stream = gzip.GzipFile(fileobj=raw_file, mode="rb")
             hashing_reader = _HashingRawReader(gzip_stream, prefix_limit=previous_size)
@@ -423,18 +422,46 @@ def write_auxiliary_csv_archive_facts(
                                 not isinstance(converted, CollectorRowConversion)
                                 or converted.quality_status not in {"ACCEPTED", "DEGRADED", "REJECTED"}
                                 or not isinstance(converted.issue_codes_json, str)
+                                or not isinstance(converted.issue_codes, tuple)
                             ):
                                 raise CollectorCsvWriteError(
                                     f"collector converter returned invalid result at ordinal {ordinal}"
+                                )
+                            try:
+                                issue_codes = json.loads(converted.issue_codes_json)
+                            except (TypeError, json.JSONDecodeError) as exc:
+                                raise CollectorCsvWriteError(
+                                    f"collector converter returned invalid issue JSON at ordinal {ordinal}"
+                                ) from exc
+                            if (
+                                not isinstance(issue_codes, list)
+                                or tuple(issue_codes) != converted.issue_codes
+                                or list(issue_codes) != sorted(set(issue_codes))
+                                or json.dumps(issue_codes, separators=(",", ":"))
+                                != converted.issue_codes_json
+                            ):
+                                raise CollectorCsvWriteError(
+                                    f"collector converter issue JSON is not canonical at ordinal {ordinal}"
+                                )
+                            if converted.quality_status == "ACCEPTED" and issue_codes:
+                                raise CollectorCsvWriteError(
+                                    "ACCEPTED collector occurrence must not carry issue codes"
+                                )
+                            if converted.quality_status in {"DEGRADED", "REJECTED"} and not issue_codes:
+                                raise CollectorCsvWriteError(
+                                    "DEGRADED/REJECTED collector occurrence must carry issue codes"
                                 )
                             if converted.quality_status == "REJECTED":
                                 if converted.fact_values is not None:
                                     raise CollectorCsvWriteError(
                                         "REJECTED collector occurrence must not contain fact values"
                                     )
-                            elif not isinstance(converted.fact_values, tuple):
+                            elif (
+                                not isinstance(converted.fact_values, tuple)
+                                or len(converted.fact_values) != len(contract.ordered_headers or ())
+                            ):
                                 raise CollectorCsvWriteError(
-                                    "ACCEPTED/DEGRADED collector occurrence must contain fact values"
+                                    "ACCEPTED/DEGRADED collector occurrence must contain one value per source field"
                                 )
 
                             complete_records += 1
