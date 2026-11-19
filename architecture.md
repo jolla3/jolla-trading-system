@@ -3035,3 +3035,18 @@ Across all seven functions, bar integrity had the highest process peak (1,320,54
 The operator's pre-run memory checks before the two 1m batches each showed 7.6 GiB available RAM and 1 MiB used swap out of 4 GiB. All sequential workers completed without an OOM or timeout. No post-run free-memory snapshot was supplied, so these measurements do not claim a post-run host headroom figure.
 
 **Accepted:** the current in-memory pure-analysis API has reproducible synthetic 1m workload profiles for all seven functions on the pinned host. **Not accepted:** production-scale ingestion, streaming/bounded-memory behavior, parsing/archive/DuckDB throughput, exact source-object/logical-record lineage, a descriptive HFM LIVE report, or throughput/freshness SLOs. This profile does not read or describe actual broker market data.
+
+ 
+### 16.8.47 Volatility and bar-integrity allocation review (2026-11-19)
+ 
+A review of the seven-function 1m synthetic profile was followed by two narrow allocation changes on the review branch. Implementation: `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`; regression tests: `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`.
+ 
+Volatility previously retained both squared and absolute log-return arrays after retaining selected prices in per-interval groups. It now aggregates squared-return sum, absolute-return sum, maximum absolute return and count in the same pair order and same local Decimal precision context. Price selection and grouping, accepted-quality filter, flag rules, verified interval isolation, output fields and formula version are unchanged. The selected-price groups remain materialized; this is not a streaming implementation.
+ 
+Bar integrity previously retained an observed-completed-key set and a second dictionary of valid observation lists, and built an intermediate list of expected keys before checking uniqueness. It now stores one state per completed key: first accepted valid bar (or none), valid sighting count and whether any accepted valid payload differs from the first. Duplicate counts and conflict totals are accumulated during input traversal. For a key with any conflicting valid payload, `conflicting_sightings` remains all accepted valid sightings after the first, including earlier identical sightings and later sightings. Degraded/rejected/invalid rows still establish completed-key presence but do not count as valid duplicates; forming rows still do not satisfy a completed slot. Missing and unusable expected-slot outputs retain their original classification.
+ 
+The test changes assert volatility mean/max values and the delayed-conflict case (two identical valid sightings followed by differing valid sightings), while keeping degraded-only and invalid-only expected keys unusable rather than missing. Formula versions and public result schemas are unchanged.
+ 
+**Host acceptance pending:** the operator must run focused analysis tests, all research tests with ResourceWarnings visible, and all seven 1m synthetic profiles with three fresh child processes. Every function must retain its previously recorded result SHA-256 digest. Record post-change wall time, input RSS, process peak RSS and peak increment; do not claim an improvement from code structure alone. The previous accepted benchmark remains the reference until this rerun passes.
+ 
+These changes only affect the pure in-memory descriptive analysis library. They do not modify the MT5 collector or market-data archives and do not close the bounded source-adapter, exact source-object/logical-record lineage, production ingestion/worker, restore/rebuild, LIVE report or SLO gates.
