@@ -2933,7 +2933,7 @@ Do not build a plugin registry or a generic event bus. Do not merge the two fact
 - tick_poll_metrics_storage.py defines tick_poll_metrics and tick_poll_metric_occurrence_quality, with source-order facts and the collector's count/cursor/timing/status invariants.
 - collector_events_storage.py defines collector_events and collector_event_occurrence_quality. Event codes stay open-ended; empty symbol/detail are preserved; unknown clock-quality labels and incoherent clock cross-check labels remain DEGRADED evidence.
 - auxiliary_csv_writer.py is intentionally limited to those two contracts. It streams one gzip object, assigns logical ordinals, rechecks the complete SHA-256/size/EOF/CRC and accepted byte prefix, checks file identity before/after open, buffers at most 4,096 occurrences, uses sequential Appenders, and verifies persisted quality/fact ranges. It does not commit or move a checkpoint; source_admission.py owns that transaction.
-- tests/test_auxiliary_collector_csv_adapters.py adds 16 tests for the contracts, preflight, converters, source outcomes, baseline/no-op, duplicates, append, changed-prefix rollback, terminal partial tails, UTF-8 and gzip corruption rollback, run mismatch and rejected complete rows.
+- tests/test_auxiliary_collector_csv_adapters.py adds 17 tests for the contracts, preflight, converters, source outcomes, baseline/no-op, duplicates, append, changed-prefix rollback, terminal partial tails, UTF-8 and gzip corruption rollback, malformed short/surplus rows, run mismatch and rejected complete rows.
 
 ### Deliberate boundaries
 
