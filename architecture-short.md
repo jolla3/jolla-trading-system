@@ -933,3 +933,10 @@ Implement two separate v1.06 source families, not one candle table:
 - **Plan challenge:** do not merge the two semantics, deduplicate sightings, treat seed data as full history, infer cadence from forming gaps, add MQL fields or create a generalized candle framework.
 
 Synthetic gates: exact MQL header/path parity, run binding, XAUUSD/timeframe/date checks, five timeframes, OHLC and scalar validation, completed chronology/rollback, seed flag, sparse forming/interleaving/duplicate occurrence behavior, CRC/prefix rollback, baseline/append/no-op, dispatcher and full warning-visible suite. This stage does not authorize LIVE ingestion, production worker or SLO. See PRD §17.64 and architecture §16.8.63.
+
+
+## 65. Bar adapter implementation status (2026-11-19)
+
+Completed-bar and forming-bar adapters are implemented and routed through the eight-family dispatcher. New files: `completed_bars_storage.py`, `forming_bar_samples_storage.py`, `tests/test_bar_source_adapters.py`. Contracts, exact XAUUSD path binding and MQL header-parity rules are in §64 / PRD §17.64. Completed rows enforce filename date/timeframe and source chronology; forming rows retain sparse/interleaved occurrences without cadence assumptions.
+
+**Pending host acceptance:** focused bar-adapter tests, dispatcher tests and full warning-visible suite have not yet been run in the pinned Ubuntu/DuckDB environment. No LIVE data admission, production DB or integrated worker is authorized. See PRD §17.65 and architecture §16.8.64.
