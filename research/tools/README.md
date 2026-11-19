@@ -713,7 +713,7 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
 Operator-run pinned-host results after pulling corrected branch HEAD `4d7c1513789746cb79807a935571305a820285e3`: quote adapter **14/14 passed in 1.348 s**, dispatcher **6/6 passed in 0.700 s**, and the complete warning-visible research suite **419/419 passed in 23.003 s**. The commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The malformed-UTF-8 `ERROR run=.../broken-live-run` diagnostic is expected negative-path output. The first attempt before the dispatcher namespace-import fix failed at import and executed no quote tests. The corrected run is the accepted result. This validates synthetic software behavior only, not HFM LIVE ingestion, production worker/database, report availability or an SLO. No collector, terminal, Common Files, raw archive or production research database was modified.
 
 
-### Ordered collector-manifest history adapter — implementation staged; pinned-host validation pending (2026-11-19)
+### Ordered collector-manifest history adapter — pinned-host validation PASS (2026-11-19)
 
 The v1.06 manifest adapter is implemented in `manifest_history_storage.py` and registered as the fifth exact source family. It uses namespace `hfm-mt5-manifest-history-v1`, the exact `field,value` header, and the root-level path `JollaResearch/HFM/LIVE/HFMarketsKE-Live2/<source_run_id>/manifest.csv`; both the path folder and manifest `run_id` occurrence must match the source key. There is no row-level symbol or run_id column.
 
@@ -721,4 +721,7 @@ Ordered field/value facts and occurrence quality are persisted by source epoch a
 
 The clock-scope helper requires exactly one matching manifest path, ACTIVE source-path control, no quarantine, and projection/checkpoint equality for epoch, object ID, SHA-256 and logical record count. This is only a prerequisite helper: `clock_samples.csv` is not registered or ingested.
 
-**Pinned-host validation is pending.** The adapter has 24 focused synthetic tests; the prior 419/419 suite predates it. Run the manifest, dispatcher and complete warning-visible test gates before acceptance. No HFM LIVE ingestion, production worker/database, report or SLO is claimed.
+**Pinned-host validation PASS:** 24/24 manifest tests (1.666 s), five-family dispatcher 6/6 (0.713 s), complete warning-visible research suite 443/443 (23.809 s), on branch HEAD `d0c8e2e0fa69a02dbc096bb7ebeaaa693e4393e4`. Commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The malformed-UTF-8 `ERROR` / one-error dry-run summary is expected negative-path fixture output; the final unittest result was `OK`. This accepts synthetic software behavior only. No HFM LIVE clock/quote ingestion, production worker/database, report or SLO is claimed.
+
+
+Next bounded slice: implement `clock_samples.csv` only after this accepted manifest scope proof. The clock writer must invoke `has_verified_xauusd_manifest_scope()` inside the source-admission callback transaction before writing any facts. Keep raw server/GMT/local clocks unchanged and do not convert naive collector time to UTC. A test pass will still not establish live clock ingestion or production operation.
