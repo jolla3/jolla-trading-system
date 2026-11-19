@@ -94,7 +94,7 @@ class TickObservation:
     flags: int
     run_id: str
     quality_status: str = "ACCEPTED"
-    occurrence_id: str = "synthetic-run"
+    occurrence_id: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.tick_sequence, bool) or not isinstance(self.tick_sequence, int) or self.tick_sequence <= 0:
@@ -118,7 +118,7 @@ class SessionWindow:
     label: str
     start_msc: int
     end_msc: int
-    run_id: str = "synthetic-run"
+    run_id: str
 
     def __post_init__(self) -> None:
         if not isinstance(self.label, str) or not self.label.strip():
@@ -150,7 +150,7 @@ class BarObservation:
     run_id: str
     is_completed: bool = True
     quality_status: str = "ACCEPTED"
-    occurrence_id: str = "synthetic-run"
+    occurrence_id: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.timeframe, str) or not self.timeframe.strip():
@@ -183,7 +183,7 @@ class ExpectedBarSlot:
 
     timeframe: str
     open_time_msc: int
-    run_id: str = "synthetic-run"
+    run_id: str
 
     def __post_init__(self) -> None:
         if not isinstance(self.timeframe, str) or not self.timeframe.strip():
@@ -207,7 +207,7 @@ class ClockObservation:
     local_time: datetime
     clock_quality: str
     run_id: str
-    quality_status: str = "ACCEPTED" = "synthetic-run"
+    quality_status: str = "ACCEPTED"
 
     def __post_init__(self) -> None:
         if isinstance(self.poll_sequence, bool) or not isinstance(self.poll_sequence, int) or self.poll_sequence <= 0:
