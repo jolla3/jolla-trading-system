@@ -2989,7 +2989,7 @@ The subsequent implementation gate was the narrow source-family callback dispatc
 
 ## 17.55 Source-family writer dispatch: design review and plan challenge (2026-11-19)
 
-**Status: implementation committed; pinned-host validation pending.** The callback selector and integration tests are in `research/tools/xauusd_market_data/source_family_dispatch.py` and `tests/test_source_family_dispatch.py`. This remains a callback building block, not a production worker. The poll-metrics and collector-events adapters have passed their synthetic host regression gate (§17.54). This slice connects their existing callbacks to the already-transactional source-admission seam. It does not start LIVE ingestion.
+**Status: implementation and pinned-host validation PASS.** The callback selector and integration tests are in `research/tools/xauusd_market_data/source_family_dispatch.py` and `tests/test_source_family_dispatch.py`. This remains a callback building block, not a production worker. The poll-metrics and collector-events adapters have passed their synthetic host regression gate (§17.54). This slice connects their existing callbacks to the already-transactional source-admission seam. It does not start LIVE ingestion.
 
 ### Narrow implementation contract
 
@@ -3028,6 +3028,6 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
   -p 'test_*.py' -q
 ~~~
 
-The dispatch tests and full suite have not yet been run. Acceptance requires both commands to pass without ResourceWarnings. A synthetic test pass proves software behavior only. It does not authorize a production worker or HFM LIVE ingestion.
+Pinned-host operator validation passed on 2026-11-19: `test_source_family_dispatch.py` passed **6/6 in 0.848 seconds**, and the complete warning-visible research suite passed **405/405 in 23.275 seconds**. Both runs used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The printed malformed-UTF-8 `ERROR run=...broken-live-run` line is expected negative-path output from the dry-run invalid-input test; the suite completed with `OK`. This is synthetic software regression evidence, not CI and not market-data acceptance. It does not authorize a production worker or HFM LIVE ingestion.
 
 No quote, clock, completed/forming bar, session, symbol specification, manifest or JSON snapshot family is added to this dispatcher. No active collector, MT5 terminal, Common Files, raw archive, production research database, formulas or market-analysis outputs are changed by this implementation.
