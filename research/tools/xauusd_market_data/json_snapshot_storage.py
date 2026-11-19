@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -439,6 +440,8 @@ def read_verified_snapshot_payload(
             )
             if finished_fd != opened or finished_path != opened:
                 raise SnapshotLineageError("snapshot gzip changed while being read")
+            if _safe_archive_path(archive_root, identity.archive_path) != path:
+                raise SnapshotLineageError("snapshot archive path changed or became unsafe during read")
             payload = b"".join(chunks)
     except SnapshotLineageError:
         raise
@@ -453,6 +456,19 @@ def read_verified_snapshot_payload(
     if digest.hexdigest() != identity.sha256:
         raise SnapshotLineageError("decompressed snapshot SHA-256 differs from catalogue payload hash")
     return payload
+
+
+def _assert_finite_standard_numbers(value: Any, path: str = "$") -> None:
+    """Reject numeric tokens that overflow Python float during publisher validation."""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise SnapshotLineageError(f"JSON number is outside finite publisher range at {path}")
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            _assert_finite_standard_numbers(child, f"{path}/{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _assert_finite_standard_numbers(child, f"{path}/{index}")
 
 
 def _parse_decimal_json(payload: bytes) -> Any:
@@ -657,6 +673,7 @@ def build_snapshot_projection(
     payload = read_verified_snapshot_payload(archive_root, identity)
     validate_schema = validate_schema or publisher.load_schema_validator(publisher.DEFAULT_SCHEMA_PATH)
     standard_packet = publisher._decode_json(payload, f"snapshot {identity.snapshot_id}")
+    _assert_finite_standard_numbers(standard_packet)
     publisher.validate_published_snapshot_contract(
         standard_packet, validate_schema, expected_environment="LIVE"
     )
@@ -752,13 +769,25 @@ def write_snapshot_projection(
     ):
         raise SnapshotLineageError("projection parent object ID does not match snapshot ID/hash")
     if (
-        parent.snapshot_sha256 != parent.snapshot_sha256.lower()
+        not isinstance(parent.snapshot_id, str)
+        or SNAPSHOT_ID_RE.fullmatch(parent.snapshot_id) is None
+        or not isinstance(parent.snapshot_sha256, str)
+        or parent.snapshot_sha256 != parent.snapshot_sha256.lower()
         or SHA256_RE.fullmatch(parent.snapshot_sha256) is None
         or parent.archive_path != expected_snapshot_archive_path(parent.snapshot_sha256)
+        or not isinstance(parent.original_size, int)
+        or isinstance(parent.original_size, bool)
+        or not 0 < parent.original_size <= MAX_SNAPSHOT_BYTES
         or parent.account_mode != EXPECTED_ACCOUNT_MODE
         or parent.server != EXPECTED_SERVER
         or parent.symbol != EXPECTED_SYMBOL
         or parent.schema_version != EXPECTED_SCHEMA_VERSION
+        or not isinstance(parent.captured_at_server, str)
+        or not isinstance(parent.decision_scope_kind, str)
+        or parent.data_quality_status not in {"valid", "degraded", "invalid", "unknown"}
+        or not isinstance(parent.catalogue_published_utc, str)
+        or not isinstance(parent.contract_fingerprint, str)
+        or re.fullmatch(r"[0-9A-Fa-f]{64}", parent.contract_fingerprint) is None
     ):
         raise SnapshotLineageError("projection parent metadata differs from exact LIVE snapshot contract")
     if len(projection.children) != parent.child_count:
