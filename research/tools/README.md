@@ -676,7 +676,7 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
 Pinned-host operator validation passed on 2026-11-19: the focused module passed **6/6 in 0.848 seconds** and the complete warning-visible research suite passed **405/405 in 23.275 seconds**. Both runs used `-B -W always::ResourceWarning` and emitted no ResourceWarning. The printed malformed-UTF-8 `ERROR run=...broken-live-run` diagnostic is expected negative-path output from the dry-run failure test; the suite completed `OK`. This is synthetic software regression evidence, not CI. It does not prove HFM LIVE ingestion, normalized production-store operation, a production worker, report availability or throughput.
 
 
-### Next source-family slice: quote snapshots (design locked; implementation pending)
+### Quote-snapshot design decision (2026-11-19)
 
 The next adapter targets only the v1.06 `quote_snapshots.csv` family (20 exact ordered columns; namespace `hfm-mt5-quote-snapshots-v1`). Each source row must identify `XAUUSD`. The CSV does not repeat `run_id`; the verified source key and catalogue run record must still establish LIVE / HFMarketsKE-Live2 identity. Do not change the current tick, poll or event in-row run-id requirements.
 
@@ -684,7 +684,7 @@ Occurrence identity remains source-path epoch plus logical CSV data-record ordin
 
 Clock samples are not part of this next slice. Their rows contain neither symbol nor run_id, so they cannot safely inherit XAUUSD scope until ordered manifest history verifies the run's exact `configured_symbols`. Implement/validate that manifest dependency before registering the clock family.
 
-After implementation, run the focused quote-adapter tests, dispatcher tests and the complete warning-visible research suite from the pinned venv. Passing synthetic tests only accepts software behavior; it does not prove live ingestion or authorize a production database/worker/report/SLO.
+The implementation and pinned-host verification gate are recorded in the following subsection. Passing synthetic tests only accepts software behavior; it does not prove live ingestion or authorize a production database/worker/report/SLO.
 
 
 ### Quote-snapshot implementation staged; pinned-host validation pending

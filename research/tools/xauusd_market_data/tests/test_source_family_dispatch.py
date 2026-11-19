@@ -330,7 +330,7 @@ class SourceFamilyDispatchTests(unittest.TestCase):
             2,
         )
 
-    def test_resolver_maps_only_the_three_exact_registered_writers(self) -> None:
+    def test_resolver_maps_only_the_four_exact_registered_writers(self) -> None:
         self.assertIs(
             resolve_source_fact_writer(TICK_SOURCE_NAMESPACE),
             tick_archive_writer.write_tick_archive_facts,
