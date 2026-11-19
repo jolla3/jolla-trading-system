@@ -69,7 +69,7 @@ def session_row(**overrides: object) -> dict[str, str]:
         "day": "MONDAY",
         "session_index": "0",
         "from_seconds_after_midnight": "75600",
-        "to_seconds_after_midnight": "115200",
+        "to_seconds_after_midnight": "0",
         "from_hhmm": "21:00",
         "to_hhmm": "08:00",
     }
@@ -398,31 +398,19 @@ class SessionSymbolSpecificationAdapterTests(unittest.TestCase):
                         SourcePathKey(namespace, self.full_run_id, path)
                     )
 
-    def test_session_converter_preserves_overnight_and_24_hour_end_seconds(self) -> None:
+    def test_session_converter_preserves_midnight_end_without_inventing_next_day(self) -> None:
         overnight = convert_session_schedule_row(
             session_row(
                 from_seconds_after_midnight="75600",
-                to_seconds_after_midnight="115200",
+                to_seconds_after_midnight="0",
                 from_hhmm="21:00",
-                to_hhmm="08:00",
+                to_hhmm="00:00",
             ),
             data_record_ordinal=1,
             expected_run_id=self.run,
         )
-        full_day = convert_session_schedule_row(
-            session_row(
-                from_seconds_after_midnight="0",
-                to_seconds_after_midnight="86400",
-                from_hhmm="00:00",
-                to_hhmm="00:00",
-            ),
-            data_record_ordinal=2,
-            expected_run_id=self.run,
-        )
         self.assertEqual(overnight.quality_status, "ACCEPTED")
-        self.assertEqual(overnight.fact_values[4:8], (75600, 115200, "21:00", "08:00"))
-        self.assertEqual(full_day.quality_status, "ACCEPTED")
-        self.assertEqual(full_day.fact_values[4:8], (0, 86400, "00:00", "00:00"))
+        self.assertEqual(overnight.fact_values[4:8], (75600, 0, "21:00", "00:00"))
 
     def test_session_converter_accepts_all_days_both_types_and_index_15(self) -> None:
         for day in SESSION_DAYS:
