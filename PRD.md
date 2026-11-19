@@ -2987,3 +2987,35 @@ This is operator-run host evidence, not CI. It validates the focused adapter con
 
 The next implementation gate is source-family dispatch through the existing source-admission transaction. Before implementation, update and challenge the PRD/architecture plan; preserve the legacy tick writer, keep one transaction owner, and keep the two auxiliary families explicitly allow-listed. Do not include quote/clock/bar/session/spec/manifest or JSON snapshot families in that dispatcher until their separate contracts and tests are designed.
 
+## 17.55 Source-family writer dispatch: design review and plan challenge (2026-11-19)
+
+**Status: design frozen for implementation; no dispatcher code or production worker is included yet.** The poll-metrics and collector-events adapters have passed their synthetic host regression gate (§17.54). This slice connects their existing callbacks to the already-transactional source-admission seam. It does not start LIVE ingestion.
+
+### Narrow implementation contract
+
+Add `source_family_dispatch.py` as a deliberately small callback selector:
+
+1. Resolve `FactWriter` from the exact `SourcePathKey.source_namespace`, never from filename suffix, row payload, symbol text or a guessed family.
+2. Keep exactly three supported writer routes: the existing `hfm-mt5-ticks-v1` route to `write_tick_archive_facts`; `hfm-mt5-poll-metrics-v1` to `write_tick_poll_metrics_archive_facts`; and `hfm-mt5-collector-events-v1` to `write_collector_events_archive_facts`.
+3. Export one callback with the existing `FactWriter(db, context) -> FactWriteResult` signature so callers can pass it unchanged to `source_admission.apply_snapshot()` and `reconcile_quarantine()`.
+4. Expose one idempotent schema initializer that calls `initialize_state(db)` first, then the existing tick, poll-metrics and collector-events fact-schema initializers. Do not make a production database or open a connection inside this module.
+5. An unknown or missing namespace raises a specific error. There is no tick fallback, permissive suffix match, dynamic plugin loading or implicit schema creation during a write.
+
+### Plan challenge
+
+**What breaks:** routing by filename instead of the namespace already validated by `catalogue_snapshot`; mapping an events source to the poll converter/table; using a generic converter with the wrong column order; treating an auxiliary path as ticks; advancing the checkpoint before the callback result is validated; or catching a writer error and returning a fake successful result. Every route must return its real `FactWriteResult` to `apply_snapshot`, which remains responsible for identity/count/range validation and atomic commit/rollback.
+
+**What is overkill:** a plugin registry, entry-point discovery, dependency injection framework, class hierarchy, event bus, separate database transaction, second checkpoint manager, or a new abstraction around the already-compatible `FactWriter` callback. The three-way explicit mapping is enough.
+
+**What is missing / still not authorized:** there is no serialized consumer that combines `build_path_snapshot()`, checkpoint lookup and `apply_snapshot()` into a production worker. The raw `ingest.py` is still archive/catalogue ingestion and must not be modified to pretend it is the normalized loader. The dispatcher is a tested callback building block, not proof that any file is being loaded. A future worker needs its own design, writer-lock lifecycle, recovery, dry-run/observability and LIVE operator gate.
+
+### Required tests before accepting dispatch
+
+- The resolver returns the exact existing tick writer and the correct dedicated writer for each auxiliary namespace.
+- Unknown namespaces fail closed and never route to the tick writer.
+- Schema initialization creates the three fact/quality families after admission state and is safe to call twice.
+- Each auxiliary family completes a real `apply_snapshot()` baseline and append using the dispatcher callback; assert facts, ordinal quality rows, accepted checkpoint and no duplicate prefix insertion.
+- A malformed archive/writer exception rolls back the new epoch, control row, admission event, checkpoint, quality rows and facts together.
+- Existing tick-writer, source-admission, catalogue-snapshot and complete research suites remain green.
+
+No quote, clock, completed/forming bar, session, symbol specification, manifest or JSON snapshot family is added to this dispatcher. No active collector, MT5 terminal, Common Files, raw archive, production research database, formulas or market-analysis outputs are changed by this design.
