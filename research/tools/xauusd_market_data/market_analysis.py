@@ -68,7 +68,7 @@ class VerifiedInterval:
 
     start_msc: int
     end_msc: int
-    run_id: str = "synthetic-run"
+    run_id: str
 
     def __post_init__(self) -> None:
         if (
@@ -92,9 +92,9 @@ class TickObservation:
     ask: Decimal
     last: Decimal
     flags: int
+    run_id: str
     quality_status: str = "ACCEPTED"
-    occurrence_id: str = ""
-    run_id: str = "synthetic-run"
+    occurrence_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
         if isinstance(self.tick_sequence, bool) or not isinstance(self.tick_sequence, int) or self.tick_sequence <= 0:
@@ -145,12 +145,12 @@ class BarObservation:
     low: Decimal
     close: Decimal
     tick_volume: int
-    real_volume: int = 0
-    spread_points: int = 0
+    real_volume: int
+    spread_points: int
+    run_id: str
     is_completed: bool = True
     quality_status: str = "ACCEPTED"
-    occurrence_id: str = ""
-    run_id: str = "synthetic-run"
+    occurrence_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
         if not isinstance(self.timeframe, str) or not self.timeframe.strip():
@@ -206,8 +206,8 @@ class ClockObservation:
     gmt_time: datetime
     local_time: datetime
     clock_quality: str
-    quality_status: str = "ACCEPTED"
-    run_id: str = "synthetic-run"
+    run_id: str
+    quality_status: str = "ACCEPTED" = "synthetic-run"
 
     def __post_init__(self) -> None:
         if isinstance(self.poll_sequence, bool) or not isinstance(self.poll_sequence, int) or self.poll_sequence <= 0:
@@ -258,6 +258,7 @@ class SpreadDistributionResult:
     valid_quote_count: int
     non_quote_update_count: int
     invalid_quote_count: int
+    outside_verified_intervals_count: int
     degraded_tick_count: int
     rejected_tick_count: int
     min_price_units: Decimal | None
@@ -311,6 +312,8 @@ class SessionSlice:
     ticks_per_second: Decimal | None
     median_spread_price_units: Decimal | None
     p95_spread_price_units: Decimal | None
+    median_spread_points: Decimal | None
+    p95_spread_points: Decimal | None
     valid_spread_count: int
 
 
@@ -328,6 +331,7 @@ class BarIntegrityResult:
     degraded_observation_count: int
     rejected_observation_count: int
     invalid_ohlc_count: int
+    unusable_expected_slots: tuple[ExpectedBarSlot, ...]
     out_of_order_count: int
     out_of_order_occurrences: tuple[str, ...]
     duplicate_sightings: int
@@ -586,6 +590,7 @@ def analyze_tick_frequency(
 def analyze_spread_distribution(
     ticks: Iterable[TickObservation],
     *,
+    verified_intervals: Iterable[VerifiedInterval],
     tick_size: Decimal,
     source_set_fingerprint: str,
 ) -> SpreadDistributionResult:
@@ -597,15 +602,20 @@ def analyze_spread_distribution(
     if not isinstance(tick_size, Decimal) or not tick_size.is_finite() or tick_size <= 0:
         raise AnalysisInputError("tick_size must be a positive finite Decimal")
     rows = _validate_ticks(ticks)
-    run_id = _single_run_id(rows)
+    intervals = _merge_intervals(verified_intervals)
+    run_id = _single_run_id(rows, intervals)
+    starts = _interval_starts(intervals)
     values: list[Decimal] = []
-    non_quote = invalid = degraded = rejected = 0
+    non_quote = invalid = outside_coverage = degraded = rejected = 0
     for tick in rows:
         if tick.quality_status == "DEGRADED":
             degraded += 1
             continue
         if tick.quality_status == "REJECTED":
             rejected += 1
+            continue
+        if _interval_index(tick.time_msc_server, intervals, starts) is None:
+            outside_coverage += 1
             continue
         if not _is_quote_update(tick):
             non_quote += 1
@@ -631,6 +641,7 @@ def analyze_spread_distribution(
         valid_quote_count=len(values),
         non_quote_update_count=non_quote,
         invalid_quote_count=invalid,
+        outside_verified_intervals_count=outside_coverage,
         degraded_tick_count=degraded,
         rejected_tick_count=rejected,
         min_price_units=stats[0],
@@ -870,6 +881,12 @@ def analyze_sessions(
                 ticks_per_second=rate,
                 median_spread_price_units=spread_stats[3],
                 p95_spread_price_units=spread_stats[5],
+                median_spread_points=(
+                    spread_stats[3] / tick_size if spread_stats[3] is not None else None
+                ),
+                p95_spread_points=(
+                    spread_stats[5] / tick_size if spread_stats[5] is not None else None
+                ),
                 valid_spread_count=len(spreads),
             )
         )
@@ -922,6 +939,7 @@ def analyze_bar_integrity(
     if len(expected_keys) != len(set(expected_keys)):
         raise AnalysisInputError("expected bar slots contain duplicate keys")
     groups: dict[tuple[str, int], list[BarObservation]] = {}
+    observed_completed_keys: set[tuple[str, int]] = set()
     forming = degraded = rejected = invalid = 0
     invalid_refs: list[str] = []
     out_of_order_refs: list[str] = []
@@ -936,6 +954,7 @@ def analyze_bar_integrity(
         if not bar.is_completed:
             forming += 1
             continue
+        observed_completed_keys.add((bar.timeframe, bar.open_time_msc))
         if bar.quality_status == "DEGRADED":
             degraded += 1
             continue
@@ -974,7 +993,12 @@ def analyze_bar_integrity(
 
     missing = tuple(
         slot for slot in expected
-        if (slot.timeframe, slot.open_time_msc) not in groups
+        if (slot.timeframe, slot.open_time_msc) not in observed_completed_keys
+    )
+    unusable = tuple(
+        slot for slot in expected
+        if (slot.timeframe, slot.open_time_msc) in observed_completed_keys
+        and (slot.timeframe, slot.open_time_msc) not in groups
     )
     degraded_count, rejected_count = _quality_status_counts(rows)
     return BarIntegrityResult(
@@ -993,6 +1017,7 @@ def analyze_bar_integrity(
         degraded_observation_count=degraded,
         rejected_observation_count=rejected,
         invalid_ohlc_count=invalid,
+        unusable_expected_slots=unusable,
         out_of_order_count=len(out_of_order_refs),
         out_of_order_occurrences=tuple(out_of_order_refs),
         duplicate_sightings=duplicate_sightings,
