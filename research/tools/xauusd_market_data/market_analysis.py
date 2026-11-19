@@ -259,6 +259,7 @@ class SpreadDistributionResult:
     non_quote_update_count: int
     invalid_quote_count: int
     degraded_tick_count: int
+    rejected_tick_count: int
     min_price_units: Decimal | None
     max_price_units: Decimal | None
     mean_price_units: Decimal | None
@@ -592,10 +593,13 @@ def analyze_spread_distribution(
     rows = _validate_ticks(ticks)
     run_id = _single_run_id(rows)
     values: list[Decimal] = []
-    non_quote = invalid = degraded = 0
+    non_quote = invalid = degraded = rejected = 0
     for tick in rows:
-        if tick.quality_status != "ACCEPTED":
+        if tick.quality_status == "DEGRADED":
             degraded += 1
+            continue
+        if tick.quality_status == "REJECTED":
+            rejected += 1
             continue
         if not _is_quote_update(tick):
             non_quote += 1
@@ -622,6 +626,7 @@ def analyze_spread_distribution(
         non_quote_update_count=non_quote,
         invalid_quote_count=invalid,
         degraded_tick_count=degraded,
+        rejected_tick_count=rejected,
         min_price_units=stats[0],
         max_price_units=stats[1],
         mean_price_units=stats[2],
