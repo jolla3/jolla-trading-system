@@ -1,4 +1,4 @@
-"""Occurrence-preserving typed storage for v1.06 weekly session schedules."""
+"""Occurrence-preserving typed storage for v1.06 broker weekly session schedules."""
 
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def convert_session_schedule_row(
     data_record_ordinal: int,
     expected_run_id: str,
 ) -> CollectorRowConversion:
-    """Convert one broker weekly-schedule row without discarding overnight days."""
+    """Convert one broker weekly-schedule row without changing source time values."""
     if (
         not isinstance(data_record_ordinal, int)
         or isinstance(data_record_ordinal, bool)
@@ -141,9 +141,9 @@ def convert_session_schedule_row(
         return _rejected("INVALID_FROM_HHMM")
     if _HHMM.fullmatch(to_hhmm) is None:
         return _rejected("INVALID_TO_HHMM")
-    # The collector's TimeToString(TIME_MINUTES) drops seconds and any day
-    # component. Compare only the rendered minute-of-day; retain the original
-    # full seconds values for overnight/24-hour interval interpretation.
+    # The collector's TimeToString(TIME_MINUTES) emits the display hour/minute.
+    # Match that representation but keep each raw integer unchanged. Any
+    # cross-midnight interpretation belongs to a later explicit schedule rule.
     if from_hhmm != _display_hhmm(from_seconds):
         return _rejected("FROM_HHMM_DOES_NOT_MATCH_SECONDS")
     if to_hhmm != _display_hhmm(to_seconds):
