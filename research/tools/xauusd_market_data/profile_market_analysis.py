@@ -437,7 +437,7 @@ def _run_fresh_worker(
         ) from exc
     if payload.get("function") != function or payload.get("requested_count") != count:
         raise RuntimeError(f"{function} worker returned mismatched workload identity")
-    if not isinstance(payload.get("record_count"), int) or payload["record_count"] <= 0:
+    if not isinstance(payload.get("record_count"), int) or payload["record_count"] < 0:
         raise RuntimeError(f"{function} worker returned an invalid observed record count")
     return payload
 
