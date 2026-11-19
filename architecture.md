@@ -3165,3 +3165,54 @@ After typed source adapters and an admitted HFM LIVE quote sample exist, impleme
 A robust clock-drift slope (e.g. Theil-Sen over server-minus-GMT against elapsed GMT time) is also a future candidate because endpoint drift is outlier-sensitive. It needs adequate sample density and a declared outlier policy before implementation.
 
 No formula improvement is approved by changing v1 in place. Build new formula versions only after actual HFM LIVE data admission, source-quality review, sensitivity testing and independent regression fixtures.
+
+
+### 16.8.50 Poll-metrics and collector-event adapter architecture (2026-11-19)
+
+#### Boundary and source identity
+
+The first second-family ingestion work is deliberately limited to two v1.06 append-only collector CSV paths: tick_poll_metrics.csv (25 exact ordered columns) and events.csv (15 exact ordered columns). They are operational side channels to the tick archive. They may qualify the interpretation of tick coverage and collector health, but they never create ticks, repair tick gaps or advance a tick cursor.
+
+Each family receives a distinct source namespace and exact path allow-list. Both remain bound to LIVE / HFMarketsKE-Live2 / XAUUSD run identity. The path contract allows only the expected file name, optionally below the run root. The run_id cell must equal the catalogue run suffix for every complete row. Poll metrics additionally require symbol=XAUUSD. Event symbol is payload, not source identity: the collector may write an empty symbol or keys such as XAUUSD_M1, so the event adapter validates run_id but preserves symbol verbatim.
+
+The source object, hash, observed logical row count, completed logical row count, ordered header fingerprint and append history remain the catalogue's authority. The canonical CSV parser assigns logical data_record_ordinal. The stable occurrence identity is source_epoch_id + data_record_ordinal; source object ID and SHA-256 identify the exact revision that first contributed the occurrence. No poll number, batch number, event code, timestamp or domain-key uniqueness constraint may deduplicate rows.
+
+#### Family schemas
+
+tick_poll_metrics has typed source columns in collector order: run_id VARCHAR; poll_sequence BIGINT; symbol VARCHAR; batch_sequence BIGINT; requested_from_msc BIGINT; requested_count BIGINT; cursor_initialized_before BOOLEAN; cursor_msc_before BIGINT; cursor_occurrences_before BIGINT; call_started_server_time_calculated VARCHAR; call_finished_server_time_calculated VARCHAR; call_started_gmt_time VARCHAR; call_finished_gmt_time VARCHAR; started_monotonic_us BIGINT; finished_monotonic_us BIGINT; duration_us BIGINT; returned_count BIGINT; copy_error BIGINT; api_status VARCHAR; boundary_status VARCHAR; batch_capped BOOLEAN; cursor_msc_after BIGINT; cursor_occurrences_after BIGINT; rows_persisted BIGINT; outcome VARCHAR.
+
+collector_events has typed source columns in collector order: capture_server_time_calculated VARCHAR; last_quote_server_time VARCHAR; capture_gmt_time VARCHAR; capture_local_time VARCHAR; calculated_server_minus_gmt_seconds BIGINT; last_quote_lag_ms BIGINT; clock_quality VARCHAR; poll_sequence BIGINT; code VARCHAR; symbol VARCHAR; detail VARCHAR; run_id VARCHAR; batch_sequence BIGINT; interval_start_msc BIGINT; interval_end_msc BIGINT.
+
+Each family has a distinct occurrence-quality table with source_epoch_id, data_record_ordinal, source_object_id, source_sha256, quality_status and issue_codes_json, plus its own fact table keyed by the same occurrence identity. The existing tick_occurrence_quality and tick_facts are not renamed or migrated. Fact tables carry only ACCEPTED and DEGRADED observations; REJECTED complete records remain in the quality ledger and raw archive, without a fact row.
+
+#### Conversion and quality invariants
+
+CSV structure and source identity are separate from field semantics. Exact header order, UTF-8-SIG decoding, strict quoting, logical ordinals, no blank/surplus rows and exact source run identity are source-integrity gates. An incomplete final append tail may be deferred only when it is terminal and the raw source has no line terminator. A complete row with invalid typed values can be REJECTED only after its ordinal and source identity are unambiguous. Malformed quoting, encoding, identity, header, gzip CRC/EOF, unsafe path or invalid history quarantines the source path.
+
+Poll conversion uses exact lowercase booleans, base-10 integer tokens within the storage range, non-negative counters, requested_count > 0, returned_count in {-1, 0..requested_count}, non-negative copy_error and rows_persisted <= max(returned_count, 0). It requires finished_monotonic_us >= started_monotonic_us and duration_us equal to their difference. The collector's API status/count/error combinations are checked; contradictory combinations are REJECTED. Coherent API errors, partial errors, batch caps, unverified boundaries, persistence pauses and unknown status labels are DEGRADED. Values are never repaired to fit the expected combination.
+
+Event conversion keeps signed offsets and the four timestamp bases as source text. It validates timestamp syntax without assigning a timezone. Poll, batch and interval counters are non-negative. A non-empty code is required. Event symbol and detail may be empty; event codes remain open-ended for forward compatibility. An unknown clock_quality token is DEGRADED, not silently renamed. Both adapters serialize issue codes deterministically.
+
+#### Shared writer seam, not a general framework
+
+Generalize the existing verified archive descriptor and catalogue snapshot parser so a caller can supply one of the three explicit source-family contracts: tick, poll metrics or collector events. The tick contract remains the default and keeps its existing function and schema behavior. Snapshot verification validates the exact family header and the family-specific source identity fields, while reusing the same immutable-object/history checks.
+
+A narrowly scoped bounded CSV-family writer may share the streaming mechanics for these two new families: safe no-follow open, before/after file identity checks, one gzip decompression stream, full SHA-256/size/CRC/EOF verification, accepted raw-byte prefix digest, logical CSV parser, one-row converter, sequential quality/fact Appenders, no more than 4,096 pending rows and in-transaction range/provenance verification. It must not be presented as a plug-in system for future families. Its accepted contract set is explicitly poll metrics and collector events.
+
+The writer receives the existing FactWriteContext and returns FactWriteResult. It neither commits nor changes source_path_checkpoints. Fact ledger, family fact table, admission event and checkpoint are committed or rolled back together by source_admission. Persisted verification checks exact ordinal range, source object/hash, quality counts, fact count and absence of rejected-row facts before success is returned.
+
+#### Challenge and failure handling
+
+- Do not use poll_sequence as a primary key: the collector polls multiple configured symbols and rows can be repeated after retries or source revisions.
+- Do not use event code, timestamp or interval range as event identity: identical events at separate ordinals remain separate evidence.
+- Do not assume event.symbol is exactly XAUUSD; timeframe-specific collector keys are payload labels.
+- Do not infer UTC from calculated-server, last-quote, GMT or local text. Keep each time basis distinct.
+- Do not interpret returned_count=0 as market inactivity or tick frequency zero without verified tick coverage; it is only a CopyTicks poll outcome.
+- Do not convert an API error or cursor-unverified poll into successful tick continuity.
+- Do not collapse all non-OK statuses into a rejected source row. Coherent failure outcomes are operationally valuable degraded evidence.
+- Do not turn malformed source structure into a degraded fact. Structural ambiguity blocks/quarantines the path.
+- Do not share one writer transaction across independent family paths or allow multiple Appenders to remain open at once.
+
+Tests must cover both schemas and every API outcome shape observed in collector v1.06, duplicate domain values with distinct ordinals, exact identity mismatch, malformed rows, UTF-8/quoting/gzip failures, unterminated terminal tails, no-op and append revisions, raw prefix mismatch, bounded batch flush, persisted-range verification and rollback. A synthetic test pass remains software validation only; it does not prove HFM LIVE source ingestion or production operation.
+
+This step does not modify the collector/exporter, raw SQLite ingestor, active terminal/Common Files, tick formula definitions or market-analysis outputs. It does not wire a production polling worker or authorize a LIVE report.
