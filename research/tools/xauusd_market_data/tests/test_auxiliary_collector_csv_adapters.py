@@ -356,6 +356,114 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
         self.assertIn("API_ERROR", failed.issue_codes)
         self.assertEqual(failed.fact_values[16], -1)
 
+    def test_poll_converter_covers_positive_batches_and_pause_outcomes(self) -> None:
+        cases = (
+            (
+                "initial-window",
+                poll_row(
+                    poll_sequence="3",
+                    batch_sequence="1",
+                    started_monotonic_us="130",
+                    finished_monotonic_us="150",
+                    duration_us="20",
+                    returned_count="120",
+                    api_status="OK",
+                    boundary_status="INITIAL_WINDOW",
+                    cursor_msc_after="1794909600123",
+                    cursor_occurrences_after="2",
+                    rows_persisted="120",
+                    outcome="OK",
+                ),
+                "ACCEPTED",
+            ),
+            (
+                "partial-api-error",
+                poll_row(
+                    poll_sequence="4",
+                    batch_sequence="2",
+                    cursor_initialized_before="true",
+                    cursor_msc_before="1794909600000",
+                    cursor_occurrences_before="1",
+                    started_monotonic_us="160",
+                    finished_monotonic_us="170",
+                    duration_us="10",
+                    returned_count="100",
+                    copy_error="4401",
+                    api_status="PARTIAL_ERROR",
+                    boundary_status="VERIFIED",
+                    cursor_msc_after="1794909600000",
+                    cursor_occurrences_after="1",
+                    rows_persisted="80",
+                    outcome="PARTIAL_API_ERROR_PAUSED",
+                ),
+                "DEGRADED",
+            ),
+            (
+                "unverified-boundary",
+                poll_row(
+                    poll_sequence="5",
+                    batch_sequence="3",
+                    cursor_initialized_before="true",
+                    cursor_msc_before="1794909600000",
+                    cursor_occurrences_before="1",
+                    started_monotonic_us="180",
+                    finished_monotonic_us="190",
+                    duration_us="10",
+                    returned_count="100",
+                    api_status="OK",
+                    boundary_status="UNVERIFIED",
+                    cursor_msc_after="1794909600000",
+                    cursor_occurrences_after="1",
+                    rows_persisted="100",
+                    outcome="UNVERIFIED_PAUSED",
+                ),
+                "DEGRADED",
+            ),
+            (
+                "persistence-failure",
+                poll_row(
+                    poll_sequence="6",
+                    batch_sequence="4",
+                    started_monotonic_us="200",
+                    finished_monotonic_us="210",
+                    duration_us="10",
+                    returned_count="100",
+                    api_status="OK",
+                    boundary_status="INITIAL_WINDOW",
+                    outcome="PERSISTENCE_FAILED",
+                ),
+                "DEGRADED",
+            ),
+            (
+                "capped-continue",
+                poll_row(
+                    poll_sequence="7",
+                    batch_sequence="5",
+                    started_monotonic_us="220",
+                    finished_monotonic_us="230",
+                    duration_us="10",
+                    returned_count="20000",
+                    api_status="OK",
+                    boundary_status="INITIAL_WINDOW",
+                    batch_capped="true",
+                    cursor_msc_after="1794909600123",
+                    cursor_occurrences_after="2",
+                    rows_persisted="20000",
+                    outcome="CAP_CONTINUE",
+                ),
+                "DEGRADED",
+            ),
+        )
+        for name, row, expected_quality in cases:
+            with self.subTest(name=name):
+                result = convert_tick_poll_metric_row(
+                    row,
+                    data_record_ordinal=1,
+                    expected_run_id=SOURCE_RUN_ID,
+                )
+                self.assertEqual(result.quality_status, expected_quality)
+                self.assertIsNotNone(result.fact_values)
+
     def test_poll_converter_rejects_contradictory_or_malformed_complete_rows(self) -> None:
         bad_duration = convert_tick_poll_metric_row(
             poll_row(duration_us="11"),
