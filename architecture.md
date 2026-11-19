@@ -3263,7 +3263,7 @@ The verifier-mock fix at `e8de9ff11ec2e5694bbeef97d0cd5495ae6f4e2f` forwards the
 
 Acceptance is limited to synthetic software regression for poll metrics and collector events, plus compatibility with the current research test suite. It is not evidence of a production worker, actual HFM LIVE source ingestion, collector completeness/cadence, normalized DuckDB operation, a LIVE analysis report or a performance SLO. The active collector/exporter, MT5 terminal, Common Files, raw archive and production database were not touched.
 
-The subsequent bounded slice is the callback dispatcher described in §16.8.53. It is now implemented with its own pending host validation. The mapping remains limited to the existing tick writer and the two validated auxiliary families; it does not own transactions or checkpoints. Remaining collector families and JSON snapshots require separate contracts and acceptance.
+The subsequent bounded slice is the callback dispatcher described in §16.8.53. It is implemented and has passed its pinned-host software validation. The mapping remains limited to the existing tick writer and the two validated auxiliary families; it does not own transactions or checkpoints. Remaining collector families and JSON snapshots require separate contracts and acceptance.
 
 ### 16.8.53 Source-family writer dispatch: design review and challenge (2026-11-19)
 
