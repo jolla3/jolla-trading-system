@@ -3267,7 +3267,7 @@ The subsequent bounded slice is the callback dispatcher described in §16.8.53. 
 
 ### 16.8.53 Source-family writer dispatch: design review and challenge (2026-11-19)
 
-**Status: implementation committed; pinned-host validation pending.** The callback selector and six integration tests are committed in `source_family_dispatch.py` and `tests/test_source_family_dispatch.py`. This is not a production ingestion worker.
+**Status: implementation and pinned-host validation PASS.** The callback selector and six integration tests are committed in `source_family_dispatch.py` and `tests/test_source_family_dispatch.py`. This is not a production ingestion worker.
 
 #### Contract and routing
 
@@ -3298,6 +3298,6 @@ The tick route must retain the exact existing writer function and public behavio
 
 The code now implements the exact three-route resolver, `FactWriter` callback and ordered idempotent schema initializer. Six tests cover exact route identity, unsupported namespaces, repeated initialization, poll/events baseline+append through actual `apply_snapshot`, checkpoint/ordinal persistence, and a gzip CRC failure after a 4,096-row flush proving full transaction rollback.
 
-Run the focused `test_source_family_dispatch.py` module, then the complete warning-visible `test_*.py` suite in the pinned research venv. Both are pending host execution; do not mark dispatch accepted before they pass without ResourceWarnings.
+Pinned-host operator validation passed on 2026-11-19: `test_source_family_dispatch.py` passed **6/6 in 0.848 seconds** and the complete warning-visible `test_*.py` suite passed **405/405 in 23.275 seconds**. Both used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The malformed-UTF-8 `ERROR run=...broken-live-run` diagnostic is expected negative-path output from the dry-run test, and the suite completed `OK`. This is synthetic software regression acceptance only, not CI or evidence of HFM LIVE ingestion.
 
 This accepts only family callback dispatch. It does not authorize a normalized production database, worker, HFM LIVE run, descriptive report, throughput/freshness SLO or any other collector family. JSON snapshots remain a separate object-lineage adapter.
