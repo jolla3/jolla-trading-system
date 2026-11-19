@@ -827,18 +827,27 @@ class ClockSamplesAdapterTests(unittest.TestCase):
                 ]
             )
 
+        # The pre-existing manifest baseline must remain. The failed clock
+        # baseline must not leave any additional admission or clock state.
         for table in (
             "source_path_epochs",
             "source_path_checkpoints",
             "source_path_control",
             "source_admission_events",
+        ):
+            self.assertEqual(
+                self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                1,
+                table,
+            )
+        for table in (
             CLOCK_QUALITY_TABLE,
             CLOCK_FACT_TABLE,
             CLOCK_MANIFEST_BINDING_TABLE,
         ):
             self.assertEqual(
                 self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
-                0 if table != "source_path_epochs" else 1,
+                0,
                 table,
             )
 
