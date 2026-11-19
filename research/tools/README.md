@@ -606,29 +606,14 @@ All seven functions completed three fresh-process repetitions at 1m; all 21 work
 
  
  
-### Volatility and bar-integrity allocation review — validation pending
- 
-Two narrow in-memory allocation reductions are present on the review branch (implementation `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`, tests `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`). Volatility no longer retains complete squared-return and absolute-return arrays; it accumulates their required statistics in the original order and Decimal context. It still retains input rows and per-verified-interval selected prices. Bar integrity consolidates completed-key presence and valid duplicate/conflict tracking into one state map; it retains the first valid bar payload, count and conflict flag for each completed key. Expected-slot duplicate checking no longer constructs an intermediate list.
- 
-Run the pinned-host checks after pulling the branch:
- 
-~~~bash
-export PYTHONDONTWRITEBYTECODE=1
-PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
- 
-"$PY" -B -W always::ResourceWarning -m unittest discover \
-  -s research/tools/xauusd_market_data/tests \
-  -p 'test_market_analysis.py' -v
- 
-"$PY" -B -W always::ResourceWarning -m unittest discover \
-  -s research/tools/xauusd_market_data/tests \
-  -p 'test_*.py' -q
- 
-"$PY" -B research/tools/xauusd_market_data/profile_market_analysis.py \
-  --counts 1000000 --repeats 3
-~~~
- 
-Compare each per-function result digest with the accepted §11.45 baseline. Require exact digest parity. Capture time, input RSS, peak RSS and peak increment. The prior 1m figures remain the accepted reference until this rerun passes. This does not make the API streaming, validate adapters or measure source parsing/archive/DuckDB throughput.
+### Volatility and bar-integrity allocation review — host acceptance PASS
+
+Pinned-host focused analysis tests: **24/24 passed**. Full research suite: **382/382 passed in 22.759 seconds** with `-B -W always::ResourceWarning`; no ResourceWarning appeared. The printed malformed-UTF-8 ERROR line is expected output from a negative-path dry-run test.
+
+All seven one-million-record synthetic functions completed three sequential fresh-process repetitions with exact per-function digest parity against the accepted previous baseline. New medians: tick frequency 0.917141 s, spread distribution 1.990663 s, quote gaps 2.609296 s, volatility 11.674689 s, sessions 2.300134 s, bar integrity 2.804172 s, clock consistency 6.330848 s. Volatility peak increment fell from 375,204 to 131,392 KiB (65.0%) with no meaningful runtime improvement. Bar-integrity peak increment fell from 372,968 to 215,080 KiB (42.3%), process peak fell from 1,320,540 to 1,162,604 KiB, and median runtime improved 19.8%. Exact full measurements and digests are recorded in architecture.md §16.8.47 and PRD.md §17.49.
+
+This accepts pure in-memory analysis behavior and the synthetic 1m optimization profile only. Inputs are still materialized. No bounded source-adapter, real archive parser/DuckDB throughput, production worker, LIVE report or SLO is accepted.
+
 
 ### Family-specific bounded source-adapter design — current decision (2026-11-19)
 
