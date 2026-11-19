@@ -808,3 +808,16 @@ The seven v1 metrics remain unchanged. Tick rate is accepted tick events per ver
 Realized volatility v1 is (r_i=ln(P_i/P_{i-1})), (RV=sum r_i^2), (sigma=sqrt{RV}). It is unannualized event-time volatility on eligible updates (midquote by default), not a fixed-horizon or annualized estimate. Preserve formula ID `realized-log-volatility-v1`. High-frequency quote noise means this estimate should be compared with a separately versioned fixed-grid midquote RV and, if warranted by data quality, a realized-kernel benchmark. Candidate grid sensitivity: 1 s, 5 s, 15 s and 60 s; stale-quote age must be an explicit parameter and gaps must break the return chain. See PRD.md §17.51.
 
 Clock v1's endpoint drift is only a descriptive estimate; a robust slope such as Theil-Sen is a future candidate, not a silent replacement. No formula or formula-version change is approved until an admitted HFM LIVE sample supports it. Literature: Andersen et al. (2001), DOI 10.1016/S0304-405X(01)00055-1; Barndorff-Nielsen et al. (2008), DOI 10.3982/ECTA6495.
+
+
+## 52. Poll-metrics and collector-event adapters (2026-11-19)
+
+**Next implementation slice:** ingest only the collector v1.06 append-only CSV families tick_poll_metrics.csv (25 exact ordered columns) and events.csv (15 exact ordered columns). They are operational evidence around the tick collector, not market ticks or signals.
+
+Admission is limited to LIVE / HFMarketsKE-Live2 / XAUUSD runs and two distinct family namespaces with exact filename/header contracts. Both require exact run_id. Poll metrics additionally require symbol=XAUUSD. Event symbol and detail are payload and may be empty; event symbol can contain timeframe labels. Timestamp text keeps its original server-calculated, last-quote, GMT or local basis. No UTC or timezone inference.
+
+Occurrence identity is (source_epoch_id, data_record_ordinal) plus source object/hash provenance. poll_sequence, batch_sequence, event code, time and interval are attributes, never dedupe keys. Each family gets its own typed fact table and quality ledger. Complete semantically invalid rows can be REJECTED occurrences; coherent API/continuity failures and unknown labels are DEGRADED. Structural/header/identity/encoding/gzip/history failures quarantine. A single unterminated final append tail is deferred, not promoted to a fact.
+
+Reuse the logical CSV parser, read-only catalogue and admission state machine. Generalize only the verified-source and family-header seams while preserving the tick writer API/behavior. Use one bounded stream, one conversion at a time, <=4,096 pending rows, sequential Appenders and persisted source/range verification inside the caller transaction. No event bus, plugin framework, mega-table, collector change or production worker.
+
+Tests must prove exact schema and source identity, all collector-v1.06 poll outcomes, duplicate domain values kept at separate ordinals, baseline/no-op/append and prefix checks, rejected/degraded policy, partial-tail handling, malformed-source quarantine, rollback and persisted-row verification. Passing synthetic tests will not constitute LIVE ingestion evidence.
