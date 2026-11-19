@@ -617,6 +617,9 @@ def has_verified_xauusd_manifest_scope(
         (MANIFEST_HISTORY_SOURCE_NAMESPACE, run_id),
     ).fetchall()
 
+    if len(rows) != 1:
+        return False
+
     candidates = []
     for (
         relative_path,
@@ -633,7 +636,14 @@ def has_verified_xauusd_manifest_scope(
         checkpoint_record_count,
     ) in rows:
         path = PurePosixPath(relative_path)
-        if path.name == "manifest.csv" and path.parent.name == source_run_id:
+        if path.parts == (
+            "JollaResearch",
+            "HFM",
+            EXPECTED_MODE,
+            EXPECTED_SERVER,
+            source_run_id,
+            "manifest.csv",
+        ):
             candidates.append(
                 (
                     epoch_id, state, quarantine_id, scope_status,
