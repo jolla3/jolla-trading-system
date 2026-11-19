@@ -603,3 +603,29 @@ The pre-run host check showed 7.6 GiB available and 1 MiB swap used. Proceed to 
 ### Completed seven-function one-million-record synthetic profile
 
 All seven functions completed three fresh-process repetitions at 1m; all 21 workers succeeded and each function's three result digests matched. Median times: tick frequency 0.905193 s, spread distribution 1.900715 s, quote gaps 2.484198 s, volatility 11.675421 s, sessions 2.098914 s, bar integrity 3.496088 s, clock consistency 6.964909 s. Maximum peak RSS: 654,412; 774,884; 790,744; 1,006,268; 707,492; 1,320,540; and 630,956 KiB, respectively. Maximum peak increments: 23,360; 143,820; 159,764; 375,204; 76,448; 372,968; and 236,388 KiB. Bar-integrity actual DTO rows were 998,002 against 1m expected slots due to injected anomaly cases. Peak RSS includes prepared DTO inputs. The maximum overall process peak was about 1.26 GiB; all functions were run sequentially. This accepts the pure in-memory API's synthetic 1m profile, not real-source parsing/ingestion, streaming, production integration or an SLO.
+
+ 
+ 
+### Volatility and bar-integrity allocation review — validation pending
+ 
+Two narrow in-memory allocation reductions are present on the review branch (implementation `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`, tests `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`). Volatility no longer retains complete squared-return and absolute-return arrays; it accumulates their required statistics in the original order and Decimal context. It still retains input rows and per-verified-interval selected prices. Bar integrity consolidates completed-key presence and valid duplicate/conflict tracking into one state map; it retains the first valid bar payload, count and conflict flag for each completed key. Expected-slot duplicate checking no longer constructs an intermediate list.
+ 
+Run the pinned-host checks after pulling the branch:
+ 
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+ 
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_market_analysis.py' -v
+ 
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -q
+ 
+"$PY" -B research/tools/xauusd_market_data/profile_market_analysis.py \
+  --counts 1000000 --repeats 3
+~~~
+ 
+Compare each per-function result digest with the accepted §11.45 baseline. Require exact digest parity. Capture time, input RSS, peak RSS and peak increment. The prior 1m figures remain the accepted reference until this rerun passes. This does not make the API streaming, validate adapters or measure source parsing/archive/DuckDB throughput.
