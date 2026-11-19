@@ -783,3 +783,23 @@ The next adapter slice is two separate run-local v1.06 files:
 - Use distinct typed fact/quality tables and dispatcher routes. Occurrence identity remains source-path epoch plus logical CSV ordinal. Do not deduplicate session slots or fingerprints, infer a UTC/Nairobi offset, infer live market activity from schedules, apply current specifications historically or use `symbols.csv` as a periodic quote feed.
 
 The full failure matrix and synthetic acceptance gates are in PRD §17.66 and architecture §16.8.65. This design does not authorize modifying the collector, admitting LIVE data, creating production `research.duckdb`, starting a production ingestion worker or accepting an SLO.
+
+### Sessions and symbol-specification adapter verification commands
+
+After pulling the adapter implementation, run the focused session/specification tests, then the ten-family dispatcher test, then the complete warning-visible research suite. Output remains in the terminal; no persistent test log is created:
+
+~~~bash
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+TESTS="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116/research/tools/xauusd_market_data/tests"
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_session_symbol_specification_adapters.py' -v
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_source_family_dispatch.py' -v
+
+PYTHONDONTWRITEBYTECODE=1 "$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_*.py' -q
+~~~
+
+The focused module covers MQL header parity, direct run/path binding, XAUUSD-only rows, all seven schedule weekdays and both session types, midnight-end preservation, symbol-specification Decimal/enum/fingerprint/nullability behavior, source-occurrence append/no-op, and CRC rollback after an Appender flush. These are synthetic software tests, not LIVE ingestion evidence. Do not mark the session/specification milestone accepted unless all three gates pass with exit code 0.
