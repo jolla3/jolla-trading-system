@@ -275,6 +275,7 @@ class QuoteGapTests(unittest.TestCase):
             tick(4, 400, "100", "99", flags=analysis.TICK_FLAG_BID),
             tick(5, 500, flags=analysis.TICK_FLAG_ASK, quality="DEGRADED"),
             tick(6, 600, flags=analysis.TICK_FLAG_BID, quality="REJECTED"),
+            tick(7, 1500, flags=analysis.TICK_FLAG_BID),
         ]
         result = analysis.analyze_quote_gaps(
             rows,
@@ -285,6 +286,7 @@ class QuoteGapTests(unittest.TestCase):
         self.assertEqual(result.min_gap_ms, 200)
         self.assertEqual(result.non_quote_update_count, 1)
         self.assertEqual(result.invalid_quote_count, 1)
+        self.assertEqual(result.outside_verified_intervals_count, 1)
         self.assertEqual(result.degraded_tick_count, 1)
         self.assertEqual(result.rejected_tick_count, 1)
         self.assertEqual(result.metadata.degraded_count, 1)
