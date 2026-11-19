@@ -235,6 +235,8 @@ class MetricMetadata:
     input_count: int
     eligible_count: int
     excluded_count: int
+    degraded_count: int
+    rejected_count: int
 
 
 @dataclass(frozen=True)
@@ -369,6 +371,17 @@ def _single_run_id(*groups: Iterable[object]) -> str:
     return next(iter(run_ids), "EMPTY_INPUT")
 
 
+def _quality_status_counts(observations: Iterable[object]) -> tuple[int, int]:
+    degraded = rejected = 0
+    for observation in observations:
+        status = getattr(observation, "quality_status", None)
+        if status == "DEGRADED":
+            degraded += 1
+        elif status == "REJECTED":
+            rejected += 1
+    return degraded, rejected
+
+
 def _metadata(
     formula: str,
     fingerprint: str,
@@ -376,9 +389,13 @@ def _metadata(
     time_basis: str,
     input_count: int,
     eligible_count: int,
+    degraded_count: int = 0,
+    rejected_count: int = 0,
 ) -> MetricMetadata:
     if input_count < eligible_count:
         raise AnalysisInputError("eligible sample count cannot exceed input count")
+    if degraded_count < 0 or rejected_count < 0 or degraded_count + rejected_count > input_count:
+        raise AnalysisInputError("quality-state counts exceed the input sample count")
     return MetricMetadata(
         formula_version=formula,
         source_set_fingerprint=_validate_fingerprint(fingerprint),
@@ -387,6 +404,8 @@ def _metadata(
         input_count=input_count,
         eligible_count=eligible_count,
         excluded_count=input_count - eligible_count,
+        degraded_count=degraded_count,
+        rejected_count=rejected_count,
     )
 
 
@@ -524,6 +543,7 @@ def analyze_tick_frequency(
         and _interval_index(t.time_msc_server, intervals, starts) is not None
     ]
     quote_updates = sum(1 for tick in eligible if _is_quote_update(tick))
+    degraded_count, rejected_count = _quality_status_counts(in_window)
     coverage = Decimal(covered_ms) / Decimal(window.end_msc - window.start_msc)
     with localcontext() as context:
         context.prec = 28
@@ -543,6 +563,8 @@ def analyze_tick_frequency(
             TIME_BASIS_SERVER_MSC,
             len(in_window),
             len(eligible),
+            degraded_count,
+            rejected_count,
         ),
         window=window,
         covered_duration_ms=covered_ms,
@@ -583,6 +605,7 @@ def analyze_spread_distribution(
             continue
         values.append(tick.ask - tick.bid)
     stats = _distribution(values)
+    degraded_count, rejected_count = _quality_status_counts(rows)
     return SpreadDistributionResult(
         metadata=_metadata(
             FORMULA_VERSIONS["spread_distribution"],
@@ -591,6 +614,8 @@ def analyze_spread_distribution(
             TIME_BASIS_SERVER_MSC,
             len(rows),
             len(values),
+            degraded_count,
+            rejected_count,
         ),
         tick_size=tick_size,
         valid_quote_count=len(values),
@@ -645,6 +670,7 @@ def analyze_quote_gaps(
         for previous, current in zip(group, group[1:]):
             gaps.append(Decimal(current.time_msc_server - previous.time_msc_server))
     stats = _distribution(gaps)
+    degraded_count, rejected_count = _quality_status_counts(rows)
     return QuoteGapResult(
         metadata=_metadata(
             FORMULA_VERSIONS["quote_gaps"],
@@ -653,6 +679,8 @@ def analyze_quote_gaps(
             TIME_BASIS_SERVER_MSC,
             len(rows),
             len(eligible),
+            degraded_count,
+            rejected_count,
         ),
         covered_interval_count=len(intervals),
         intervals_without_quote_updates=empty_intervals,
@@ -717,6 +745,7 @@ def analyze_volatility(
         eligible_count += 1
         groups[index].append(price)
 
+    degraded_count, rejected_count = _quality_status_counts(rows)
     squared_returns: list[Decimal] = []
     absolute_returns: list[Decimal] = []
     with localcontext() as context:
@@ -816,6 +845,7 @@ def analyze_sessions(
                 valid_spread_count=len(spreads),
             )
         )
+    degraded_count, rejected_count = _quality_status_counts(rows)
     return SessionSummaryResult(
         metadata=_metadata(
             FORMULA_VERSIONS["session_summary"],
@@ -909,6 +939,7 @@ def analyze_bar_integrity(
         slot for slot in expected
         if (slot.timeframe, slot.open_time_msc) not in groups
     )
+    degraded_count, rejected_count = _quality_status_counts(rows)
     return BarIntegrityResult(
         metadata=_metadata(
             FORMULA_VERSIONS["bar_integrity"],
@@ -985,6 +1016,7 @@ def analyze_clocks(
         1 for left, right in zip(server_offsets, server_offsets[1:])
         if abs(right - left) > offset_change_threshold_ms
     )
+    degraded_count, rejected_count = _quality_status_counts(rows)
     drift = None
     if len(eligible) >= 2:
         elapsed = Decimal(str((eligible[-1].gmt_time - eligible[0].gmt_time).total_seconds()))
