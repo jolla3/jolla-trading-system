@@ -628,3 +628,41 @@ The first new adapters should be poll metrics and events, then quote/clock, bars
 ### Formula audit decision
 
 All seven versioned v1 descriptive formulas are retained. Realized volatility v1 is unannualized event-time `sqrt(sum(log(P_i/P_(i-1))^2))), using midquote by default and respecting verified interval boundaries. It is not a fixed-horizon volatility estimate. High-frequency quote noise is a known limitation; a separately versioned fixed-grid midquote estimator and a realized-kernel comparison are future research candidates after HFM LIVE data admission. Clock v1 endpoint drift is similarly only a descriptive estimate; a robust slope requires an explicit quality/outlier policy. Do not modify v1 outputs in place. See PRD.md §17.51 and architecture.md §16.8.49.
+
+
+### Poll-metrics and collector-events adapters — host validation pending (2026-11-19)
+
+The first two auxiliary source adapters are coded on the review branch:
+- poll metrics: 25 ordered v1.06 columns, with empty/error/partial/capped/paused outcomes retained as operational evidence;
+- collector events: 15 ordered v1.06 columns, with event code open-ended and empty symbol/detail preserved.
+
+They have independent typed fact tables and occurrence-quality ledgers. Logical occurrence identity remains source epoch plus CSV data-record ordinal, not poll sequence, batch sequence, event code or timestamp. Both use the existing admission transaction and accepted-prefix model. The active collector, terminal and Common Files were not changed. No production worker or LIVE ingestion is wired.
+
+**The 13 new synthetic regression tests have been authored but not run.** Execute these commands from the repository root on the pinned host:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_auxiliary_collector_csv_adapters.py' -v
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_catalogue_snapshot.py' -q
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_tick_archive_writer.py' -q
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_source_admission.py' -q
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -q
+~~~
+
+Do not treat source-contract/preflight changes as accepted until the existing tick catalogue/writer/admission regression tests pass too. Do not start throughput profiling or LIVE ingestion until this gate is clean. Passing synthetic tests is not evidence of HFM LIVE source completeness, collector continuity, production worker operation or a descriptive report.
