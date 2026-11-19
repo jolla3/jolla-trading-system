@@ -324,7 +324,7 @@ def _project_manifest_history(
     final_status: dict[str, str] = {}
     final_stalled: dict[str, str] = {}
     issue_codes: set[str] = set()
-    source_record_count = 0
+    source_fact_count = 0
 
     cursor = db.execute(
         f"""
@@ -340,7 +340,7 @@ def _project_manifest_history(
         if not batch:
             break
         for ordinal, field, value in batch:
-            source_record_count += 1
+            source_fact_count += 1
             if field == "run_status":
                 run_status_history.append(value)
                 continue
@@ -388,9 +388,27 @@ def _project_manifest_history(
             issue_codes.add("TICK_STREAM_TRANSITION_SEQUENCE_INVALID")
         if any(item[2] not in _TICK_STREAM_STATUS_VALUES for item in ordered):
             issue_codes.add("UNKNOWN_TICK_STREAM_STATUS")
+        if slug in final_status and ordered and final_status[slug] != ordered[-1][2]:
+            issue_codes.add("FINAL_TICK_STREAM_STATUS_MISMATCH")
     for slug in set(final_status) | set(final_stalled):
         if slug not in final_status or slug not in final_stalled:
             issue_codes.add("INCOMPLETE_FINAL_TICK_STREAM_FIELDS")
+
+    rejected_count = db.execute(
+        f"SELECT COUNT(*) FROM {MANIFEST_QUALITY_TABLE} "
+        "WHERE source_epoch_id=? AND quality_status='REJECTED'",
+        (context.source_epoch_id,),
+    ).fetchone()[0]
+    source_record_count = db.execute(
+        f"SELECT COUNT(*) FROM {MANIFEST_QUALITY_TABLE} WHERE source_epoch_id=?",
+        (context.source_epoch_id,),
+    ).fetchone()[0]
+    if source_record_count != context.verified_source.complete_record_count:
+        issue_codes.add("MANIFEST_OCCURRENCE_COUNT_MISMATCH")
+    if source_fact_count + rejected_count != source_record_count:
+        issue_codes.add("MANIFEST_FACT_QUALITY_COUNT_MISMATCH")
+    if rejected_count:
+        issue_codes.add("REJECTED_MANIFEST_OCCURRENCES")
 
     for field in duplicate_fields:
         issue_codes.add(f"DUPLICATE_MANIFEST_FIELD:{field}")
@@ -413,7 +431,22 @@ def _project_manifest_history(
     if missing_fields:
         issue_codes.add("MANIFEST_SCOPE_FIELDS_MISSING")
 
+    critical_history_issues = {
+        "RUN_STATUS_HISTORY_INVALID",
+        "TICK_STREAM_TRANSITION_SEQUENCE_INVALID",
+        "UNKNOWN_TICK_STREAM_STATUS",
+        "MALFORMED_TICK_STREAM_TRANSITION_KEY",
+        "DUPLICATE_FINAL_TICK_STREAM_STATUS",
+        "DUPLICATE_FINAL_TICK_STREAM_CURSOR",
+        "INCOMPLETE_FINAL_TICK_STREAM_FIELDS",
+        "FINAL_TICK_STREAM_STATUS_MISMATCH",
+        "MANIFEST_OCCURRENCE_COUNT_MISMATCH",
+        "MANIFEST_FACT_QUALITY_COUNT_MISMATCH",
+        "REJECTED_MANIFEST_OCCURRENCES",
+    }
     if duplicate_fields.intersection(_CRITICAL_SINGLETON_FIELDS):
+        scope_status = "CONTRADICTORY"
+    elif issue_codes.intersection(critical_history_issues):
         scope_status = "CONTRADICTORY"
     elif run_status_history and not valid_run_status_history:
         scope_status = "CONTRADICTORY"
