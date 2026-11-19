@@ -68,6 +68,7 @@ class VerifiedInterval:
 
     start_msc: int
     end_msc: int
+    run_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
         if (
@@ -79,6 +80,8 @@ class VerifiedInterval:
             or self.end_msc <= self.start_msc
         ):
             raise AnalysisInputError("verified interval must be a positive half-open interval")
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise AnalysisInputError("verified interval requires a nonblank run_id")
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,7 @@ class TickObservation:
     flags: int
     quality_status: str = "ACCEPTED"
     occurrence_id: str = ""
+    run_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
         if isinstance(self.tick_sequence, bool) or not isinstance(self.tick_sequence, int) or self.tick_sequence <= 0:
@@ -101,6 +105,8 @@ class TickObservation:
             raise AnalysisInputError("flags must be a non-negative integer")
         if self.quality_status not in _VALID_QUALITY:
             raise AnalysisInputError(f"unknown tick quality status: {self.quality_status!r}")
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise AnalysisInputError("tick requires a nonblank run_id")
         for name in ("bid", "ask", "last"):
             value = getattr(self, name)
             if not isinstance(value, Decimal) or not value.is_finite():
@@ -112,12 +118,22 @@ class SessionWindow:
     label: str
     start_msc: int
     end_msc: int
+    run_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
-        if not self.label.strip():
+        if not isinstance(self.label, str) or not self.label.strip():
             raise AnalysisInputError("session label must not be blank")
-        if self.start_msc < 0 or self.end_msc <= self.start_msc:
+        if (
+            isinstance(self.start_msc, bool)
+            or isinstance(self.end_msc, bool)
+            or not isinstance(self.start_msc, int)
+            or not isinstance(self.end_msc, int)
+            or self.start_msc < 0
+            or self.end_msc <= self.start_msc
+        ):
             raise AnalysisInputError("session must be a positive half-open interval")
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise AnalysisInputError("session requires a nonblank run_id")
 
 
 @dataclass(frozen=True)
@@ -132,12 +148,21 @@ class BarObservation:
     is_completed: bool = True
     quality_status: str = "ACCEPTED"
     occurrence_id: str = ""
+    run_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
-        if not self.timeframe.strip():
+        if not isinstance(self.timeframe, str) or not self.timeframe.strip():
             raise AnalysisInputError("bar timeframe must not be blank")
-        if self.open_time_msc <= 0:
-            raise AnalysisInputError("bar open time must be positive")
+        if (
+            isinstance(self.open_time_msc, bool)
+            or not isinstance(self.open_time_msc, int)
+            or self.open_time_msc <= 0
+        ):
+            raise AnalysisInputError("bar open time must be a positive integer")
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise AnalysisInputError("bar requires a nonblank run_id")
+        if not isinstance(self.is_completed, bool):
+            raise AnalysisInputError("is_completed must be a boolean")
         if isinstance(self.tick_volume, bool) or not isinstance(self.tick_volume, int):
             raise AnalysisInputError("tick_volume must be an integer")
         if self.quality_status not in _VALID_QUALITY:
@@ -154,10 +179,19 @@ class ExpectedBarSlot:
 
     timeframe: str
     open_time_msc: int
+    run_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
-        if not self.timeframe.strip() or self.open_time_msc <= 0:
-            raise AnalysisInputError("expected bar slot requires timeframe and positive open time")
+        if not isinstance(self.timeframe, str) or not self.timeframe.strip():
+            raise AnalysisInputError("expected bar slot requires a timeframe")
+        if (
+            isinstance(self.open_time_msc, bool)
+            or not isinstance(self.open_time_msc, int)
+            or self.open_time_msc <= 0
+        ):
+            raise AnalysisInputError("expected bar slot requires a positive integer open time")
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise AnalysisInputError("expected bar slot requires a nonblank run_id")
 
 
 @dataclass(frozen=True)
@@ -169,12 +203,15 @@ class ClockObservation:
     local_time: datetime
     clock_quality: str
     quality_status: str = "ACCEPTED"
+    run_id: str = "synthetic-run"
 
     def __post_init__(self) -> None:
         if isinstance(self.poll_sequence, bool) or not isinstance(self.poll_sequence, int) or self.poll_sequence <= 0:
             raise AnalysisInputError("poll_sequence must be a positive integer")
         if self.quality_status not in _VALID_QUALITY:
             raise AnalysisInputError(f"unknown clock quality status: {self.quality_status!r}")
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise AnalysisInputError("clock observation requires a nonblank run_id")
         for name in ("server_time_calculated", "last_quote_server_time", "gmt_time", "local_time"):
             value = getattr(self, name)
             if not isinstance(value, datetime):
@@ -189,6 +226,7 @@ class ClockObservation:
 class MetricMetadata:
     formula_version: str
     source_set_fingerprint: str
+    run_id: str
     time_basis: str
     input_count: int
     eligible_count: int
@@ -313,9 +351,24 @@ def _validate_fingerprint(value: str) -> str:
     return value.lower()
 
 
+def _single_run_id(*groups: Iterable[object]) -> str:
+    """Reject mixed source runs rather than pooling independent capture histories."""
+    run_ids: set[str] = set()
+    for group in groups:
+        for item in group:
+            run_id = getattr(item, "run_id", None)
+            if not isinstance(run_id, str) or not run_id.strip():
+                raise AnalysisInputError("every source observation must carry a nonblank run_id")
+            run_ids.add(run_id)
+            if len(run_ids) > 1:
+                raise AnalysisInputError("one analysis call must not mix collector runs")
+    return next(iter(run_ids), "EMPTY_INPUT")
+
+
 def _metadata(
     formula: str,
     fingerprint: str,
+    run_id: str,
     time_basis: str,
     input_count: int,
     eligible_count: int,
@@ -325,6 +378,7 @@ def _metadata(
     return MetricMetadata(
         formula_version=formula,
         source_set_fingerprint=_validate_fingerprint(fingerprint),
+        run_id=run_id,
         time_basis=time_basis,
         input_count=input_count,
         eligible_count=eligible_count,
@@ -349,17 +403,21 @@ def _validate_ticks(ticks: Iterable[TickObservation]) -> list[TickObservation]:
 
 
 def _merge_intervals(intervals: Iterable[VerifiedInterval]) -> list[VerifiedInterval]:
-    ordered = sorted(intervals, key=lambda item: (item.start_msc, item.end_msc))
+    materialized = list(intervals)
+    if any(not isinstance(item, VerifiedInterval) for item in materialized):
+        raise AnalysisInputError("intervals must contain VerifiedInterval values")
+    _single_run_id(materialized)
+    ordered = sorted(materialized, key=lambda item: (item.start_msc, item.end_msc))
     merged: list[VerifiedInterval] = []
     for item in ordered:
-        if not isinstance(item, VerifiedInterval):
-            raise AnalysisInputError("intervals must contain VerifiedInterval values")
         if not merged or item.start_msc > merged[-1].end_msc:
             merged.append(item)
         else:
             previous = merged[-1]
             merged[-1] = VerifiedInterval(
-                previous.start_msc, max(previous.end_msc, item.end_msc)
+                previous.start_msc,
+                max(previous.end_msc, item.end_msc),
+                item.run_id,
             )
     return merged
 
@@ -372,7 +430,7 @@ def _clip_intervals(
         start = max(item.start_msc, window.start_msc)
         end = min(item.end_msc, window.end_msc)
         if start < end:
-            clipped.append(VerifiedInterval(start, end))
+            clipped.append(VerifiedInterval(start, end, item.run_id))
     return _merge_intervals(clipped)
 
 
@@ -449,7 +507,9 @@ def analyze_tick_frequency(
     and last tick.
     """
     rows = _validate_ticks(ticks)
-    intervals = _clip_intervals(_merge_intervals(verified_intervals), window)
+    source_intervals = _merge_intervals(verified_intervals)
+    run_id = _single_run_id(rows, source_intervals)
+    intervals = _clip_intervals(source_intervals, window)
     covered_ms = _covered_duration(intervals)
     starts = _interval_starts(intervals)
     in_window = [t for t in rows if window.start_msc <= t.time_msc_server < window.end_msc]
@@ -474,6 +534,7 @@ def analyze_tick_frequency(
         metadata=_metadata(
             FORMULA_VERSIONS["tick_frequency"],
             source_set_fingerprint,
+            run_id,
             TIME_BASIS_SERVER_MSC,
             len(in_window),
             len(eligible),
@@ -502,6 +563,7 @@ def analyze_spread_distribution(
     if not isinstance(tick_size, Decimal) or not tick_size.is_finite() or tick_size <= 0:
         raise AnalysisInputError("tick_size must be a positive finite Decimal")
     rows = _validate_ticks(ticks)
+    run_id = _single_run_id(rows)
     values: list[Decimal] = []
     non_quote = invalid = degraded = 0
     for tick in rows:
@@ -520,6 +582,7 @@ def analyze_spread_distribution(
         metadata=_metadata(
             FORMULA_VERSIONS["spread_distribution"],
             source_set_fingerprint,
+            run_id,
             TIME_BASIS_SERVER_MSC,
             len(rows),
             len(values),
@@ -554,6 +617,7 @@ def analyze_quote_gaps(
     """
     rows = _validate_ticks(ticks)
     intervals = _merge_intervals(verified_intervals)
+    run_id = _single_run_id(rows, intervals)
     starts = _interval_starts(intervals)
     eligible = [
         t for t in rows
@@ -580,6 +644,7 @@ def analyze_quote_gaps(
         metadata=_metadata(
             FORMULA_VERSIONS["quote_gaps"],
             source_set_fingerprint,
+            run_id,
             TIME_BASIS_SERVER_MSC,
             len(rows),
             len(eligible),
@@ -599,9 +664,9 @@ def _selected_price(tick: TickObservation, basis: str) -> Decimal | None:
     if basis == "mid":
         return (tick.bid + tick.ask) / Decimal(2) if _valid_quote(tick) else None
     if basis == "bid":
-        return tick.bid if tick.bid > 0 else None
+        return tick.bid if _valid_quote(tick) else None
     if basis == "ask":
-        return tick.ask if tick.ask > 0 else None
+        return tick.ask if _valid_quote(tick) else None
     if basis == "last":
         return tick.last if tick.last > 0 and tick.flags & TICK_FLAG_LAST else None
     raise AnalysisInputError("price_basis must be one of: mid, bid, ask, last")
@@ -668,6 +733,7 @@ def analyze_volatility(
         metadata=_metadata(
             FORMULA_VERSIONS["realized_volatility"],
             source_set_fingerprint,
+            run_id,
             TIME_BASIS_SERVER_MSC,
             len(rows),
             eligible_count,
@@ -699,11 +765,15 @@ def analyze_sessions(
     rows = _validate_ticks(ticks)
     if not isinstance(tick_size, Decimal) or not tick_size.is_finite() or tick_size <= 0:
         raise AnalysisInputError("tick_size must be a positive finite Decimal")
-    ordered_sessions = sorted(sessions, key=lambda item: (item.start_msc, item.end_msc))
+    supplied_sessions = list(sessions)
+    if any(not isinstance(item, SessionWindow) for item in supplied_sessions):
+        raise AnalysisInputError("sessions must contain SessionWindow values")
+    ordered_sessions = sorted(supplied_sessions, key=lambda item: (item.start_msc, item.end_msc))
     for previous, current in zip(ordered_sessions, ordered_sessions[1:]):
         if current.start_msc < previous.end_msc:
             raise AnalysisInputError("session windows must not overlap")
     intervals = _merge_intervals(verified_intervals)
+    run_id = _single_run_id(rows, intervals, ordered_sessions)
     output: list[SessionSlice] = []
     total_eligible = 0
     for session in ordered_sessions:
@@ -744,6 +814,7 @@ def analyze_sessions(
         metadata=_metadata(
             FORMULA_VERSIONS["session_summary"],
             source_set_fingerprint,
+            run_id,
             TIME_BASIS_SERVER_MSC,
             len(rows),
             total_eligible,
@@ -776,6 +847,11 @@ def analyze_bar_integrity(
     """
     rows = list(bars)
     expected = list(expected_slots)
+    if any(not isinstance(item, BarObservation) for item in rows):
+        raise AnalysisInputError("bars must contain BarObservation values")
+    if any(not isinstance(item, ExpectedBarSlot) for item in expected):
+        raise AnalysisInputError("expected_slots must contain ExpectedBarSlot values")
+    run_id = _single_run_id(rows, expected)
     expected_keys = [(slot.timeframe, slot.open_time_msc) for slot in expected]
     if len(expected_keys) != len(set(expected_keys)):
         raise AnalysisInputError("expected bar slots contain duplicate keys")
@@ -785,8 +861,6 @@ def analyze_bar_integrity(
     invalid_refs: list[str] = []
     valid_observations = 0
     for index, bar in enumerate(rows):
-        if not isinstance(bar, BarObservation):
-            raise AnalysisInputError("bars must contain BarObservation values")
         if not bar.is_completed:
             forming += 1
             continue
@@ -826,6 +900,7 @@ def analyze_bar_integrity(
         metadata=_metadata(
             FORMULA_VERSIONS["bar_integrity"],
             source_set_fingerprint,
+            run_id,
             TIME_BASIS_SERVER_MSC,
             len(rows),
             valid_observations,
@@ -872,6 +947,7 @@ def analyze_clocks(
     if offset_change_threshold_ms < 0:
         raise AnalysisInputError("offset_change_threshold_ms must be non-negative")
     rows = list(observations)
+    run_id = _single_run_id(rows)
     previous_sequence = 0
     for row in rows:
         if not isinstance(row, ClockObservation):
@@ -909,6 +985,7 @@ def analyze_clocks(
         metadata=_metadata(
             FORMULA_VERSIONS["clock_consistency"],
             source_set_fingerprint,
+            run_id,
             TIME_BASIS_RAW_CLOCK,
             len(rows),
             len(eligible),
