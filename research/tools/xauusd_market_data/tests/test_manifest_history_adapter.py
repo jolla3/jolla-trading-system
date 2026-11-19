@@ -548,6 +548,15 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         self.assertEqual(scope[0], "CONTRADICTORY")
         self.assertIn("TICK_STREAM_TRANSITION_SEQUENCE_INVALID", scope[5])
 
+    def test_tick_stream_for_unconfigured_symbol_blocks_xauusd_scope(self) -> None:
+        rows = manifest_rows(extra=(
+            ("tick_stream_state_EURUSD_1", "INITIALIZING"),
+        ))
+        self.admit_baseline(rows)
+        scope = self.scope_row()
+        self.assertEqual(scope[0], "CONTRADICTORY")
+        self.assertIn("TICK_STREAM_SYMBOL_NOT_CONFIGURED", scope[5])
+
     def test_final_status_and_cursor_fields_must_be_paired_and_follow_stopped(self) -> None:
         rows = manifest_rows(extra=(
             ("tick_stream_final_status_XAUUSD", "INITIALIZING"),
