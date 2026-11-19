@@ -787,8 +787,10 @@ def analyze_volatility(
         groups[index].append(price)
 
     degraded_count, rejected_count = _quality_status_counts(rows)
-    squared_returns: list[Decimal] = []
-    absolute_returns: list[Decimal] = []
+    squared_return_sum = Decimal(0)
+    absolute_return_sum = Decimal(0)
+    return_count = 0
+    max_absolute_return: Decimal | None = None
     with localcontext() as context:
         context.prec = 28
         for group in groups:
@@ -796,14 +798,17 @@ def analyze_volatility(
                 if previous <= 0 or current <= 0:
                     continue
                 log_return = (current / previous).ln()
-                squared_returns.append(log_return * log_return)
-                absolute_returns.append(abs(log_return))
-        if squared_returns:
-            realized = sum(squared_returns, Decimal(0)).sqrt()
-            mean_abs = sum(absolute_returns, Decimal(0)) / Decimal(len(absolute_returns))
-            max_abs = max(absolute_returns)
+                squared_return_sum += log_return * log_return
+                absolute_return = abs(log_return)
+                absolute_return_sum += absolute_return
+                if max_absolute_return is None or absolute_return > max_absolute_return:
+                    max_absolute_return = absolute_return
+                return_count += 1
+        if return_count:
+            realized = squared_return_sum.sqrt()
+            mean_abs = absolute_return_sum / Decimal(return_count)
         else:
-            realized = mean_abs = max_abs = None
+            realized = mean_abs = max_absolute_return = None
 
     return VolatilityResult(
         metadata=_metadata(
@@ -818,11 +823,11 @@ def analyze_volatility(
         ),
         price_basis=price_basis,
         price_sample_count=eligible_count,
-        return_count=len(squared_returns),
+        return_count=return_count,
         invalid_price_count=invalid_price_count,
         realized_log_volatility=realized,
         mean_absolute_log_return=mean_abs,
-        max_absolute_log_return=max_abs,
+        max_absolute_log_return=max_absolute_return,
     )
 
 
@@ -920,6 +925,18 @@ def _valid_ohlc(bar: BarObservation) -> bool:
     )
 
 
+def _bar_payload_differs(first: BarObservation, other: BarObservation) -> bool:
+    return (
+        first.open != other.open
+        or first.high != other.high
+        or first.low != other.low
+        or first.close != other.close
+        or first.tick_volume != other.tick_volume
+        or first.real_volume != other.real_volume
+        or first.spread_points != other.spread_points
+    )
+
+
 def analyze_bar_integrity(
     bars: Iterable[BarObservation],
     *,
@@ -939,16 +956,29 @@ def analyze_bar_integrity(
     if any(not isinstance(item, ExpectedBarSlot) for item in expected):
         raise AnalysisInputError("expected_slots must contain ExpectedBarSlot values")
     run_id = _single_run_id(rows, expected)
-    expected_keys = [(slot.timeframe, slot.open_time_msc) for slot in expected]
-    if len(expected_keys) != len(set(expected_keys)):
-        raise AnalysisInputError("expected bar slots contain duplicate keys")
-    groups: dict[tuple[str, int], list[BarObservation]] = {}
-    observed_completed_keys: set[tuple[str, int]] = set()
+    expected_key_set: set[tuple[str, int]] = set()
+    for slot in expected:
+        key = (slot.timeframe, slot.open_time_msc)
+        if key in expected_key_set:
+            raise AnalysisInputError("expected bar slots contain duplicate keys")
+        expected_key_set.add(key)
+    del expected_key_set
+
+    # One state map represents every completed key, including keys seen only
+    # with degraded, rejected or invalid observations. Valid sightings retain
+    # only their first payload and aggregate duplicate/conflict counters.
+    completed_state_by_key: dict[
+        tuple[str, int], tuple[BarObservation | None, int, bool]
+    ] = {}
     forming = degraded = rejected = invalid = 0
     invalid_refs: list[str] = []
     out_of_order_refs: list[str] = []
     previous_open_by_timeframe: dict[str, int] = {}
     valid_observations = 0
+    duplicate_sightings = 0
+    conflicting_keys = 0
+    conflicting_sightings = 0
+
     for index, bar in enumerate(rows):
         previous_open = previous_open_by_timeframe.get(bar.timeframe)
         if previous_open is not None and bar.open_time_msc < previous_open:
@@ -958,52 +988,53 @@ def analyze_bar_integrity(
         if not bar.is_completed:
             forming += 1
             continue
-        observed_completed_keys.add((bar.timeframe, bar.open_time_msc))
+
+        key = (bar.timeframe, bar.open_time_msc)
+        state = completed_state_by_key.get(key)
+        if state is None:
+            first_valid_bar: BarObservation | None = None
+            valid_sighting_count = 0
+            is_conflicting = False
+        else:
+            first_valid_bar, valid_sighting_count, is_conflicting = state
+
         if bar.quality_status == "DEGRADED":
             degraded += 1
-            continue
-        if bar.quality_status == "REJECTED":
+        elif bar.quality_status == "REJECTED":
             rejected += 1
-            continue
-        if not _valid_ohlc(bar):
+        elif not _valid_ohlc(bar):
             invalid += 1
             invalid_refs.append(bar.occurrence_id or f"bar-index-{index}")
-            continue
-        valid_observations += 1
-        groups.setdefault((bar.timeframe, bar.open_time_msc), []).append(bar)
+        else:
+            valid_observations += 1
+            if first_valid_bar is None:
+                first_valid_bar = bar
+                valid_sighting_count = 1
+            else:
+                duplicate_sightings += 1
+                valid_sighting_count += 1
+                if not is_conflicting and _bar_payload_differs(first_valid_bar, bar):
+                    is_conflicting = True
+                    conflicting_keys += 1
+                    conflicting_sightings += valid_sighting_count - 1
+                elif is_conflicting:
+                    conflicting_sightings += 1
 
-    duplicate_sightings = 0
-    conflicting_keys = 0
-    conflicting_sightings = 0
-    for sightings in groups.values():
-        if len(sightings) <= 1:
-            continue
-        duplicate_sightings += len(sightings) - 1
-        payloads = {
-            (
-                bar.open,
-                bar.high,
-                bar.low,
-                bar.close,
-                bar.tick_volume,
-                bar.real_volume,
-                bar.spread_points,
-            )
-            for bar in sightings
-        }
-        if len(payloads) > 1:
-            conflicting_keys += 1
-            conflicting_sightings += len(sightings) - 1
+        completed_state_by_key[key] = (
+            first_valid_bar,
+            valid_sighting_count,
+            is_conflicting,
+        )
 
-    missing = tuple(
-        slot for slot in expected
-        if (slot.timeframe, slot.open_time_msc) not in observed_completed_keys
-    )
-    unusable = tuple(
-        slot for slot in expected
-        if (slot.timeframe, slot.open_time_msc) in observed_completed_keys
-        and (slot.timeframe, slot.open_time_msc) not in groups
-    )
+    missing_slots: list[ExpectedBarSlot] = []
+    unusable_slots: list[ExpectedBarSlot] = []
+    for slot in expected:
+        state = completed_state_by_key.get((slot.timeframe, slot.open_time_msc))
+        if state is None:
+            missing_slots.append(slot)
+        elif state[1] == 0:
+            unusable_slots.append(slot)
+
     degraded_count, rejected_count = _quality_status_counts(rows)
     return BarIntegrityResult(
         metadata=_metadata(
@@ -1021,13 +1052,13 @@ def analyze_bar_integrity(
         degraded_observation_count=degraded,
         rejected_observation_count=rejected,
         invalid_ohlc_count=invalid,
-        unusable_expected_slots=unusable,
+        unusable_expected_slots=tuple(unusable_slots),
         out_of_order_count=len(out_of_order_refs),
         out_of_order_occurrences=tuple(out_of_order_refs),
         duplicate_sightings=duplicate_sightings,
         conflicting_key_count=conflicting_keys,
         conflicting_sightings=conflicting_sightings,
-        missing_expected_slots=missing,
+        missing_expected_slots=tuple(missing_slots),
         invalid_ohlc_occurrences=tuple(invalid_refs),
     )
 
