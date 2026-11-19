@@ -769,4 +769,17 @@ PYTHONDONTWRITEBYTECODE=1 "$PY" -B -W always::ResourceWarning -m unittest discov
   -s "$TESTS" -p 'test_*.py' -q
 ```
 
-The third command is the acceptance gate. A failure in any gate means the adapter milestone remains pending. The bar tests use temporary synthetic archives and temporary DuckDB databases; they do not read or mutate MT5 Common Files.
+**Pinned-host acceptance PASS (2026-11-19):** after pulling correction commit `ae95b9c69bca26cb925329f3b4cc40198fc2de35`, the focused bar module passed **16/16** (1.186 s), the eight-family dispatcher passed **6/6** (0.912 s), and the complete warning-visible suite passed **474/474** (30.472 s). No ResourceWarning appeared; the expected malformed-UTF-8 negative-path diagnostic was printed; exit code was 0. This is operator-run host evidence, not GitHub CI. The tests use temporary synthetic archives and DuckDB databases; they do not read or mutate MT5 Common Files or prove LIVE ingestion.
+
+
+
+### Sessions and symbol-specification adapters — design decision (2026-11-19)
+
+The next adapter slice is two separate run-local v1.06 files:
+
+- `sessions.csv`: namespace `hfm-mt5-sessions-v1`; eight columns from `WriteSessions`. Keep `QUOTE` and `TRADE` sessions distinct, and preserve weekday/session-index order. The seconds columns are full MQL `datetime` values. Overnight/24-hour session ends can carry a next-day component and be >=86,400; the `HH:MM` fields are display-only and cannot reconstruct that boundary. This is a one-time startup schedule snapshot, not a record of actual quotes/trades. Header-only or sparse rows do not prove the market was closed or that the query was complete.
+- `symbols.csv`: namespace `hfm-mt5-symbol-specifications-v1`; exact 35-column header from `WriteSymbolSpecification`. Rows are emitted at `RUN_START` and on changes to a selected subset of contract properties, not on a fixed timer cadence. Preserve all occurrences, raw timestamps, enum strings, decimals and the source fingerprint. The fingerprint is not the hash of the visible row: it includes hidden properties and excludes some visible dynamic values. Validate its 64-hex form but do not recompute it.
+- Both files carry symbol but not row-level `run_id`; require exact XAUUSD and the path's run-folder binding. Keep TimeTradeServer, TimeCurrent and symbol-specific MqlTick.time separate. Empty Bid/Ask/quote-time values become NULL only when `has_tick=false`.
+- Use distinct typed fact/quality tables and dispatcher routes. Occurrence identity remains source-path epoch plus logical CSV ordinal. Do not deduplicate session slots or fingerprints, infer a UTC/Nairobi offset, infer live market activity from schedules, apply current specifications historically or use `symbols.csv` as a periodic quote feed.
+
+The full failure matrix and synthetic acceptance gates are in PRD §17.66 and architecture §16.8.65. This design does not authorize modifying the collector, admitting LIVE data, creating production `research.duckdb`, starting a production ingestion worker or accepting an SLO.
