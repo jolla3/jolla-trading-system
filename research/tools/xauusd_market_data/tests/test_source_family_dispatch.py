@@ -17,7 +17,14 @@ import duckdb
 
 import tick_archive_writer
 from archive_catalogue import header_fingerprint, source_object_id
+from clock_samples_storage import (
+    CLOCK_FACT_TABLE,
+    CLOCK_MANIFEST_BINDING_TABLE,
+    CLOCK_QUALITY_TABLE,
+    write_clock_samples_archive_facts,
+)
 from collector_csv_contracts import (
+    CLOCK_SAMPLE_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_V1_HEADERS,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
@@ -337,7 +344,7 @@ class SourceFamilyDispatchTests(unittest.TestCase):
             2,
         )
 
-    def test_resolver_maps_only_the_five_exact_registered_writers(self) -> None:
+    def test_resolver_maps_only_the_six_exact_registered_writers(self) -> None:
         self.assertIs(
             resolve_source_fact_writer(TICK_SOURCE_NAMESPACE),
             tick_archive_writer.write_tick_archive_facts,
@@ -357,6 +364,10 @@ class SourceFamilyDispatchTests(unittest.TestCase):
         self.assertIs(
             resolve_source_fact_writer(MANIFEST_HISTORY_SOURCE_NAMESPACE),
             write_manifest_history_archive_facts,
+        )
+        self.assertIs(
+            resolve_source_fact_writer(CLOCK_SAMPLE_SOURCE_NAMESPACE),
+            write_clock_samples_archive_facts,
         )
 
     def test_unknown_namespace_fails_closed_without_tick_fallback(self) -> None:
@@ -385,6 +396,9 @@ class SourceFamilyDispatchTests(unittest.TestCase):
                 MANIFEST_QUALITY_TABLE,
                 MANIFEST_FACT_TABLE,
                 MANIFEST_SCOPE_TABLE,
+                CLOCK_QUALITY_TABLE,
+                CLOCK_FACT_TABLE,
+                CLOCK_MANIFEST_BINDING_TABLE,
             }.issubset(tables)
         )
 
