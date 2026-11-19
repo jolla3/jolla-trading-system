@@ -357,6 +357,7 @@ def profile_one(function: str, count: int) -> dict[str, object]:
     digest = hashlib.sha256(repr(result).encode("utf-8")).hexdigest()
     return {
         "function": function,
+        "requested_count": count,
         "scenario": "synthetic-structural-mix-v1",
         "run_id": SYNTHETIC_RUN_ID,
         "record_count": case.record_count,
@@ -434,8 +435,10 @@ def _run_fresh_worker(
         raise RuntimeError(
             f"{function} worker did not return one JSON result: {completed.stdout!r}"
         ) from exc
-    if payload.get("function") != function or payload.get("record_count") < count:
+    if payload.get("function") != function or payload.get("requested_count") != count:
         raise RuntimeError(f"{function} worker returned mismatched workload identity")
+    if not isinstance(payload.get("record_count"), int) or payload["record_count"] <= 0:
+        raise RuntimeError(f"{function} worker returned an invalid observed record count")
     return payload
 
 
