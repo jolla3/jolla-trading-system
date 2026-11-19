@@ -2992,7 +2992,7 @@ The post-repair profiler completed all seven functions at 10k and 100k observati
 | bar integrity | 0.324050 s | 163,992 KiB |
 | clock consistency | 0.558070 s | 85,720 KiB |
 
-The maximum observed peak at 10k was 38,100 KiB. Process peak includes the prepared DTO inputs. These runs are synthetic-only; they are not archive/CSV/DuckDB ingestion benchmarks, HFM market measurements, or evidence for a throughput SLO. The analysis API still materializes its inputs, exact row-occurrence lineage is not yet integrated into the public report path, and million-record scale remains unaccepted. After warning-free test confirmation, review current available memory before selected 1m profiles. Do not optimize formulas or add a production adapter from these measurements alone.
+The maximum observed peak at 10k was 38,100 KiB. Process peak includes the prepared DTO inputs. These runs are synthetic-only; they are not archive/CSV/DuckDB ingestion benchmarks, HFM market measurements, or evidence for a throughput SLO. The analysis API still materializes its inputs, exact row-occurrence lineage is not yet integrated into the public report path, and real-source ingestion/streaming scale remains unaccepted; the in-memory API's seven-function 1m synthetic profile is now recorded in §16.8.46. After warning-free test confirmation, review current available memory before selected 1m profiles. Do not optimize formulas or add a production adapter from these measurements alone.
 
 ### 16.8.44 Final warning-visible host acceptance (2026-11-19)
 
@@ -3011,4 +3011,27 @@ The operator profiled `bar_integrity` with one million expected M1 slots, three 
 
 Median wall time was **3.496088 s**. Maximum observed input RSS was **947,588 KiB**; maximum process peak RSS was **1,320,540 KiB (~1.26 GiB)**; maximum peak increment was **372,968 KiB (~364 MiB)**. The operator's pre-run host snapshot showed 7.6 GiB available RAM and 1 MiB used swap out of 4 GiB. The three child workers were sequential and all completed successfully.
 
-This establishes the one-million-slot synthetic bar-integrity case only. Continue with the remaining six functions sequentially after rechecking `MemAvailable`; do not run the functions concurrently. Inputs are materialized DTOs and process RSS includes their preparation. This is not a source-parser/archive/database ingest benchmark, live HFM market statistic, production throughput measurement or SLO. Full seven-function 1m acceptance, streaming source adapters, exact source-object/logical-row lineage and production integration remain open.
+This establishes the one-million-slot synthetic bar-integrity case only. The other six functions subsequently completed their 1m runs; see §16.8.46. All seven runs were sequential. Inputs are materialized DTOs and process RSS includes their preparation. This is not a source-parser/archive/database ingest benchmark, live HFM market statistic, production throughput measurement or SLO. Full seven-function 1m acceptance, streaming source adapters, exact source-object/logical-row lineage and production integration remain open.
+
+
+### 16.8.46 Seven-function one-million-record synthetic profile completed (2026-11-19)
+
+All seven pure analysis entry points completed at the 1m workload size, each in three separate fresh child processes: **21/21 workers completed**. Every function's three result SHA-256 digests matched. The 1m runs were sequential, not concurrent. Each child independently constructed deterministic synthetic DTOs before timing the analysis call.
+
+| Function | Actual input rows | Median wall time | Maximum input RSS | Maximum peak RSS | Maximum peak increment | Stable result SHA-256 |
+|---|---:|---:|---:|---:|---:|---|
+| tick frequency | 1,000,000 | 0.905193 s | 631,052 KiB | 654,412 KiB | 23,360 KiB | `c96582f0733727a9ed63eb9cce2302eae77996b3f794f29830109323a30b3d26` |
+| spread distribution | 1,000,000 | 1.900715 s | 631,068 KiB | 774,884 KiB | 143,820 KiB | `6c9ef4d847c6c6b344b2c2b03c27084ae2dfd869030b87b204ccf015ec3fc7c9` |
+| quote gaps | 1,000,000 | 2.484198 s | 631,056 KiB | 790,744 KiB | 159,764 KiB | `5c61b06d3023702eaeea144f133d0c41ac3d38a0b219d1478760dff0d2f6dfc4` |
+| volatility | 1,000,000 | 11.675421 s | 631,084 KiB | 1,006,268 KiB | 375,204 KiB | `501968f0cfd4ba1cd43ff984799705dff4fef0cec696273612589c99fae12616` |
+| sessions | 1,000,000 | 2.098914 s | 631,092 KiB | 707,492 KiB | 76,448 KiB | `2abd5668103829c136bbc39ac0c8fdabd8e71fa7fd61a5bbf02ccaa58cec401e` |
+| bar integrity | 998,002 bar DTO rows / 1,000,000 expected slots | 3.496088 s | 947,588 KiB | 1,320,540 KiB | 372,968 KiB | `faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9` |
+| clock consistency | 1,000,000 | 6.964909 s | 394,584 KiB | 630,956 KiB | 236,388 KiB | `13213998fa37f98799abb2bc1825825b61b460f76372371f55ca9573515101ca` |
+
+All seven actual input populations are 1,000,000 rows except bar integrity, which processes 998,002 bar DTO observations against 1,000,000 expected M1 slots. That fixture intentionally omits expected slots and inserts duplicate/conflicting/invalid observations; the net 1,998 difference is not a missing-bar count.
+
+Across all seven functions, bar integrity had the highest process peak (1,320,540 KiB, about 1.26 GiB), while volatility had the highest peak increment (375,204 KiB, about 366 MiB) and longest median runtime (11.675421 s). Clock consistency was next slowest at 6.964909 s. Tick frequency had the smallest measured increment (23,360 KiB). Process peak RSS includes prepared input DTOs; peak increment is relative to each worker's pre-analysis process baseline.
+
+The operator's pre-run memory checks before the two 1m batches each showed 7.6 GiB available RAM and 1 MiB used swap out of 4 GiB. All sequential workers completed without an OOM or timeout. No post-run free-memory snapshot was supplied, so these measurements do not claim a post-run host headroom figure.
+
+**Accepted:** the current in-memory pure-analysis API has reproducible synthetic 1m workload profiles for all seven functions on the pinned host. **Not accepted:** production-scale ingestion, streaming/bounded-memory behavior, parsing/archive/DuckDB throughput, exact source-object/logical-record lineage, a descriptive HFM LIVE report, or throughput/freshness SLOs. This profile does not read or describe actual broker market data.
