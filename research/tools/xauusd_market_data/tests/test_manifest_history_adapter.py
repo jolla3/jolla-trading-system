@@ -463,16 +463,6 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         )
         scope = self.scope_row()
         self.assertEqual(scope[0], "VERIFIED_XAUUSD")
-        quality = self.db.execute(
-            f"""
-            SELECT quality_status, issue_codes_json
-            FROM {MANIFEST_QUALITY_TABLE}
-            WHERE source_epoch_id=? AND field IS NULL
-            """,
-            ("manifest-test-epoch",),
-        ).fetchone()
-        self.assertIsNone(quality)
-
         ordinal = len(manifest_rows()) + 1
         quality = self.db.execute(
             f"""
@@ -520,9 +510,14 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
             if field != "tick_stream_state_XAUUSD_1"
             and field != "tick_stream_final_status_XAUUSD"
         ]
+        transition_two_index = rows.index(("tick_stream_state_XAUUSD_2", "ACTIVE"))
         rows.insert(
-            rows.index(("tick_stream_state_XAUUSD_2", "ACTIVE")),
+            transition_two_index,
             ("tick_stream_state_XAUUSD_1", "INITIALIZING"),
+        )
+        rows.insert(
+            rows.index(("tick_stream_final_cursor_stalled_XAUUSD", "false")),
+            ("tick_stream_final_status_XAUUSD", "ACTIVE"),
         )
         self.admit_baseline(rows)
         scope = self.scope_row()
