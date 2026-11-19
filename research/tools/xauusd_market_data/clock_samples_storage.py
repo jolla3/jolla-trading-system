@@ -222,6 +222,10 @@ def _bind_manifest_epoch(
     ).fetchone()
 
     if existing is None:
+        if context.action not in {"BASELINE", "RECONCILIATION"}:
+            raise ClockManifestScopeError(
+                "existing clock source epoch is missing its original manifest binding; reconcile before writing"
+            )
         db.execute(
             f"""
             INSERT INTO {CLOCK_MANIFEST_BINDING_TABLE} (
