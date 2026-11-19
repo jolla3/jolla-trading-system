@@ -660,6 +660,143 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             [(1, "COLLECTOR_STARTED"), (2, "TIMER_LAG")],
         )
 
+    def test_noop_replay_verifies_archive_without_duplicate_occurrences(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-noop-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [event_row()])
+        source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=1,
+        )
+        baseline_context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=1,
+        )
+        self.run_in_transaction(write_collector_events_archive_facts, baseline_context)
+
+        noop_context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=1,
+            previous_size=len(raw),
+            previous_hash=hashlib.sha256(raw).hexdigest(),
+            expected_start=2,
+            expected_end=1,
+        )
+        result = self.run_in_transaction(
+            write_collector_events_archive_facts,
+            noop_context,
+        )
+
+        self.assertEqual(
+            (result.occurrence_count, result.accepted_count, result.degraded_count, result.rejected_count, result.fact_count),
+            (0, 0, 0, 0, 0),
+        )
+        self.assertIsNone(result.committed_ordinal_start)
+        self.assertIsNone(result.committed_ordinal_end)
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE}").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE}").fetchone()[0],
+            1,
+        )
+
+    def test_malformed_utf8_rolls_back_rows_already_appended(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-invalid-utf8-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [event_row()]) + b"\\xff\\n"
+        source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=2,
+        )
+        context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=2,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "not valid UTF-8"):
+            self.run_in_transaction(
+                lambda db, ctx: write_collector_events_archive_facts(
+                    db, ctx, batch_size=1
+                ),
+                context,
+            )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE}").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE}").fetchone()[0],
+            0,
+        )
+
+    def test_gzip_crc_failure_rolls_back_rows_already_appended(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-gzip-crc-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [event_row()])
+        source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=1,
+        )
+        archive_path = self.archive_root / source.archive_relative_path
+        compressed = bytearray(archive_path.read_bytes())
+        compressed[-8] ^= 0x01
+        archive_path.write_bytes(compressed)
+        context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=1,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "gzip integrity/CRC failure"):
+            self.run_in_transaction(
+                lambda db, ctx: write_collector_events_archive_facts(
+                    db, ctx, batch_size=1
+                ),
+                context,
+            )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE}").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE}").fetchone()[0],
+            0,
+        )
+
     def test_changed_accepted_prefix_rolls_back_a_flushed_append_batch(self) -> None:
         relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
         epoch = "event-prefix-epoch"
