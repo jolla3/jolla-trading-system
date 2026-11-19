@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -24,6 +25,8 @@ COLLECTOR_EVENTS_SOURCE_NAMESPACE = "hfm-mt5-collector-events-v1"
 QUOTE_SNAPSHOT_SOURCE_NAMESPACE = "hfm-mt5-quote-snapshots-v1"
 MANIFEST_HISTORY_SOURCE_NAMESPACE = "hfm-mt5-manifest-history-v1"
 CLOCK_SAMPLE_SOURCE_NAMESPACE = "hfm-mt5-clock-samples-v1"
+COMPLETED_BAR_SOURCE_NAMESPACE = "hfm-mt5-completed-bars-v1"
+FORMING_BAR_SAMPLE_SOURCE_NAMESPACE = "hfm-mt5-forming-bar-samples-v1"
 
 TICK_REQUIRED_HEADERS = frozenset({
     "symbol",
@@ -101,6 +104,49 @@ CLOCK_SAMPLE_V1_HEADERS = (
     "clock_quality",
     "terminal_connected",
     "terminal_trade_allowed",
+)
+
+COMPLETED_BAR_V1_HEADERS = (
+    "symbol",
+    "timeframe",
+    "bar_open_server_time",
+    "open",
+    "high",
+    "low",
+    "close",
+    "tick_volume",
+    "real_volume",
+    "spread_points",
+    "is_completed",
+    "is_historical_seed",
+)
+
+FORMING_BAR_SAMPLE_V1_HEADERS = (
+    "symbol",
+    "timeframe",
+    "bar_open_server_time",
+    "sampled_server_time_calculated",
+    "last_quote_server_time",
+    "open",
+    "high",
+    "low",
+    "close",
+    "tick_volume",
+    "real_volume",
+    "spread_points",
+    "status",
+)
+
+SUPPORTED_BAR_TIMEFRAMES = (
+    "PERIOD_M1",
+    "PERIOD_M5",
+    "PERIOD_M15",
+    "PERIOD_H1",
+    "PERIOD_H4",
+)
+COMPLETED_BAR_FILENAME_PATTERN = (
+    r"bars_XAUUSD_(?P<timeframe>PERIOD_M1|PERIOD_M5|PERIOD_M15|PERIOD_H1|PERIOD_H4)_"
+    r"(?P<date>[0-9]{8})\.csv"
 )
 
 COLLECTOR_EVENTS_V1_HEADERS = (
@@ -203,6 +249,32 @@ CLOCK_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
 )
 
 
+COMPLETED_BAR_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=COMPLETED_BAR_SOURCE_NAMESPACE,
+    relative_path_pattern=(
+        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/"
+        r"bars_XAUUSD_(?:PERIOD_M1|PERIOD_M5|PERIOD_M15|PERIOD_H1|PERIOD_H4)_[0-9]{8}\.csv"
+    ),
+    ordered_headers=COMPLETED_BAR_V1_HEADERS,
+    required_headers=frozenset(COMPLETED_BAR_V1_HEADERS),
+    run_id_field=None,
+    symbol_field="symbol",
+    required_symbol=EXPECTED_SYMBOL,
+)
+
+FORMING_BAR_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
+    relative_path_pattern=(
+        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/forming_bars\.csv"
+    ),
+    ordered_headers=FORMING_BAR_SAMPLE_V1_HEADERS,
+    required_headers=frozenset(FORMING_BAR_SAMPLE_V1_HEADERS),
+    run_id_field=None,
+    symbol_field="symbol",
+    required_symbol=EXPECTED_SYMBOL,
+)
+
+
 SOURCE_CONTRACTS = {
     contract.source_namespace: contract
     for contract in (
@@ -212,6 +284,8 @@ SOURCE_CONTRACTS = {
         QUOTE_SNAPSHOT_SOURCE_CONTRACT,
         MANIFEST_HISTORY_SOURCE_CONTRACT,
         CLOCK_SAMPLE_SOURCE_CONTRACT,
+        COMPLETED_BAR_SOURCE_CONTRACT,
+        FORMING_BAR_SAMPLE_SOURCE_CONTRACT,
     )
 }
 
@@ -269,4 +343,37 @@ def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
             raise SourceContractError(
                 "source path must be the exact run-local path for the source run ID"
             )
+    if contract.source_namespace in {
+        COMPLETED_BAR_SOURCE_NAMESPACE,
+        FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
+    }:
+        expected_parent = (
+            "JollaResearch",
+            "HFM",
+            EXPECTED_MODE,
+            EXPECTED_SERVER,
+            source_run_id,
+        )
+        if len(path.parts) != 6 or path.parts[:-1] != expected_parent:
+            raise SourceContractError(
+                "bar source path must be directly inside the exact source run folder"
+            )
+        if contract.source_namespace == FORMING_BAR_SAMPLE_SOURCE_NAMESPACE:
+            if path.name != "forming_bars.csv":
+                raise SourceContractError("forming-bar source path must be forming_bars.csv")
+        else:
+            filename_match = re.fullmatch(COMPLETED_BAR_FILENAME_PATTERN, path.name)
+            if filename_match is None:
+                raise SourceContractError(
+                    "completed-bar filename does not match its timeframe/date contract"
+                )
+            try:
+                parsed_date = datetime.strptime(filename_match.group("date"), "%Y%m%d")
+            except ValueError as exc:
+                raise SourceContractError(
+                    "completed-bar filename contains an invalid calendar date"
+                ) from exc
+            if parsed_date.strftime("%Y%m%d") != filename_match.group("date"):
+                raise SourceContractError("completed-bar filename date is not canonical")
+
     return source_run_id, contract
