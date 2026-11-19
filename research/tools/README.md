@@ -629,3 +629,13 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
 ~~~
  
 Compare each per-function result digest with the accepted §11.45 baseline. Require exact digest parity. Capture time, input RSS, peak RSS and peak increment. The prior 1m figures remain the accepted reference until this rerun passes. This does not make the API streaming, validate adapters or measure source parsing/archive/DuckDB throughput.
+
+### Family-specific bounded source-adapter design — current decision (2026-11-19)
+
+The repository already has a tick-only streaming path: csv_records.py, catalogue_snapshot.py, source_admission.py, tick_fact_storage.py and tick_archive_writer.py. Do not rebuild it. The v1.06 collector's non-tick CSV contracts are poll metrics (25 columns), quote snapshots (20), clock samples (10), completed bars (12), forming bars (13), sessions (8), symbol specs (35), events (15) and ordered manifest history (2 columns). The exporter snapshot is a distinct versioned JSON family.
+
+Design rules: use csv_records.py ordinals for CSV occurrence identity; keep poll/batch/bar/spec keys as domain attributes; keep manifest ordered; keep forming bars separate; preserve missing values and raw clock basis; never infer UTC or coerce NULL to zero. Family-specific adapters must specify exact ordered headers, types, nullability and quality. Complete parseable bad rows may be rejected occurrences only when ordinal identity is unambiguous. Broken quoting, encoding, hash/CRC, wrong identity/header or unsafe source history quarantines the object.
+
+The first new adapters should be poll metrics and events, then quote/clock, bars/forming bars, sessions, symbol specifications and manifest projection. JSON uses parent snapshot object/hash and JSON Pointer/array lineage, separately. Keep one local writer, one transaction, sequential Appenders and an initial 4,096-occurrence cap. No production worker or research.duckdb is approved by this design.
+
+**Separate I/O optimization candidate:** the current catalogue snapshot verifier performs hash/CRC and CSV parsing in two decompression passes before the transactional writer's independent re-verification. A future preflight scanner can hash and parse the same stream once, but must keep the transaction-time recheck. Profile this independently; do not remove EOF/CRC, exact source/prefix checks or TOCTOU protections.
