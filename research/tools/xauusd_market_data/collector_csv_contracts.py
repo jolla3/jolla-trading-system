@@ -167,7 +167,8 @@ COLLECTOR_EVENTS_SOURCE_CONTRACT = CsvSourceContract(
 
 MANIFEST_HISTORY_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=MANIFEST_HISTORY_SOURCE_NAMESPACE,
-    relative_path_pattern=r"(?:.*/)?manifest\.csv",
+    # MQL5 writes the manifest directly under the exact run directory.
+    relative_path_pattern=r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/manifest\.csv",
     ordered_headers=MANIFEST_HISTORY_V1_HEADERS,
     required_headers=frozenset(MANIFEST_HISTORY_V1_HEADERS),
     # Run identity is bound by SourcePathKey and verified catalogue metadata.
