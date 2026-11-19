@@ -3301,3 +3301,69 @@ The code now implements the exact three-route resolver, `FactWriter` callback an
 Pinned-host operator validation passed on 2026-11-19: `test_source_family_dispatch.py` passed **6/6 in 0.848 seconds** and the complete warning-visible `test_*.py` suite passed **405/405 in 23.275 seconds**. Both used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The malformed-UTF-8 `ERROR run=...broken-live-run` diagnostic is expected negative-path output from the dry-run test, and the suite completed `OK`. This is synthetic software regression acceptance only, not CI or evidence of HFM LIVE ingestion.
 
 This accepts only family callback dispatch. It does not authorize a normalized production database, worker, HFM LIVE run, descriptive report, throughput/freshness SLO or any other collector family. JSON snapshots remain a separate object-lineage adapter.
+
+
+### 16.8.54 Quote-snapshot adapter: design, contract and challenge (2026-11-19)
+
+**Decision: quote snapshots are the next bounded CSV family. Clock samples remain blocked on verified manifest scope.** This section defines the implementation boundary; it does not claim the adapter is already implemented.
+
+#### Source identity and contract
+
+Add the exact v1.06 contract:
+- namespace: `hfm-mt5-quote-snapshots-v1`;
+- filename: `quote_snapshots.csv`;
+- exact ordered 20-column header, copied and tested against `JollaGoldReadOnlyCollector.mq5::WriteQuoteSnapshot`;
+- row symbol field: `symbol`, exact value `XAUUSD`;
+- no in-row `run_id`.
+
+The source run is still fully bound by `SourcePathKey.run_id`, which must be `LIVE|HFMarketsKE-Live2|<source_run_id>`, the read-only SQLite `runs` metadata (LIVE / HFMarketsKE-Live2), source-relative path contract, immutable object identity/hash and source-path epoch. A nullable contract-level `run_id_field` is permitted only to mean that the row does not repeat the already-verified run identity. The catalogue parser must conditionally validate that field; all current tick, poll and event contracts continue to require and validate their in-row run_id as before. Do not weaken any existing contract or let a missing symbol inherit scope from a filename.
+
+The 20 headers, in exact order, are:
+
+```text
+poll_sequence, symbol, capture_server_time_calculated, last_quote_server_time,
+capture_gmt_time, capture_local_time, calculated_server_minus_gmt_seconds,
+last_quote_lag_ms, clock_quality, tick_time_server, tick_time_msc_server,
+quote_age_calculated_ms, bid, ask, spread_price, last, volume, volume_real,
+tick_flags, status
+```
+
+Header order and fingerprint are source facts. The contract must require all 20 columns, reject duplicate/reordered/missing headers and require the exact run-local filename. Source occurrence is `(source_epoch_id, data_record_ordinal)`; quote poll sequence is a domain attribute and must not become a PK or deduplication key.
+
+#### Typed conversion and quality policy
+
+Use a dedicated quote converter, fact table and occurrence-quality table. Keep the common source envelope fields in the quality ledger: epoch, logical ordinal, source object ID, source SHA-256, quality status and deterministic issue-code JSON. The fact row retains the verified source-run suffix, poll sequence, XAUUSD symbol, all four raw clock strings, calculated offset and quote lag, clock-quality label, quote timestamp/millisecond timestamp, calculated age, bid/ask/spread/last, volume/real volume, tick flags and source status. Use strict signed integer parsing and exact `Decimal` conversion matching the repository's no-float/no-rounding policy. Appropriate decimal storage shapes are `DECIMAL(18,10)` for prices and `DECIMAL(18,8)` for real volume. Empty fields are never parsed as zero.
+
+The source writer initializes a no-tick row with `status=missing`, empty tick time/price/real-volume fields, `tick_time_msc_server=0`, `quote_age_calculated_ms=-1`, `volume=0` and `tick_flags=0`. Treat that exact combination as an unavailable quote: preserve status and store all unavailable tick attributes as SQL NULL, including the zero-valued MqlTick defaults. A partially populated or contradictory missing row is REJECTED.
+
+For `quote_observed` and `future_tick`, require all tick fields. Enforce bid > 0, ask >= bid, spread = ask - bid, last >= 0, volume >= 0, volume_real >= 0 and flags >= 0. Validate that the broker-server second timestamp and millisecond timestamp agree to the available second precision, and that calculated quote age agrees with the difference between `capture_server_time_calculated` and `tick_time_server`. An observed quote has age >= 0; a future tick has age < 0 and remains a DEGRADED observation. Do not clamp it, relabel it as current or lose its source provenance.
+
+For the four clock strings, preserve naive values without timezone attachment. Validate the collector's integer offset/lag arithmetic against the source fields. `fresh_quote_crosscheck` and `calculated_only` are known labels; unknown labels or a label/lag contradiction are DEGRADED with issue codes. Calculated server time is an estimate, not UTC proof. A malformed timestamp, impossible numeric field, unknown quote status or missing required quote field is REJECTED; source run/symbol identity or unparseable CSV structure is a structural source failure and quarantines the object.
+
+#### Writer integration
+
+Reuse `auxiliary_csv_writer.write_auxiliary_csv_archive_facts` for the streaming/hash/prefix/CRC/Appender/persisted-lineage mechanism, but expand its explicit allow-list to include the quote contract. Add a dedicated wrapper that pins the quote contract, converter and quote table names. Add the quote route and schema initializer to `source_family_dispatch.py`, preserving exact namespace routing and schema-FK initialization order. Unknown namespaces still fail closed. No filename- or payload-based dispatch, generic plugin registry, second transaction or separate checkpoint manager.
+
+Reuse the existing `FactWriteContext` and `FactWriteResult`. The quote writer must not open connections, commit, mutate catalogue state or advance checkpoints. The caller's `apply_snapshot` transaction owns source epoch, quality/fact persistence, admission events and checkpoint atomically. Keep the initial 4,096-occurrence cap and sequential Appenders. Persisted-range verification must prove continuous ordinal coverage, exact object/hash provenance and ACCEPTED/DEGRADED/REJECTED-to-fact cardinality. Old-prefix verification, complete decompressed SHA-256/size and gzip EOF/CRC validation remain independent requirements.
+
+#### Validation matrix
+
+At minimum:
+1. Exact 20-column contract parity with the MQL5 source, exact path/run/server and XAUUSD row identity.
+2. In-row run_id absent by contract; verified path/catalogue run identity remains mandatory.
+3. Valid quote observed, valid future tick (DEGRADED), exact missing sentinel (nullable tick fields, DEGRADED), contradictory missing sentinel, crossed/negative spread, malformed decimals, timestamp/age mismatch, unknown status and clock-quality contradiction.
+4. Baseline, unchanged/no-op and append through actual `apply_snapshot`, with ordinal/provenance/checkpoint verification and identical poll sequence retained at distinct ordinals.
+5. Prefix mismatch and source-identity failure; invalid UTF-8, malformed quoting and gzip CRC failure; rollback after a 4,096-row Appender flush.
+6. Existing tick, poll and event behavior remains unchanged; the dispatcher stays fail-closed for every unregistered namespace.
+
+#### Clock adapter dependency
+
+Do not add `clock_samples.csv` to `SOURCE_CONTRACTS`, the dispatcher or normalized tables in this slice. Its v1.06 ten-column rows carry neither symbol nor run_id. The catalogue run row presently verifies account mode and server but does not prove `configured_symbols`. Before clock ingestion, implement and validate ordered `manifest.csv` history, including run_id, collector name/version, account mode, exact server and an exact parsed configured-symbol set of only XAUUSD. Do not infer symbol scope from the directory, current operator settings or another CSV.
+
+#### What breaks / overkill / still missing
+
+- **Breaks correctness:** changing the existing three families' in-row run checks; treating a quote poll number as occurrence identity; converting missing bid/ask/spread to 0; accepting an incoherent missing sentinel; coercing decimal fields through float; treating future ticks as current; attaching UTC to naive server fields; accepting an unscoped clock sample without manifest proof; or moving checkpoint state outside the transaction.
+- **Overkill:** a new plugin abstraction, event bus, generic mega-table, multiple DuckDB writers, Parquet mirror, collector modifications or an independent transaction/checkpoint service.
+- **Still missing after quote acceptance:** clock samples (blocked on manifest), completed/forming bars, sessions, symbol specifications, ordered manifest projection, JSON snapshot lineage, the serialized production worker, LIVE ingestion/coverage and separate production-store/report/SLO gates.
+
+The only authorized real-data scope remains HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD. Synthetic tests do not create market evidence. This implementation does not touch the live collector, terminal, Common Files, raw archive or production research database.
