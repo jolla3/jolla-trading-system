@@ -254,6 +254,9 @@ class QuoteGapTests(unittest.TestCase):
             tick(1, 100),
             tick(2, 200, flags=analysis.TICK_FLAG_LAST),
             tick(3, 300),
+            tick(4, 400, "100", "99", flags=analysis.TICK_FLAG_BID),
+            tick(5, 500, flags=analysis.TICK_FLAG_ASK, quality="DEGRADED"),
+            tick(6, 600, flags=analysis.TICK_FLAG_BID, quality="REJECTED"),
         ]
         result = analysis.analyze_quote_gaps(
             rows,
@@ -262,6 +265,12 @@ class QuoteGapTests(unittest.TestCase):
         )
         self.assertEqual(result.gap_count, 1)
         self.assertEqual(result.min_gap_ms, 200)
+        self.assertEqual(result.non_quote_update_count, 1)
+        self.assertEqual(result.invalid_quote_count, 1)
+        self.assertEqual(result.degraded_tick_count, 1)
+        self.assertEqual(result.rejected_tick_count, 1)
+        self.assertEqual(result.metadata.degraded_count, 1)
+        self.assertEqual(result.metadata.rejected_count, 1)
 
 
 class VolatilityTests(unittest.TestCase):
@@ -288,6 +297,8 @@ class VolatilityTests(unittest.TestCase):
         ]
         expected = sum(value * value for value in expected_returns).sqrt()
         self.assertEqual(result.price_sample_count, 4)
+        self.assertEqual(result.metadata.degraded_count, 0)
+        self.assertEqual(result.metadata.rejected_count, 0)
         self.assertEqual(result.return_count, 2)
         self.assertAlmostEqual(float(result.realized_log_volatility), float(expected), places=12)
         self.assertGreater(result.max_absolute_log_return, D("0"))
@@ -391,6 +402,9 @@ class BarIntegrityTests(unittest.TestCase):
         self.assertEqual(result.forming_observation_count, 1)
         self.assertEqual(result.degraded_observation_count, 1)
         self.assertEqual(result.invalid_ohlc_count, 1)
+        self.assertEqual(result.out_of_order_count, 0)
+        self.assertEqual(result.metadata.degraded_count, 1)
+        self.assertEqual(result.metadata.rejected_count, 0)
         self.assertEqual(result.duplicate_sightings, 2)
         self.assertEqual(result.conflicting_key_count, 1)
         self.assertEqual(result.conflicting_sightings, 1)
@@ -398,6 +412,18 @@ class BarIntegrityTests(unittest.TestCase):
             [(slot.timeframe, slot.open_time_msc) for slot in result.missing_expected_slots],
             [("M1", 3000)],
         )
+
+    def test_bar_source_order_defects_are_reported(self) -> None:
+        result = analysis.analyze_bar_integrity(
+            [
+                bar("M1", 2000, occurrence="later"),
+                bar("M1", 1000, occurrence="earlier-but-late"),
+            ],
+            expected_slots=[],
+            source_set_fingerprint=SOURCE_HASH,
+        )
+        self.assertEqual(result.out_of_order_count, 1)
+        self.assertEqual(result.out_of_order_occurrences, ("earlier-but-late",))
 
     def test_bars_and_expected_slots_must_belong_to_same_run(self) -> None:
         with self.assertRaises(analysis.AnalysisInputError):
