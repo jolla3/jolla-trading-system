@@ -850,7 +850,7 @@ echo "=== BOTH JSON LINEAGE TEST GATES PASSED ==="
 
 The lower-level extractor accepts finite Python floats from already-decoded JSON mappings, serializes them as compact JSON numbers and rejects non-finite floats. The verified production projection still reparses source bytes with `Decimal` for exact numeric preservation. This regression was added after the first pinned-host run returned 23/24 focused tests with one forming-bar serializer error; the shell did not proceed to the full suite.
 
-**Validation status: pending operator rerun.** The new focused test count is not a pass result. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.70 and architecture §16.8.70.
+**Validation status: pending operator rerun.** The new focused test count is not a pass result. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.71 and architecture §16.8.71.
 
 
 ### JSON snapshot lineage adapter — finite-float serializer fix (2026-11-20)
