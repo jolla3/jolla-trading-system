@@ -840,7 +840,7 @@ Pinned-host validation is **PASS**: adapter tests **17/17**, catalogue snapshot 
 
 The first two non-tick adapters passed on the pinned host: 17/17 adapter tests (0.671 s), 31/31 catalogue snapshot tests (0.170 s), and 399/399 complete research tests (22.916 s). The catalogue and full-suite runs used `-B -W always::ResourceWarning` and emitted no ResourceWarning. The expected malformed-UTF-8 diagnostic is a negative-path test, not a suite failure.
 
-This is software regression acceptance only. No production worker, HFM LIVE ingestion, normalized production DuckDB, LIVE report or throughput/freshness SLO is accepted. Next: design and challenge a dispatcher limited to poll metrics and collector events through the existing source-admission transaction; keep the legacy tick writer separate and unchanged. Do not admit other CSV or JSON families in this slice.
+This is software regression acceptance only. No production worker, HFM LIVE ingestion, normalized production DuckDB, LIVE report or throughput/freshness SLO is accepted. The subsequent callback-dispatch slice and its separate pending host gate are documented in §55.
 
 ## 55. Source-family writer dispatch implementation (2026-11-19)
 
