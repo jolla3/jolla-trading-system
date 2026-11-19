@@ -651,3 +651,26 @@ Pinned-host results (operator-run, not CI):
 The catalogue and complete-suite commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The printed malformed-UTF-8 ERROR line is expected negative-path output from a dry-run test.
 
 This accepts synthetic adapter behavior and regression compatibility only. It does not prove HFM LIVE ingestion, source completeness/cadence, production worker dispatch, normalized DuckDB operation, a LIVE report or an ingestion/freshness SLO. Next implementation slice: design and challenge a dispatcher restricted to these two allow-listed families and the existing source-admission transaction. Keep the tick writer separate and unchanged; do not add quote/clock/bar/session/spec/manifest or JSON snapshot families without their own contracts and tests.
+
+### Explicit source-family writer dispatch — implementation committed, host validation pending (2026-11-19)
+
+`source_family_dispatch.py` resolves exactly three existing writers by exact namespace: ticks, poll metrics and collector events. Unknown namespaces fail closed. Its `write_source_family_facts(db, context)` callback is passed into `source_admission.apply_snapshot()` or `reconcile_quarantine()`; it does not open a transaction, commit, update checkpoints, create a connection or start a worker. `initialize_source_family_storage(db)` creates admission state before the three fact/quality table families.
+
+Six tests in `tests/test_source_family_dispatch.py` cover writer mapping, unknown namespace, repeated schema initialization, real poll/events baseline+append admission, ordinal/fact/checkpoint persistence and complete rollback after a gzip CRC failure following a 4,096-row Appender flush.
+
+Run on the pinned research host:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_source_family_dispatch.py' -v
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -q
+~~~
+
+Host validation is pending. Do not infer HFM LIVE ingestion, normalized production-store operation, production-worker operation, report availability or throughput from this callback implementation.
