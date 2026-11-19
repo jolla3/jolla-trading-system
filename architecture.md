@@ -3137,3 +3137,31 @@ Recommended first new adapters are tick_poll_metrics.csv and events.csv: they di
 catalogue_snapshot._verify_object() currently decompresses the full object once for SHA-256/size/CRC and again to parse its CSV rows. tick_archive_writer.write_tick_archive_facts() later independently reopens, hashes and parses within the transaction. The two preflight passes can likely be combined into a single hash-and-parse scan; the transaction-time recheck must remain to protect the commit boundary against replacement/TOCTOU. Measure and test this separately. Do not remove CRC/EOF, full digest/size, row-count, prefix or opened-file identity checks.
 
 This review does not authorize changing the v1.06 collector/exporter, touching Common Files, creating production research.duckdb, producing a LIVE descriptive report, accepting an SLO, training/authorizing a model or issuing broker commands.
+
+### 16.8.49 Analysis formula audit and versioning decision (2026-11-19)
+
+**Decision: retain all seven current v1 formulas and identifiers. No formula is changed by the allocation optimization.** Their role is descriptive measurement over explicitly supplied, quality-qualified inputs.
+
+| Metric | v1 definition | Boundary |
+|---|---|---|
+| Tick frequency | Accepted event count / union of verified coverage duration; separate Bid/Ask update count | Event-time activity rate, not full wall-clock span rate. |
+| Spread | (s_i=ask_i-bid_i) for accepted valid quote updates; nearest-rank quantiles; points = price spread / supplied time-valid tick size | Observed quote spread; requires historically correct instrument specification. |
+| Quote gaps | (g_i=t_i-t_{i-1}) between accepted valid quote updates in the same verified interval | Inter-arrival only. Does not include the interval's left/right censored quiet time. |
+| Realized volatility | (r_i=ln(P_i/P_{i-1})), (RV=sum_i r_i^2), (sigma=sqrt{RV}) | Unannualized event-time realized volatility on eligible updates, with midquote default; not fixed-horizon volatility. |
+| Sessions | Accepted tick count / verified covered session duration, plus quote update and spread summaries | Caller supplies broker-time windows; no automatic session/timezone inference. |
+| Bar integrity | OHLC and source-order checks plus expected-slot, duplicate and conflict accounting | Requires an independently verified closure-aware expected-bar calendar. |
+| Clock consistency | Raw server/GMT/local/last-quote offsets, medians/ranges and endpoint drift per elapsed GMT hour | Naive clock observations only; endpoint drift is outlier-sensitive and not UTC proof. |
+
+#### Volatility decision
+
+The existing `realized-log-volatility-v1` computes realized variance from eligible log returns over explicit quote updates. The default price is midquote ((bid+ask)/2); selected samples are separated by verified-interval boundaries. The result is not annualized. Preserve its formula ID and exact digest behavior.
+
+This is a valid v1 descriptive estimator, but very high-frequency prices can contain market-microstructure noise. Midquotes reduce direct transaction bid/ask bounce but do not eliminate quote revisions, discreteness or serially dependent noise. The literature treats this as a material issue: Andersen, Bollerslev, Diebold and Ebens (2001), DOI 10.1016/S0304-405X(01)00055-1; Barndorff-Nielsen, Hansen, Lunde and Shephard (2008), DOI 10.3982/ECTA6495; and the practical trades/quotes discussion (2009), DOI 10.1111/j.1368-423X.2008.00275.x.
+
+#### Complementary v2 candidate
+
+After typed source adapters and an admitted HFM LIVE quote sample exist, implement a separately versioned fixed-time midquote estimator. For each verified interval and grid spacing (Delta), sample the latest accepted valid midquote at or before grid time (	au_k), subject to an explicit maximum quote age. Stale/invalid/missing samples break the chain; there is no interpolation through a verified-coverage gap. For consecutive valid grid samples calculate (r_k=ln(P_k/P_{k-1})), (RV_Delta=sum r_k^2), and (sigma_Delta=sqrt{RV_Delta}). Compare a predeclared spacing sweep (candidate 1 s, 5 s, 15 s, 60 s) and a realized-kernel/noise-robust benchmark only where coverage and sample size warrant it. Retain actual grid count and covered duration. Do not annualize without a declared horizon/convention.
+
+A robust clock-drift slope (e.g. Theil-Sen over server-minus-GMT against elapsed GMT time) is also a future candidate because endpoint drift is outlier-sensitive. It needs adequate sample density and a declared outlier policy before implementation.
+
+No formula improvement is approved by changing v1 in place. Build new formula versions only after actual HFM LIVE data admission, source-quality review, sensitivity testing and independent regression fixtures.
