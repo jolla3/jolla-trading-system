@@ -900,6 +900,55 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             1,
         )
 
+    def test_short_and_surplus_width_rows_abort_and_roll_back(self) -> None:
+        for suffix, epoch in (
+            (b"too,few,fields\\n", "event-short-row-epoch"),
+            (b"too,many,fields,for,the,contract\\n", "event-surplus-row-epoch"),
+        ):
+            with self.subTest(epoch=epoch):
+                relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+                self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+                raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [event_row()]) + suffix
+                source = self.make_source(
+                    namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+                    relative_path=relative,
+                    raw=raw,
+                    complete_records=2,
+                )
+                context = self.context(
+                    namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+                    relative_path=relative,
+                    epoch_id=epoch,
+                    source=source,
+                    previous_records=0,
+                    previous_size=0,
+                    previous_hash=None,
+                    expected_start=1,
+                    expected_end=2,
+                )
+
+                with self.assertRaises(RuntimeError):
+                    self.run_in_transaction(
+                        lambda db, ctx: write_collector_events_archive_facts(
+                            db, ctx, batch_size=1
+                        ),
+                        context,
+                    )
+                self.assertEqual(
+                    self.db.execute(
+                        f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE} WHERE source_epoch_id=?",
+                        (epoch,),
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    self.db.execute(
+                        f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE} WHERE source_epoch_id=?",
+                        (epoch,),
+                    ).fetchone()[0],
+                    0,
+                )
+
     def test_wrong_run_identity_aborts_writer_without_inserting_facts(self) -> None:
         relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
         epoch = "event-identity-epoch"
