@@ -2872,3 +2872,50 @@ This is an additional measure with a different sampling contract. It must not ov
 ### Immediate conclusion
 
 No formula change is approved in this step. Preserve v1 and its digests, collect and admit real HFM LIVE XAUUSD observations, then assess sampling sensitivity and noise on the actual quote stream. A more sophisticated estimator is useful only if it answers a defined question and can be validated against source quality and coverage.
+
+
+## 17.52 Phase-1 typed collector CSV adapters: poll metrics and events (2026-11-19)
+
+**Decision:** the first non-tick archive adapters are the v1.06 collector's tick_poll_metrics.csv and events.csv. These are operational evidence, not market-price observations. Poll rows qualify whether a CopyTicks request returned data, hit its cap, failed, paused or persisted its result. Event rows explain collector state changes and quality exceptions. Neither family is a substitute for the tick stream.
+
+### Exact source contracts
+
+Admission is scoped to LIVE|HFMarketsKE-Live2|<source_run_id> and the exact XAUUSD research run. Each family has its own source namespace and path allow-list. tick_poll_metrics.csv and events.csv may be nested under the run directory, but no other filename or environment is admitted. The ordered CSV header must match the collector's v1.06 contract exactly. A header reorder is a source-contract change, not a harmless CSV variation.
+
+tick_poll_metrics.csv has these 25 ordered columns:
+
+run_id, poll_sequence, symbol, batch_sequence, requested_from_msc, requested_count, cursor_initialized_before, cursor_msc_before, cursor_occurrences_before, call_started_server_time_calculated, call_finished_server_time_calculated, call_started_gmt_time, call_finished_gmt_time, started_monotonic_us, finished_monotonic_us, duration_us, returned_count, copy_error, api_status, boundary_status, batch_capped, cursor_msc_after, cursor_occurrences_after, rows_persisted, outcome.
+
+events.csv has these 15 ordered columns:
+
+capture_server_time_calculated, last_quote_server_time, capture_gmt_time, capture_local_time, calculated_server_minus_gmt_seconds, last_quote_lag_ms, clock_quality, poll_sequence, code, symbol, detail, run_id, batch_sequence, interval_start_msc, interval_end_msc.
+
+run_id is required on both families and must match the catalogue run identity. Poll metrics also require symbol=XAUUSD. Event symbol is descriptive and may be empty or contain a collector key such as a symbol/timeframe label; do not incorrectly force it to equal XAUUSD. Event detail and symbol preserve empty values. Event codes are not restricted to a frozen enumeration so newly introduced collector events remain observable.
+
+### Occurrence identity and raw meaning
+
+The canonical row identity remains (source_epoch_id, data_record_ordinal), together with source object ID and SHA-256 provenance. poll_sequence, batch_sequence, event code, interval milliseconds and symbol are domain attributes only. They must never become primary keys, upsert keys or deduplication keys. The same poll can legitimately emit more than one event, and distinct source records must remain distinct even when all domain fields match.
+
+Server-calculated, last-quote, GMT and local clock columns are retained as their original naive broker/host timestamp strings. Monotonic microseconds and reported duration remain source integers. Do not silently convert server time to UTC, infer a local timezone, or recompute source duration and replace the reported value. The event interval endpoints are retained independently; zero and asymmetric endpoints can describe an invalid or partially known event boundary.
+
+### Typed facts and quality policy
+
+The two families use separate typed fact tables and separate occurrence-quality ledgers. Both ledgers use source_epoch_id, positive data_record_ordinal, source_object_id, source_sha256, quality_status (ACCEPTED, DEGRADED, REJECTED) and deterministic issue_codes_json. Fact tables contain only complete rows whose conversion is accepted or degraded. A rejected complete row stays represented in its quality ledger and immutable raw source but has no typed fact row.
+
+Poll metrics use exact booleans (true/false), strict base-10 integers and exact YYYY.MM.DD HH:MM:SS timestamp text. requested_count must be positive; returned_count is -1 only for an API error and otherwise lies in [0, requested_count]; counts, cursor values, errors and persisted-row counts cannot be negative; persisted rows cannot exceed returned rows; monotonic finish cannot precede start; and duration_us must equal the monotonic difference. Empty/error API outcomes, partial API errors, capped batches, unverified cursor boundaries, persistence failures and unknown status labels remain visible and are classified as degraded when their typed values are coherent. Contradictory combinations or unrepresentable values are rejected rather than silently normalized.
+
+Events require four syntactically valid source timestamp strings, signed clock offsets, non-negative poll/batch/interval counters, a non-empty event code and exact run_id. Unknown clock_quality labels are retained as degraded evidence; event codes and descriptive text are not dropped merely because they are new. Invalid typed values are rejected when occurrence identity remains unambiguous. The family-specific converters must not turn empty fields into zero or unknown labels into fabricated known values.
+
+### Append, partial-tail and transaction rules
+
+The adapters reuse the canonical logical CSV ordinal parser. Every complete logical record, including duplicate-looking records, receives the next ordinal. A single incomplete terminal record is not a fact; it remains represented in the immutable object digest/observed-row count and may become complete in a later append revision. An incomplete non-terminal row, blank logical row, surplus fields, invalid UTF-8, malformed non-terminal quoting, wrong header, wrong source identity, gzip CRC/EOF failure or unsafe archive history quarantines the source path. A malformed but complete-width row with invalid typed values can be REJECTED without losing its ordinal.
+
+For each baseline, append or quarantine reconciliation, the writer must parse and hash the complete current decompressed object, independently verify the accepted raw-byte prefix, verify archive file identity before/after open, check gzip EOF/CRC, exact row/header counts and typed persisted rows, and append only the unaccepted ordinal suffix. Do not trust the preflight prefix result as a replacement for transaction-time verification.
+
+Writes remain inside the caller-owned source-admission transaction. The writer owns no commit or checkpoint movement. Use one writer process, one source object at a time, one row conversion at a time, a maximum of 4,096 pending occurrence/fact rows, and sequential Appenders on each DuckDB connection. Persist source facts, quality ledgers, admission events and the accepted checkpoint atomically. A crash must not leave a checkpoint ahead of its facts.
+
+### Implementation boundary and challenge
+
+Reuse the existing csv_records.py ordinal authority, SQLite read-only catalogue snapshot and source_admission.py state machine. Generalize only the verified-source descriptor and catalogue verifier seams required for these two contracts; preserve the existing tick writer's public function, tick tables and current behavior. Add explicit poll and event converters, typed DDL, bounded archive writers, and tests for baseline, no-op, append, exact-prefix verification, duplicate domain values, rejected rows, degraded rows, partial tails, malformed source structure, transaction rollback and persisted-row verification.
+
+Do not build a plugin registry or a generic event bus. Do not merge the two fact families into one nullable mega-table. Do not infer tick continuity from poll metrics. Do not count empty CopyTicks polls as market ticks. Do not change the MT5 collector/exporter, active terminal or Common Files. This phase does not integrate a production worker, create research.duckdb, claim a live report or authorize a strategy/model.
