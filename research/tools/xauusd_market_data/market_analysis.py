@@ -279,6 +279,7 @@ class QuoteGapResult:
     intervals_without_quote_updates: int
     non_quote_update_count: int
     invalid_quote_count: int
+    outside_verified_intervals_count: int
     degraded_tick_count: int
     rejected_tick_count: int
     gap_count: int
@@ -671,7 +672,7 @@ def analyze_quote_gaps(
     intervals = _merge_intervals(verified_intervals)
     run_id = _single_run_id(rows, intervals)
     starts = _interval_starts(intervals)
-    non_quote_updates = invalid_quotes = 0
+    non_quote_updates = invalid_quotes = outside_coverage = 0
     degraded_ticks = rejected_ticks = 0
     eligible: list[TickObservation] = []
     for tick in rows:
@@ -681,14 +682,16 @@ def analyze_quote_gaps(
         if tick.quality_status == "REJECTED":
             rejected_ticks += 1
             continue
+        if _interval_index(tick.time_msc_server, intervals, starts) is None:
+            outside_coverage += 1
+            continue
         if not _is_quote_update(tick):
             non_quote_updates += 1
             continue
         if not _valid_quote(tick):
             invalid_quotes += 1
             continue
-        if _interval_index(tick.time_msc_server, intervals, starts) is not None:
-            eligible.append(tick)
+        eligible.append(tick)
     by_interval: list[list[TickObservation]] = [[] for _ in intervals]
     for tick in eligible:
         index = _interval_index(tick.time_msc_server, intervals, starts)
@@ -719,6 +722,7 @@ def analyze_quote_gaps(
         intervals_without_quote_updates=empty_intervals,
         non_quote_update_count=non_quote_updates,
         invalid_quote_count=invalid_quotes,
+        outside_verified_intervals_count=outside_coverage,
         degraded_tick_count=degraded_ticks,
         rejected_tick_count=rejected_ticks,
         gap_count=len(gaps),
