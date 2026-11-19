@@ -668,6 +668,41 @@ class ClockSamplesAdapterTests(unittest.TestCase):
             1,
         )
 
+    def test_existing_clock_epoch_binding_path_mismatch_fails_closed(self) -> None:
+        self.admit_manifest_baseline()
+        clock_result, clock_source, clock_raw = self.admit_clock_baseline([clock_row()])
+        self.db.execute(
+            f"""
+            UPDATE {CLOCK_MANIFEST_BINDING_TABLE}
+            SET manifest_source_relative_path=?
+            WHERE clock_source_epoch_id=?
+            """,
+            (
+                "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/other-run/manifest.csv",
+                clock_result.source_epoch_id,
+            ),
+        )
+        second = clock_row(
+            poll_sequence="12",
+            server_time_calculated="2026.11.19 10:01:15",
+            last_quote_server_time="2026.11.19 10:01:14",
+            gmt_time="2026.11.19 07:01:15",
+            local_time="2026.11.19 13:01:15",
+        )
+        with self.assertRaises(ClockManifestEpochChangedError):
+            self.append_clock_row(
+                previous_source=clock_source,
+                previous_raw=clock_raw,
+                row=second,
+            )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {CLOCK_FACT_TABLE} WHERE source_epoch_id=?",
+                (clock_result.source_epoch_id,),
+            ).fetchone()[0],
+            1,
+        )
+
     def test_existing_clock_epoch_missing_binding_cannot_rebind_on_append(self) -> None:
         self.admit_manifest_baseline()
         clock_result, clock_source, clock_raw = self.admit_clock_baseline([clock_row()])
