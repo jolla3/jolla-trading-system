@@ -21,6 +21,7 @@ import catalogue_snapshot
 from archive_catalogue import header_fingerprint, source_object_id
 from catalogue_snapshot import CatalogueIntegrityError
 from collector_csv_contracts import (
+    EXPECTED_SERVER,
     EXPECTED_SYMBOL,
     SESSIONS_SOURCE_CONTRACT,
     SESSIONS_SOURCE_NAMESPACE,
@@ -69,7 +70,7 @@ def session_row(**overrides: object) -> dict[str, str]:
         "day": "MONDAY",
         "session_index": "0",
         "from_seconds_after_midnight": "75600",
-        "to_seconds_after_midnight": "0",
+        "to_seconds_after_midnight": "28800",
         "from_hhmm": "21:00",
         "to_hhmm": "08:00",
     }
