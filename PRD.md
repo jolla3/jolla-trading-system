@@ -2989,11 +2989,11 @@ The next implementation gate is source-family dispatch through the existing sour
 
 ## 17.55 Source-family writer dispatch: design review and plan challenge (2026-11-19)
 
-**Status: design frozen for implementation; no dispatcher code or production worker is included yet.** The poll-metrics and collector-events adapters have passed their synthetic host regression gate (§17.54). This slice connects their existing callbacks to the already-transactional source-admission seam. It does not start LIVE ingestion.
+**Status: implementation committed; pinned-host validation pending.** The callback selector and integration tests are in `research/tools/xauusd_market_data/source_family_dispatch.py` and `tests/test_source_family_dispatch.py`. This remains a callback building block, not a production worker. The poll-metrics and collector-events adapters have passed their synthetic host regression gate (§17.54). This slice connects their existing callbacks to the already-transactional source-admission seam. It does not start LIVE ingestion.
 
 ### Narrow implementation contract
 
-Add `source_family_dispatch.py` as a deliberately small callback selector:
+The committed `source_family_dispatch.py` is a deliberately small callback selector:
 
 1. Resolve `FactWriter` from the exact `SourcePathKey.source_namespace`, never from filename suffix, row payload, symbol text or a guessed family.
 2. Keep exactly three supported writer routes: the existing `hfm-mt5-ticks-v1` route to `write_tick_archive_facts`; `hfm-mt5-poll-metrics-v1` to `write_tick_poll_metrics_archive_facts`; and `hfm-mt5-collector-events-v1` to `write_collector_events_archive_facts`.
@@ -3009,13 +3009,25 @@ Add `source_family_dispatch.py` as a deliberately small callback selector:
 
 **What is missing / still not authorized:** there is no serialized consumer that combines `build_path_snapshot()`, checkpoint lookup and `apply_snapshot()` into a production worker. The raw `ingest.py` is still archive/catalogue ingestion and must not be modified to pretend it is the normalized loader. The dispatcher is a tested callback building block, not proof that any file is being loaded. A future worker needs its own design, writer-lock lifecycle, recovery, dry-run/observability and LIVE operator gate.
 
-### Required tests before accepting dispatch
+### Host validation required before accepting dispatch
 
-- The resolver returns the exact existing tick writer and the correct dedicated writer for each auxiliary namespace.
-- Unknown namespaces fail closed and never route to the tick writer.
-- Schema initialization creates the three fact/quality families after admission state and is safe to call twice.
-- Each auxiliary family completes a real `apply_snapshot()` baseline and append using the dispatcher callback; assert facts, ordinal quality rows, accepted checkpoint and no duplicate prefix insertion.
-- A malformed archive/writer exception rolls back the new epoch, control row, admission event, checkpoint, quality rows and facts together.
-- Existing tick-writer, source-admission, catalogue-snapshot and complete research suites remain green.
+The new dispatch module defines six tests in `test_source_family_dispatch.py`: exact route identity, unknown namespace rejection, idempotent schema initialization, poll baseline/append through `apply_snapshot`, events baseline/append through `apply_snapshot`, and full baseline rollback after a gzip CRC failure occurring after a 4,096-row Appender flush.
 
-No quote, clock, completed/forming bar, session, symbol specification, manifest or JSON snapshot family is added to this dispatcher. No active collector, MT5 terminal, Common Files, raw archive, production research database, formulas or market-analysis outputs are changed by this design.
+Run from the repository root on the pinned host:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_source_family_dispatch.py' -v
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -q
+~~~
+
+The dispatch tests and full suite have not yet been run. Acceptance requires both commands to pass without ResourceWarnings. A synthetic test pass proves software behavior only. It does not authorize a production worker or HFM LIVE ingestion.
+
+No quote, clock, completed/forming bar, session, symbol specification, manifest or JSON snapshot family is added to this dispatcher. No active collector, MT5 terminal, Common Files, raw archive, production research database, formulas or market-analysis outputs are changed by this implementation.
