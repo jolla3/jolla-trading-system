@@ -276,6 +276,8 @@ class QuoteGapResult:
     metadata: MetricMetadata
     covered_interval_count: int
     intervals_without_quote_updates: int
+    non_quote_update_count: int
+    invalid_quote_count: int
     gap_count: int
     min_gap_ms: int | None
     median_gap_ms: Decimal | None
@@ -324,6 +326,8 @@ class BarIntegrityResult:
     degraded_observation_count: int
     rejected_observation_count: int
     invalid_ohlc_count: int
+    out_of_order_count: int
+    out_of_order_occurrences: tuple[str, ...]
     duplicate_sightings: int
     conflicting_key_count: int
     conflicting_sightings: int
@@ -654,13 +658,24 @@ def analyze_quote_gaps(
     intervals = _merge_intervals(verified_intervals)
     run_id = _single_run_id(rows, intervals)
     starts = _interval_starts(intervals)
-    eligible = [
-        t for t in rows
-        if t.quality_status == "ACCEPTED"
-        and _is_quote_update(t)
-        and _valid_quote(t)
-        and _interval_index(t.time_msc_server, intervals, starts) is not None
-    ]
+    non_quote_updates = invalid_quotes = 0
+    degraded_ticks = rejected_ticks = 0
+    eligible: list[TickObservation] = []
+    for tick in rows:
+        if tick.quality_status == "DEGRADED":
+            degraded_ticks += 1
+            continue
+        if tick.quality_status == "REJECTED":
+            rejected_ticks += 1
+            continue
+        if not _is_quote_update(tick):
+            non_quote_updates += 1
+            continue
+        if not _valid_quote(tick):
+            invalid_quotes += 1
+            continue
+        if _interval_index(tick.time_msc_server, intervals, starts) is not None:
+            eligible.append(tick)
     by_interval: list[list[TickObservation]] = [[] for _ in intervals]
     for tick in eligible:
         index = _interval_index(tick.time_msc_server, intervals, starts)
@@ -689,6 +704,8 @@ def analyze_quote_gaps(
         ),
         covered_interval_count=len(intervals),
         intervals_without_quote_updates=empty_intervals,
+        non_quote_update_count=non_quote_updates,
+        invalid_quote_count=invalid_quotes,
         gap_count=len(gaps),
         min_gap_ms=(int(stats[0]) if stats[0] is not None else None),
         median_gap_ms=stats[3],
@@ -903,8 +920,15 @@ def analyze_bar_integrity(
     groups: dict[tuple[str, int], list[BarObservation]] = {}
     forming = degraded = rejected = invalid = 0
     invalid_refs: list[str] = []
+    out_of_order_refs: list[str] = []
+    previous_open_by_timeframe: dict[str, int] = {}
     valid_observations = 0
     for index, bar in enumerate(rows):
+        previous_open = previous_open_by_timeframe.get(bar.timeframe)
+        if previous_open is not None and bar.open_time_msc < previous_open:
+            out_of_order_refs.append(bar.occurrence_id or f"bar-index-{index}")
+        if previous_open is None or bar.open_time_msc > previous_open:
+            previous_open_by_timeframe[bar.timeframe] = bar.open_time_msc
         if not bar.is_completed:
             forming += 1
             continue
@@ -965,6 +989,8 @@ def analyze_bar_integrity(
         degraded_observation_count=degraded,
         rejected_observation_count=rejected,
         invalid_ohlc_count=invalid,
+        out_of_order_count=len(out_of_order_refs),
+        out_of_order_occurrences=tuple(out_of_order_refs),
         duplicate_sightings=duplicate_sightings,
         conflicting_key_count=conflicting_keys,
         conflicting_sightings=conflicting_sightings,
@@ -999,8 +1025,12 @@ def analyze_clocks(
     and calculated-server-minus-last-quote are reported as observed offsets/
     lags only. TimeGMT and TimeLocal depend on the terminal host configuration.
     """
-    if offset_change_threshold_ms < 0:
-        raise AnalysisInputError("offset_change_threshold_ms must be non-negative")
+    if (
+        isinstance(offset_change_threshold_ms, bool)
+        or not isinstance(offset_change_threshold_ms, int)
+        or offset_change_threshold_ms < 0
+    ):
+        raise AnalysisInputError("offset_change_threshold_ms must be a non-negative integer")
     rows = list(observations)
     run_id = _single_run_id(rows)
     previous_sequence = 0
