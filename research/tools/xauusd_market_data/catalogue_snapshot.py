@@ -806,8 +806,6 @@ def _parse_tick_csv(
                         )
                     complete_records += 1
 
-                    complete_records += 1
-
             except csv.Error as exc:
                 # csv.reader(strict=True) does not yield an unterminated quoted
                 # final record. The old DictReader path counted that tail as an
@@ -1030,7 +1028,7 @@ def build_path_snapshot(
         verified_by_id: dict[str, _VerifiedObject] = {}
         for item in view.observations:
             verified_by_id[item.source_object_id] = _verify_object(
-                archive_root, item.object, view.source_run_id, cache
+                archive_root, item.object, view.source_run_id, cache, contract
             )
         if head_observation.source_object_id == checkpoint.source_object_id:
             current_verified = accepted_verified
