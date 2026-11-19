@@ -435,6 +435,7 @@ def write_auxiliary_csv_archive_facts(
                                 ) from exc
                             if (
                                 not isinstance(issue_codes, list)
+                                or not all(isinstance(item, str) for item in issue_codes)
                                 or tuple(issue_codes) != converted.issue_codes
                                 or list(issue_codes) != sorted(set(issue_codes))
                                 or json.dumps(issue_codes, separators=(",", ":"))
