@@ -157,10 +157,11 @@ def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
         )
 
     relative = key.source_relative_path
+    if not isinstance(relative, str):
+        raise SourceContractError("source path must be text")
     path = PurePosixPath(relative)
     if (
-        not isinstance(relative, str)
-        or not relative
+        not relative
         or path.is_absolute()
         or ".." in path.parts
         or "\\" in relative
