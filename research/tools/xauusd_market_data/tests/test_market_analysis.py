@@ -165,6 +165,8 @@ class TickFrequencyTests(unittest.TestCase):
         self.assertEqual(result.tick_count, 3)
         self.assertEqual(result.quote_update_count, 2)
         self.assertEqual(result.metadata.excluded_count, 2)
+        self.assertEqual(result.metadata.degraded_count, 1)
+        self.assertEqual(result.metadata.rejected_count, 0)
         self.assertEqual(result.ticks_per_second, D("1.2"))
         self.assertEqual(result.quote_updates_per_second, D("0.8"))
 
@@ -191,6 +193,7 @@ class SpreadTests(unittest.TestCase):
             tick(3, 300, "100.00", "100.70", flags=analysis.TICK_FLAG_LAST),
             tick(4, 400, "100.00", "100.40", flags=analysis.TICK_FLAG_BID, quality="DEGRADED"),
             tick(5, 500, "100.50", "100.40", flags=analysis.TICK_FLAG_ASK),
+            tick(6, 600, flags=analysis.TICK_FLAG_ASK, quality="REJECTED"),
         ]
         result = analysis.analyze_spread_distribution(
             rows, tick_size=D("0.01"), source_set_fingerprint=SOURCE_HASH
@@ -199,13 +202,16 @@ class SpreadTests(unittest.TestCase):
         self.assertEqual(result.non_quote_update_count, 1)
         self.assertEqual(result.invalid_quote_count, 1)
         self.assertEqual(result.degraded_tick_count, 1)
+        self.assertEqual(result.rejected_tick_count, 1)
+        self.assertEqual(result.metadata.degraded_count, 1)
+        self.assertEqual(result.metadata.rejected_count, 1)
         self.assertEqual(result.min_price_units, D("0.30"))
         self.assertEqual(result.max_price_units, D("0.50"))
         self.assertEqual(result.mean_price_units, D("0.40"))
         self.assertEqual(result.median_price_units, D("0.40"))
         self.assertEqual(result.p95_price_units, D("0.50"))
         self.assertEqual(result.median_points, D("40"))
-        self.assertEqual(result.metadata.excluded_count, 3)
+        self.assertEqual(result.metadata.excluded_count, 4)
 
     def test_empty_spread_sample_returns_null_statistics(self) -> None:
         result = analysis.analyze_spread_distribution(
@@ -443,7 +449,11 @@ class ClockTests(unittest.TestCase):
                 clock_quality="calculated_only",
             ),
         ]
-        result = analysis.analyze_clocks(rows, source_set_fingerprint=SOURCE_HASH)
+        result = analysis.analyze_clocks(
+            rows,
+            source_set_fingerprint=SOURCE_HASH,
+            offset_change_threshold_ms=999,
+        )
         self.assertEqual(result.server_minus_gmt_min_ms, 7_200_000)
         self.assertEqual(result.server_minus_gmt_max_ms, 7_201_000)
         self.assertEqual(result.server_minus_gmt_median_ms, D("7200000"))
@@ -470,6 +480,8 @@ class ClockTests(unittest.TestCase):
         result = analysis.analyze_clocks(rows, source_set_fingerprint=SOURCE_HASH)
         self.assertEqual(result.metadata.eligible_count, 0)
         self.assertEqual(result.metadata.excluded_count, 1)
+        self.assertEqual(result.metadata.degraded_count, 1)
+        self.assertEqual(result.metadata.rejected_count, 0)
         self.assertIsNone(result.server_minus_gmt_median_ms)
 
 
