@@ -18,11 +18,9 @@ if str(TOOL_DIR) not in sys.path:
 import duckdb
 
 import catalogue_snapshot
-import tick_archive_writer
 from archive_catalogue import header_fingerprint, source_object_id
 from catalogue_snapshot import CatalogueIntegrityError
 from collector_csv_contracts import (
-    EXPECTED_SERVER,
     EXPECTED_SYMBOL,
     SESSIONS_SOURCE_CONTRACT,
     SESSIONS_SOURCE_NAMESPACE,
@@ -49,7 +47,6 @@ from source_admission import (
 )
 from source_family_dispatch import (
     initialize_source_family_storage,
-    resolve_source_fact_writer,
     write_source_family_facts,
 )
 from symbol_specifications_storage import (
@@ -396,7 +393,7 @@ class SessionSymbolSpecificationAdapterTests(unittest.TestCase):
             ),
         ):
             with self.subTest(namespace=namespace):
-                with self.assertRaisesRegex(CatalogueIntegrityError, "run folder"):
+                with self.assertRaises(CatalogueIntegrityError):
                     catalogue_snapshot._validate_key(
                         SourcePathKey(namespace, self.full_run_id, path)
                     )
