@@ -3553,3 +3553,12 @@ For both families, a parseable but invalid OHLC/numeric/domain row is REJECTED w
 #### Required tests
 
 Static exact-header parity against the MQL5 writer; path/run/timeframe/calendar-date checks; XAUUSD-only symbol; all five timeframe cases; valid and invalid OHLC/decimal/integer/boolean data; completed chronology within one source path and rollback on regression; historical-seed preservation; forming interleaving/repeated bar-open/duplicate-state occurrences retained by ordinal; no cadence or global timestamp-order assumptions; baseline, append and no-op; wrong header, malformed UTF-8, CRC/prefix/hash failure and rollback after a flushed batch; and eight-family dispatcher/schema initialization. Operator acceptance requires both focused modules, dispatcher and full warning-visible suite on the pinned host. This design does not authorize LIVE ingestion or production-worker execution.
+
+
+### 16.8.64 Completed-bar and forming-bar adapter implementation status (2026-11-19)
+
+The two adapters now exist in the active branch and are registered through the explicit eight-family dispatcher. Files added: `completed_bars_storage.py`, `forming_bar_samples_storage.py`, and `tests/test_bar_source_adapters.py`. The family contracts and exact run-folder validation are in `collector_csv_contracts.py`; catalogue key validation was aligned in `catalogue_snapshot.py`; the existing bounded auxiliary writer allow-list and family dispatcher were extended without changing transaction ownership.
+
+Completed-bar source conversion validates the filename date/timeframe against each row and checks strictly increasing times across all source occurrences, including rows that are otherwise REJECTED. The post-write typed-fact chronology query remains a second invariant check. Forming-bar source conversion preserves all occurrence ordinals and imposes no global ordering or cadence assumption. The existing MQL5 source remains unchanged.
+
+**Verification remains pending.** The remote branch edit did not execute Python/DuckDB tests on the user's pinned host; no green status is claimed. Run the focused new module, the dispatcher module and then all research tests with ResourceWarnings visible. The milestone remains pending until these three gates pass. The adapters are synthetic-tested by source fixtures only; they do not authorize LIVE admission, a production DuckDB, integrated worker execution or scale/SLO acceptance.
