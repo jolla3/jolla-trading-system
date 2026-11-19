@@ -650,7 +650,7 @@ Pinned-host results (operator-run, not CI):
 
 The catalogue and complete-suite commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The printed malformed-UTF-8 ERROR line is expected negative-path output from a dry-run test.
 
-This accepts synthetic adapter behavior and regression compatibility only. It does not prove HFM LIVE ingestion, source completeness/cadence, production worker dispatch, normalized DuckDB operation, a LIVE report or an ingestion/freshness SLO. Next implementation slice: design and challenge a dispatcher restricted to these two allow-listed families and the existing source-admission transaction. Keep the tick writer separate and unchanged; do not add quote/clock/bar/session/spec/manifest or JSON snapshot families without their own contracts and tests.
+This accepts synthetic adapter behavior and regression compatibility only. It does not prove HFM LIVE ingestion, source completeness/cadence, production worker operation, normalized DuckDB operation, a LIVE report or an ingestion/freshness SLO. The subsequent callback-dispatch implementation and its separate pending host gate are documented below.
 
 ### Explicit source-family writer dispatch — implementation committed, host validation pending (2026-11-19)
 
