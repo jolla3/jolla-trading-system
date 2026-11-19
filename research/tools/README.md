@@ -579,3 +579,15 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
 ~~~
 
 These profiles use deterministic synthetic inputs only. The seven functions still accept materialized DTO collections, and process-level RSS includes those inputs. This does not accept million-record scale, bounded source adapters, HFM LIVE report lineage, production DuckDB integration or an SLO. Do not run a 1m profile until the warning-visible full suite is clean and current host memory headroom has been reviewed.
+
+### Final warning-visible host acceptance (2026-11-19)
+
+The operator reran the repaired test module and the complete research suite after pulling the final fixture fix:
+
+- `test_archive_catalogue.py`: **49/49 passed in 0.371 seconds**.
+- Complete `test_*.py` suite: **381/381 passed in 22.747 seconds**.
+- Both commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted.
+
+The printed `ERROR run=...` for `broken-live-run/manifest.csv` is deliberate negative-path output from `test_selected_dry_run_manifest_error_returns_nonzero`. It verifies that invalid UTF-8 manifest bytes cause dry-run failure and no archive publication. It does not indicate a unittest failure.
+
+The 10k/100k synthetic benchmark also completed for all seven functions with stable three-repeat digests; its exact measurements are above. This closes the warning-visible unit-test and initial synthetic profile gate only. It does not approve a 1m run until host memory headroom is checked, nor does it accept streaming adapters, source-row lineage, production DuckDB, a descriptive LIVE report or an SLO.
