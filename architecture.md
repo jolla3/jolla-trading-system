@@ -3393,3 +3393,42 @@ The commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. 
 This accepts the quote adapter's synthetic contract, conversion, occurrence identity, append/replay and transactional failure behavior, plus its exact route through the four-family dispatcher. It does not establish HFM LIVE source ingestion, live coverage, production worker operation, production DuckDB, a LIVE report or an SLO. No MT5 collector/runtime, Common Files, raw archive or production database was changed.
 
 **Next prerequisite for clock samples:** implement an ordered manifest-history validator/projection that proves, per source run, collector identity/version, LIVE account mode, exact HFM server, run identity and the exact configured-symbol set containing only XAUUSD. The two-column manifest is an ordered event history, not a last-value dictionary; duplicate/repeated keys need explicit per-key semantics. Do not register or ingest `clock_samples.csv` until that proof is available and tested.
+
+
+### 16.8.57 Ordered collector-manifest adapter: design and challenge (2026-11-19)
+
+**Decision:** implement the v1.06 run-local `manifest.csv` history as the next source family, before clock samples. The collector's `AppendManifest` writes exactly `field,value` and appends rows; repeated `run_status` and uniquely numbered tick-stream transition keys are intentional. A normal dictionary conversion would destroy evidence.
+
+#### Source identity and storage
+
+- Exact namespace `hfm-mt5-manifest-history-v1`, exact run-local filename `manifest.csv`, exact ordered headers `("field", "value")`.
+- No row-level `run_id` or symbol column. The verified `SourcePathKey` binds the path to LIVE / HFMarketsKE-Live2 / run ID. The row whose field is `run_id` must independently match the run ID encoded in that key.
+- Persist every field/value occurrence by `(source_epoch_id, data_record_ordinal)`, retaining raw values, object/hash provenance and a separate quality record. Do not deduplicate by field name.
+- Add a derived run-scope projection keyed to its manifest `source_epoch_id`. Projection writes happen inside the same `source_admission.apply_snapshot()` transaction as raw occurrences, quality and checkpoint. The projection is not a replacement for the ordered raw history.
+- Unknown keys remain visible as DEGRADED raw occurrences and never participate in scope proof. Critical identity or lifecycle contradictions produce an unverified/contradictory projection; they are never repaired by last-write-wins.
+
+#### Exact v1.06 validation
+
+The collector emits `collector_name=JollaGoldReadOnlyCollector`, `collector_version=1.06`, `run_id`, `account_mode`, `server`, `broker_company`, `configured_symbols`, account/terminal observations and collection settings. Startup writes `run_status=STARTING`; successful initialization appends `RUNNING`; normal deinitialization appends `STOPPED`. Early failure can append `FAILED_NO_SYMBOLS` or `FAILED_TIMER`. Valid observed lifecycle prefixes are therefore STARTING; STARTING→RUNNING; STARTING→RUNNING→STOPPED; or STARTING→FAILED_NO_SYMBOLS/FAILED_TIMER. A partial STARTING prefix is stored but cannot authorize clocks.
+
+The scope projection is VERIFIED_XAUUSD only when collector/version, run ID, LIVE mode and exact server agree with the source key/catalogue, `configured_symbols` parses to the one-element set `{"XAUUSD"}`, and RUNNING is present in a valid lifecycle. Multi-symbol/other-symbol configuration is OUT_OF_SCOPE. Missing required fields or an incomplete lifecycle is PENDING. Contradictory critical identity/history is CONTRADICTORY. Parse the comma-separated configuration with explicit trimming and reject empty or duplicate tokens; retain the raw source value.
+
+Tick-stream history is written with keys `tick_stream_state_<SafeName(symbol)>_<positive transition>`, carrying known v1.06 statuses. Keep each transition and validate numbering/status; preserve final-status and final-cursor-stalled rows as a pair per symbol. These are collector lifecycle observations, not market records. Preserve start/stop/deinit clock strings as raw naive text. Trade-allowed values are observations, never permission.
+
+#### Cross-family authorization boundary
+
+A future clock writer must query the run-scope projection and prove that it belongs to the manifest path's current active epoch: join the projection's `source_epoch_id` to `source_path_control.active_source_epoch_id`, require the manifest path state ACTIVE, and require VERIFIED_XAUUSD. This makes a quarantined manifest fail closed even if an older projection row remains. Reconciliation must build a fresh projection for the new epoch. Never infer clock scope from path names or the four clock columns themselves.
+
+#### Challenge / failure matrix
+
+- Reject/quarantine a path/run identity mismatch; never trust the manifest's `run_id` row without comparing it to the path key.
+- Do not permit repeated critical configuration fields to overwrite earlier values. Preserve their occurrences but make the projection contradictory/unusable.
+- Preserve legal `run_status` lifecycle order and numbered per-symbol transitions; do not deduplicate.
+- Keep unknown extension keys as DEGRADED for forward auditability, but exclude them from the scope projection.
+- Preserve a valid partial manifest prefix as PENDING; do not mark it out of scope merely because RUNNING has not yet been appended.
+- Ensure a quarantined or superseded manifest epoch cannot authorize a clock source.
+- Avoid event-sourcing infrastructure, a second source checkpoint service, additional writers or a plugin framework.
+
+The implementation should reuse the strict logical CSV reader, exact source contract, bounded auxiliary writer and source-admission callback. One writer, one transaction, sequential Appenders and the existing 4,096-occurrence ceiling remain. Synthetic tests must cover header/path identity, repeated-key semantics, configured-symbol parsing, lifecycle transitions, partial prefixes, append/CRC rollback and active-epoch clock-scope refusal.
+
+No clock route, production worker, production database, HFM LIVE ingestion or report is approved by this design. See PRD §17.58.
