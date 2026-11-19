@@ -334,6 +334,23 @@ class JsonSnapshotStorageTests(unittest.TestCase):
         )
         self.assertEqual(children, ())
 
+    def test_finite_python_float_occurrences_are_json_numbers(self) -> None:
+        children = storage.extract_snapshot_occurrences(
+            {"measurements": [1.25, -0.0]},
+            parent_snapshot_object_id="a" * 64,
+            parent_snapshot_sha256="b" * 64,
+        )
+        self.assertEqual(
+            [(item.value_kind, item.value_json) for item in children],
+            [("NUMBER", "1.25"), ("NUMBER", "-0.0")],
+        )
+        with self.assertRaisesRegex(storage.SnapshotLineageError, "non-finite float"):
+            storage.extract_snapshot_occurrences(
+                {"measurements": [float("inf")]},
+                parent_snapshot_object_id="a" * 64,
+                parent_snapshot_sha256="b" * 64,
+            )
+
     def test_forming_bar_is_singleton_pointer_without_array_index(self) -> None:
         packet = make_packet()
         projection_children = storage.extract_snapshot_occurrences(
