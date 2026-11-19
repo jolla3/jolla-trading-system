@@ -872,3 +872,14 @@ The v1.06 quote adapter maps exactly the 20 source columns; run identity resolve
 At corrected branch HEAD `4d7c1513789746cb79807a935571305a820285e3`, pinned-host tests passed: quote adapter **14/14**, dispatcher **6/6**, complete research suite **419/419** in 23.003 s. All commands used `-B -W always::ResourceWarning`; none appeared. The malformed UTF-8 `ERROR` diagnostic is expected negative-path test output. This accepts synthetic adapter behavior and dispatcher compatibility only, not HFM LIVE ingestion, production worker/database, report or SLO.
 
 Clock samples remain blocked until an ordered manifest-history adapter proves each run's exact `configured_symbols` set is XAUUSD-only. Preserve the manifest as an ordered two-column history with explicit repeated-key semantics; do not collapse it into a last-write-wins dictionary.
+
+
+## 58. Ordered manifest history: next source-family design (2026-11-19)
+
+Next implement only the v1.06 run-local `manifest.csv`: exact `field,value` header, no row-level run_id/symbol, path-bound run identity, ordered source occurrences by `(source_epoch_id, data_record_ordinal)`. Preserve repeated keys. Never flatten to a last-write-wins dictionary.
+
+Validate collector name/version, run_id against the path, LIVE mode, exact HFM server and `configured_symbols`. Only a parsed one-symbol set `{"XAUUSD"}` plus a valid lifecycle containing RUNNING can produce VERIFIED_XAUUSD scope. `run_status` is STARTING→RUNNING→STOPPED, or STARTING→FAILED_NO_SYMBOLS/FAILED_TIMER; a partial STARTING prefix is PENDING. Preserve numbered `tick_stream_state_<symbol>_<transition>` history, final status/cursor pairs, unknown keys as DEGRADED and raw naive clocks. Identity/lifecycle contradictions never authorize clocks.
+
+Persist raw manifest facts and quality separately from a source-epoch-linked run-scope projection. A future clock adapter must require that projection's epoch equals the manifest path control's current active epoch and that the path is not quarantined. Unknown/partial manifests cannot establish symbol scope.
+
+Reuse the existing bounded writer and caller-owned admission transaction. Test strict header/path identity, configured-symbol edge cases, lifecycle/repeat-key rules, partial snapshots, append/CRC rollback and fail-closed clock-scope lookup. No clock route, production worker/database or LIVE ingestion until manifest and clock gates are separately accepted. See PRD §17.58 and architecture §16.8.57.
