@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Mapping
 
@@ -590,16 +591,28 @@ def write_manifest_history_archive_facts(
     return result
 
 
-def has_verified_xauusd_manifest_scope(
+@dataclass(frozen=True)
+class VerifiedManifestScope:
+    """Current manifest checkpoint that proves one run is XAUUSD-only."""
+
+    run_id: str
+    source_relative_path: str
+    source_epoch_id: str
+    source_object_id: str
+    source_sha256: str
+    record_count: int
+
+
+def get_verified_xauusd_manifest_scope(
     db: duckdb.DuckDBPyConnection,
     run_id: str,
-) -> bool:
-    """Return true only for the current active, non-quarantined manifest epoch."""
+) -> VerifiedManifestScope | None:
+    """Return current verified scope only for the one active manifest path."""
     if not isinstance(run_id, str):
-        return False
+        return None
     parts = run_id.split("|", 2)
     if len(parts) != 3 or parts[0] != EXPECTED_MODE or parts[1] != EXPECTED_SERVER:
-        return False
+        return None
     source_run_id = parts[2]
     rows = db.execute(
         f"""
@@ -627,10 +640,8 @@ def has_verified_xauusd_manifest_scope(
     ).fetchall()
 
     if len(rows) != 1:
-        return False
-
-    candidates = []
-    for (
+        return None
+    (
         relative_path,
         epoch_id,
         state,
@@ -643,40 +654,17 @@ def has_verified_xauusd_manifest_scope(
         checkpoint_object_id,
         checkpoint_sha256,
         checkpoint_record_count,
-    ) in rows:
-        path = PurePosixPath(relative_path)
-        if path.parts == (
-            "JollaResearch",
-            "HFM",
-            EXPECTED_MODE,
-            EXPECTED_SERVER,
-            source_run_id,
-            "manifest.csv",
-        ):
-            candidates.append(
-                (
-                    epoch_id, state, quarantine_id, scope_status,
-                    scope_object_id, scope_sha256, scope_record_count,
-                    checkpoint_epoch, checkpoint_object_id, checkpoint_sha256,
-                    checkpoint_record_count,
-                )
-            )
-    if len(candidates) != 1:
-        return False
-    (
-        epoch_id,
-        state,
-        quarantine_id,
-        scope_status,
-        scope_object_id,
-        scope_sha256,
-        scope_record_count,
-        checkpoint_epoch,
-        checkpoint_object_id,
-        checkpoint_sha256,
-        checkpoint_record_count,
-    ) = candidates[0]
-    return (
+    ) = rows[0]
+    if PurePosixPath(relative_path).parts != (
+        "JollaResearch",
+        "HFM",
+        EXPECTED_MODE,
+        EXPECTED_SERVER,
+        source_run_id,
+        "manifest.csv",
+    ):
+        return None
+    if not (
         isinstance(epoch_id, str)
         and state == "ACTIVE"
         and quarantine_id is None
@@ -685,4 +673,27 @@ def has_verified_xauusd_manifest_scope(
         and scope_object_id == checkpoint_object_id
         and scope_sha256 == checkpoint_sha256
         and scope_record_count == checkpoint_record_count
+        and isinstance(scope_object_id, str)
+        and isinstance(scope_sha256, str)
+        and re.fullmatch(r"[0-9a-f]{64}", scope_sha256) is not None
+        and isinstance(scope_record_count, int)
+        and not isinstance(scope_record_count, bool)
+        and scope_record_count >= 0
+    ):
+        return None
+    return VerifiedManifestScope(
+        run_id=run_id,
+        source_relative_path=relative_path,
+        source_epoch_id=epoch_id,
+        source_object_id=scope_object_id,
+        source_sha256=scope_sha256,
+        record_count=scope_record_count,
     )
+
+
+def has_verified_xauusd_manifest_scope(
+    db: duckdb.DuckDBPyConnection,
+    run_id: str,
+) -> bool:
+    """Boolean convenience wrapper around the current scope descriptor."""
+    return get_verified_xauusd_manifest_scope(db, run_id) is not None
