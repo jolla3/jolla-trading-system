@@ -883,3 +883,12 @@ Validate collector name/version, run_id against the path, LIVE mode, exact HFM s
 Persist raw manifest facts and quality separately from a source-epoch-linked run-scope projection. A future clock adapter must require that projection's epoch equals the manifest path control's current active epoch and that the path is not quarantined. Unknown/partial manifests cannot establish symbol scope.
 
 Reuse the existing bounded writer and caller-owned admission transaction. Test strict header/path identity, configured-symbol edge cases, lifecycle/repeat-key rules, partial snapshots, append/CRC rollback and fail-closed clock-scope lookup. No clock route, production worker/database or LIVE ingestion until manifest and clock gates are separately accepted. See PRD §17.58 and architecture §16.8.57.
+
+
+## 59. Manifest-history adapter implementation staged (2026-11-19)
+
+Code head `d24705e90f03df6663a780325cc91e40b45b7b4a` adds the fifth exact writer, root-level run-bound `manifest.csv` contract, ordered field/value facts and quality, plus a derived scope projection tied to the active source epoch/checkpoint. Exact identity and XAUUSD-only configuration plus valid RUNNING lifecycle are required. Duplicate singleton keys, invalid lifecycle/transition history and unconfigured tick-state symbols fail closed. Unknown and malformed-but-readable optional entries remain DEGRADED raw evidence.
+
+The cross-family helper requires exactly one exact run-local manifest path in ACTIVE control state, no quarantine, and matching active epoch/object/SHA/record count between projection and checkpoint. It is ready to serve as a prerequisite for a future clock adapter; no clock route is registered.
+
+**Host validation pending:** 24 focused synthetic tests were added. The earlier 419/419 pinned-host result predates this adapter. Run focused manifest tests, dispatcher tests and the complete warning-visible suite before accepting it. No HFM LIVE ingestion, production worker/database or SLO is claimed.
