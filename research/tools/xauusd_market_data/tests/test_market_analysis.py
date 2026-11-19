@@ -41,6 +41,12 @@ def tick(
     )
 
 
+def verified_interval(
+    start_msc: int, end_msc: int, run_id: str = "synthetic-run"
+) -> analysis.VerifiedInterval:
+    return verified_interval(start_msc, end_msc, run_id=run_id)
+
+
 def bar(
     timeframe: str,
     open_time: int,
@@ -78,7 +84,7 @@ class AnalysisInputContractTests(unittest.TestCase):
     def test_sha256_fingerprint_is_required(self) -> None:
         with self.assertRaises(analysis.AnalysisInputError):
             analysis.analyze_spread_distribution(
-                [], tick_size=D("0.01"), source_set_fingerprint="synthetic"
+                [], verified_intervals=[], tick_size=D("0.01"), source_set_fingerprint="synthetic"
             )
 
     def test_tick_sequence_must_be_strictly_increasing(self) -> None:
@@ -95,7 +101,10 @@ class AnalysisInputContractTests(unittest.TestCase):
         rows = [tick(1, 200), tick(2, 100)]
         with self.assertRaises(analysis.AnalysisInputError):
             analysis.analyze_spread_distribution(
-                rows, tick_size=D("0.01"), source_set_fingerprint=SOURCE_HASH
+                rows,
+                verified_intervals=[verified_interval(0, 1000)],
+                tick_size=D("0.01"),
+                source_set_fingerprint=SOURCE_HASH,
             )
 
     def test_mixed_collector_runs_are_rejected(self) -> None:
@@ -105,6 +114,7 @@ class AnalysisInputContractTests(unittest.TestCase):
                     tick(1, 100, run_id="capture-a"),
                     tick(2, 200, run_id="capture-b"),
                 ],
+                verified_intervals=[verified_interval(0, 1000, run_id="capture-a")],
                 tick_size=D("0.01"),
                 source_set_fingerprint=SOURCE_HASH,
             )
@@ -122,6 +132,7 @@ class AnalysisInputContractTests(unittest.TestCase):
     def test_result_metadata_retains_exact_run_identity(self) -> None:
         result = analysis.analyze_spread_distribution(
             [tick(1, 100, run_id="hfm-run-20261119")],
+            verified_intervals=[verified_interval(0, 1000, run_id="hfm-run-20261119")],
             tick_size=D("0.01"),
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -137,6 +148,7 @@ class AnalysisInputContractTests(unittest.TestCase):
             gmt_time=datetime(2026, 11, 19, 10, 0, tzinfo=timezone.utc),
             local_time=datetime(2026, 11, 19, 13, 0, tzinfo=timezone.utc),
             clock_quality="calculated_only",
+                run_id="synthetic-run",
         )
         with self.assertRaises(analysis.AnalysisInputError):
             analysis.analyze_clocks([observation], source_set_fingerprint=SOURCE_HASH)
@@ -196,7 +208,10 @@ class SpreadTests(unittest.TestCase):
             tick(6, 600, flags=analysis.TICK_FLAG_ASK, quality="REJECTED"),
         ]
         result = analysis.analyze_spread_distribution(
-            rows, tick_size=D("0.01"), source_set_fingerprint=SOURCE_HASH
+            rows,
+            verified_intervals=[verified_interval(0, 1000)],
+            tick_size=D("0.01"),
+            source_set_fingerprint=SOURCE_HASH,
         )
         self.assertEqual(result.valid_quote_count, 2)
         self.assertEqual(result.non_quote_update_count, 1)
@@ -216,6 +231,7 @@ class SpreadTests(unittest.TestCase):
     def test_empty_spread_sample_returns_null_statistics(self) -> None:
         result = analysis.analyze_spread_distribution(
             [tick(1, 100, flags=analysis.TICK_FLAG_LAST)],
+            verified_intervals=[verified_interval(0, 1000)],
             tick_size=D("0.01"),
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -349,8 +365,8 @@ class SessionTests(unittest.TestCase):
         result = analysis.analyze_sessions(
             rows,
             sessions=[
-                analysis.SessionWindow("session-a", 0, 1000),
-                analysis.SessionWindow("session-b", 2000, 3000),
+                analysis.SessionWindow("session-a", 0, 1000, run_id="synthetic-run"),
+                analysis.SessionWindow("session-b", 2000, 3000, run_id="synthetic-run"),
             ],
             verified_intervals=[analysis.VerifiedInterval(0, 3000)],
             tick_size=D("0.01"),
@@ -369,8 +385,8 @@ class SessionTests(unittest.TestCase):
             analysis.analyze_sessions(
                 [],
                 sessions=[
-                    analysis.SessionWindow("a", 0, 1000),
-                    analysis.SessionWindow("b", 900, 2000),
+                    analysis.SessionWindow("a", 0, 1000, run_id="synthetic-run"),
+                    analysis.SessionWindow("b", 900, 2000, run_id="synthetic-run"),
                 ],
                 verified_intervals=[analysis.VerifiedInterval(0, 2000)],
                 tick_size=D("0.01"),
@@ -392,9 +408,9 @@ class BarIntegrityTests(unittest.TestCase):
         result = analysis.analyze_bar_integrity(
             rows,
             expected_slots=[
-                analysis.ExpectedBarSlot("M1", 1000),
-                analysis.ExpectedBarSlot("M1", 2000),
-                analysis.ExpectedBarSlot("M1", 3000),
+                analysis.ExpectedBarSlot("M1", 1000, run_id="synthetic-run"),
+                analysis.ExpectedBarSlot("M1", 2000, run_id="synthetic-run"),
+                analysis.ExpectedBarSlot("M1", 3000, run_id="synthetic-run"),
             ],
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -457,6 +473,7 @@ class ClockTests(unittest.TestCase):
                 gmt_time=datetime(2026, 11, 19, 10, 0, 5),
                 local_time=datetime(2026, 11, 19, 13, 0, 5),
                 clock_quality="fresh_quote_crosscheck",
+                run_id="synthetic-run",
             ),
             analysis.ClockObservation(
                 poll_sequence=2,
@@ -465,6 +482,7 @@ class ClockTests(unittest.TestCase):
                 gmt_time=datetime(2026, 11, 19, 10, 1, 5),
                 local_time=datetime(2026, 11, 19, 13, 1, 5),
                 clock_quality="fresh_quote_crosscheck",
+                run_id="synthetic-run",
             ),
             analysis.ClockObservation(
                 poll_sequence=3,
@@ -473,6 +491,7 @@ class ClockTests(unittest.TestCase):
                 gmt_time=datetime(2026, 11, 19, 10, 2, 5),
                 local_time=datetime(2026, 11, 19, 13, 2, 5),
                 clock_quality="calculated_only",
+                run_id="synthetic-run",
             ),
         ]
         result = analysis.analyze_clocks(
@@ -500,6 +519,7 @@ class ClockTests(unittest.TestCase):
                 gmt_time=datetime(2026, 11, 19, 10, 0, 0),
                 local_time=datetime(2026, 11, 19, 13, 0, 0),
                 clock_quality="calculated_only",
+                run_id="synthetic-run",
                 quality_status="DEGRADED",
             )
         ]
