@@ -825,7 +825,7 @@ Tests must prove exact schema and source identity, all collector-v1.06 poll outc
 
 ## 53. Poll-metrics/events adapter implementation
 
-The first two non-tick adapters are coded, not yet host-validated:
+The first two non-tick adapters are implemented and have passed pinned-host synthetic regression:
 
 - hfm-mt5-poll-metrics-v1 → tick_poll_metrics + tick_poll_metric_occurrence_quality
 - hfm-mt5-collector-events-v1 → collector_events + collector_event_occurrence_quality
@@ -834,4 +834,11 @@ They use exact v1.06 ordered headers, run-bound family path contracts and logica
 
 auxiliary_csv_writer.py streams gzip objects, validates complete digest/EOF/CRC and accepted raw prefix, uses a 4,096-row upper bound and sequential Appenders, and verifies persisted quality/fact lineage inside the existing caller-owned transaction. It does not commit or move checkpoints. The legacy tick writer/schema remain separate.
 
-Seventeen regression tests have been authored for source contracts, converters, baseline/no-op/append, duplicate rows, prefix-mismatch rollback, partial tail, malformed UTF-8 and gzip rollback, malformed short/surplus rows, and rejected rows. **They have not been run yet.** Run the focused new tests, existing catalogue/tick-writer/admission tests, then the full warning-visible test suite in the pinned research venv. No production worker, HFM LIVE ingestion or LIVE report is accepted. Collector, terminal and Common Files were not touched.
+Pinned-host validation is **PASS**: adapter tests **17/17**, catalogue snapshot **31/31**, and complete research suite **399/399**. The catalogue and full-suite runs used `-B -W always::ResourceWarning` and emitted no ResourceWarning. The malformed-UTF-8 ERROR line is expected negative-path output. This accepts synthetic software regression only: no production worker, HFM LIVE ingestion, production research database or LIVE report is accepted. Collector, terminal and Common Files were not touched.
+
+## 54. Poll-metrics and collector-events adapter host acceptance (2026-11-19)
+
+The first two non-tick adapters passed on the pinned host: 17/17 adapter tests (0.671 s), 31/31 catalogue snapshot tests (0.170 s), and 399/399 complete research tests (22.916 s). The catalogue and full-suite runs used `-B -W always::ResourceWarning` and emitted no ResourceWarning. The expected malformed-UTF-8 diagnostic is a negative-path test, not a suite failure.
+
+This is software regression acceptance only. No production worker, HFM LIVE ingestion, normalized production DuckDB, LIVE report or throughput/freshness SLO is accepted. Next: design and challenge a dispatcher limited to poll metrics and collector events through the existing source-admission transaction; keep the legacy tick writer separate and unchanged. Do not admit other CSV or JSON families in this slice.
+
