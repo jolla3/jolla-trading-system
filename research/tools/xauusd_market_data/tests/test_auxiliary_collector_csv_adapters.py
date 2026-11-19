@@ -15,7 +15,9 @@ if str(TOOL_DIR) not in sys.path:
 
 import duckdb
 
+import catalogue_snapshot
 from archive_catalogue import header_fingerprint, source_object_id
+from catalogue_snapshot import CatalogueIntegrityError
 from collector_csv_common import CollectorRowStructuralError
 from collector_csv_contracts import (
     COLLECTOR_EVENTS_SOURCE_CONTRACT,
@@ -248,6 +250,82 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
                     "ticks_XAUUSD_20261117_1000.csv",
                 )
             )
+
+    def test_catalogue_preflight_uses_exact_family_headers_and_event_identity(self) -> None:
+        cases = (
+            (
+                POLL_METRICS_V1_HEADERS,
+                [poll_row()],
+                POLL_METRICS_SOURCE_CONTRACT,
+                "tick_poll_metrics.csv",
+            ),
+            (
+                COLLECTOR_EVENTS_V1_HEADERS,
+                [event_row(symbol="", detail="")],
+                COLLECTOR_EVENTS_SOURCE_CONTRACT,
+                "events.csv",
+            ),
+        )
+        for headers, rows, contract, filename in cases:
+            with self.subTest(filename=filename):
+                relative = (
+                    "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/"
+                    f"run-aux-test/{filename}"
+                )
+                raw = csv_bytes(headers, rows)
+                archive = self.root / f"{filename}.gz"
+                archive.write_bytes(gzip.compress(raw, mtime=0))
+                metadata = catalogue_snapshot._ObjectMetadata(
+                    source_object_id=hashlib.sha256((filename + raw.hex()).encode()).hexdigest(),
+                    run_id=RUN_ID,
+                    relative_path=relative,
+                    sha256=hashlib.sha256(raw).hexdigest(),
+                    original_size=len(raw),
+                    archive_path=f"objects/{filename}.gz",
+                    record_count=1,
+                    header_fingerprint=header_fingerprint(headers),
+                    chunk_row_count=1,
+                    chunk_archive_path=f"objects/{filename}.gz",
+                    chunk_validation_status="valid",
+                )
+                verified = catalogue_snapshot._parse_tick_csv(
+                    archive,
+                    metadata,
+                    SOURCE_RUN_ID,
+                    allow_incomplete_tail=True,
+                    ends_with_line_terminator=True,
+                    contract=contract,
+                )
+                self.assertEqual(verified.record_count, 1)
+                self.assertEqual(verified.observed_row_count, 1)
+
+        reversed_headers = tuple(reversed(COLLECTOR_EVENTS_V1_HEADERS))
+        reversed_raw = csv_bytes(reversed_headers, [event_row()])
+        reversed_archive = self.root / "reversed-events.csv.gz"
+        reversed_archive.write_bytes(gzip.compress(reversed_raw, mtime=0))
+        reversed_metadata = catalogue_snapshot._ObjectMetadata(
+            source_object_id="reversed-event-source",
+            run_id=RUN_ID,
+            relative_path="events.csv",
+            sha256=hashlib.sha256(reversed_raw).hexdigest(),
+            original_size=len(reversed_raw),
+            archive_path="objects/reversed-events.csv.gz",
+            record_count=1,
+            header_fingerprint=header_fingerprint(reversed_headers),
+            chunk_row_count=1,
+            chunk_archive_path="objects/reversed-events.csv.gz",
+            chunk_validation_status="valid",
+        )
+        with self.assertRaises(CatalogueIntegrityError) as caught:
+            catalogue_snapshot._parse_tick_csv(
+                reversed_archive,
+                reversed_metadata,
+                SOURCE_RUN_ID,
+                allow_incomplete_tail=True,
+                ends_with_line_terminator=True,
+                contract=COLLECTOR_EVENTS_SOURCE_CONTRACT,
+            )
+        self.assertEqual(caught.exception.reason_code, "CSV_HEADER_ORDER_MISMATCH")
 
     def test_poll_converter_retains_empty_and_error_poll_outcomes(self) -> None:
         empty = convert_tick_poll_metric_row(
