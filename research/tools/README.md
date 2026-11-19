@@ -549,4 +549,11 @@ The first default profile is 10k and 100k records for each of the seven entry po
   --counts 10000 100000 --repeats 3
 ~~~
 
-Do not run the profile until the focused profiler tests pass. Inspect peak RSS and available memory before starting any 1m profile. The profiler's eight test cases and benchmark have not yet been executed on the pinned host; no profiler acceptance result is claimed.
+Do not run the profile until the focused profiler tests pass. Inspect peak RSS and available memory before starting any 1m profile. The operator's initial host execution passed all eight profiler tests and completed the 10k/100k three-repeat synthetic benchmark with stable result digests. The later warning-visible full-suite run exposed unclosed SQLite test-fixture connections and a `VmRSS`/`ru_maxrss` mismatch; the repair is committed at `b0ffda3298ad36441b664c0561fffba62681bd5c`. The repaired tests and benchmark must be rerun before profiler acceptance is claimed.
+
+
+### Profiler resource and RSS correction — host rerun required
+
+The first operator run passed the eight focused profiler tests and completed the 10k/100k three-repeat synthetic benchmark. A subsequent warning-visible full-suite run identified 22 SQLite test-fixture context managers that committed/rolled back but did not close their connections, plus a mismatch between sampled `VmRSS` and `ru_maxrss`. Both are corrected at `b0ffda3298ad36441b664c0561fffba62681bd5c`. The repair adds explicit connection closing and a regression test for RSS high-water lag; it does not weaken the existing RSS assertion.
+
+Run the affected focused files with ResourceWarnings treated as errors, then the full suite, and repeat the 10k/100k profile. The pre-repair RSS figures are provisional; do not start 1m profiling until the post-fix baseline is reviewed.
