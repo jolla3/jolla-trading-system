@@ -2985,7 +2985,7 @@ The printed malformed-UTF-8 `ERROR run=...` line is expected negative-path outpu
 
 This is operator-run host evidence, not CI. It validates the focused adapter contracts and their regression compatibility with the existing catalogue, tick writer, source admission and analysis tests. It does **not** demonstrate HFM LIVE ingestion, complete collector coverage, source freshness/cadence, production worker dispatch, a populated production `research.duckdb`, a descriptive LIVE report, or an ingestion/freshness SLO. No collector source, running MT5 terminal, Common Files object, raw archive, LIVE dataset or production research database was changed by this test run.
 
-The next implementation gate is source-family dispatch through the existing source-admission transaction. Before implementation, update and challenge the PRD/architecture plan; preserve the legacy tick writer, keep one transaction owner, and keep the two auxiliary families explicitly allow-listed. Do not include quote/clock/bar/session/spec/manifest or JSON snapshot families in that dispatcher until their separate contracts and tests are designed.
+The subsequent implementation gate was the narrow source-family callback dispatcher. Its plan challenge, implemented code and pending host test gate are recorded in §17.55. The dispatcher remains restricted to the legacy tick writer plus the two validated auxiliary families.
 
 ## 17.55 Source-family writer dispatch: design review and plan challenge (2026-11-19)
 
