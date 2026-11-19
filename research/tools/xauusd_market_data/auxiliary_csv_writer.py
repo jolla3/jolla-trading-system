@@ -1,4 +1,4 @@
-"""Bounded writer for the explicitly supported poll-metrics and event CSV families.
+"""Bounded writer for explicitly supported collector CSV source families.
 
 This is not a plugin framework. Callers must pass one of the explicitly
 allow-listed collector contracts and their dedicated quality/fact tables.
@@ -235,7 +235,7 @@ def write_auxiliary_csv_archive_facts(
     converter: RowConverter,
     batch_size: int = APPENDER_BATCH_SIZE,
 ) -> FactWriteResult:
-    """Stream one poll/event gzip object inside the caller's admission transaction.
+    """Stream one registered collector CSV gzip object inside the caller's admission transaction.
 
     This function never commits, changes admission state, or writes the SQLite
     catalogue. It rechecks the complete archive and accepted raw-byte prefix.

@@ -142,7 +142,7 @@ POLL_METRICS_SOURCE_CONTRACT = CsvSourceContract(
 
 QUOTE_SNAPSHOT_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=QUOTE_SNAPSHOT_SOURCE_NAMESPACE,
-    relative_path_pattern=r"(?:.*/)?quote_snapshots\\.csv",
+    relative_path_pattern=r"(?:.*/)?quote_snapshots\.csv",
     ordered_headers=QUOTE_SNAPSHOT_V1_HEADERS,
     required_headers=frozenset(QUOTE_SNAPSHOT_V1_HEADERS),
     # Run identity is bound by SourcePathKey and the verified catalogue row.

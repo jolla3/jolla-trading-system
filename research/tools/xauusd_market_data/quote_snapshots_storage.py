@@ -98,7 +98,9 @@ CREATE TABLE IF NOT EXISTS {QUOTE_FACT_TABLE} (
          AND quote_age_calculated_ms >= 0
          AND bid IS NOT NULL AND ask IS NOT NULL AND spread_price IS NOT NULL
          AND last IS NOT NULL AND volume IS NOT NULL AND volume_real IS NOT NULL
-         AND tick_flags IS NOT NULL)
+         AND tick_flags IS NOT NULL
+         AND bid > 0 AND ask >= bid AND spread_price = ask - bid
+         AND last >= 0 AND volume >= 0 AND volume_real >= 0 AND tick_flags >= 0)
         OR
         (status = 'future_tick'
          AND tick_time_server IS NOT NULL
@@ -107,7 +109,9 @@ CREATE TABLE IF NOT EXISTS {QUOTE_FACT_TABLE} (
          AND quote_age_calculated_ms < 0
          AND bid IS NOT NULL AND ask IS NOT NULL AND spread_price IS NOT NULL
          AND last IS NOT NULL AND volume IS NOT NULL AND volume_real IS NOT NULL
-         AND tick_flags IS NOT NULL)
+         AND tick_flags IS NOT NULL
+         AND bid > 0 AND ask >= bid AND spread_price = ask - bid
+         AND last >= 0 AND volume >= 0 AND volume_real >= 0 AND tick_flags >= 0)
     ),
     PRIMARY KEY (source_epoch_id, data_record_ordinal),
     FOREIGN KEY (source_epoch_id, data_record_ordinal)
