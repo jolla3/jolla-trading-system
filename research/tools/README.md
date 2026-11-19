@@ -557,3 +557,25 @@ Do not run the profile until the focused profiler tests pass. Inspect peak RSS a
 The first operator run passed the eight focused profiler tests and completed the 10k/100k three-repeat synthetic benchmark. A subsequent warning-visible full-suite run identified 22 SQLite test-fixture context managers that committed/rolled back but did not close their connections, plus a mismatch between sampled `VmRSS` and `ru_maxrss`. Both are corrected at `b0ffda3298ad36441b664c0561fffba62681bd5c`. The repair adds explicit connection closing and a regression test for RSS high-water lag; it does not weaken the existing RSS assertion.
 
 Run the affected focused files with ResourceWarnings treated as errors, then the full suite, and repeat the 10k/100k profile. The pre-repair RSS figures are provisional; do not start 1m profiling until the post-fix baseline is reviewed.
+
+
+### Latest host result and final warning check (2026-11-19)
+
+The post-repair synthetic profile completed at 10k and 100k for all seven analysis functions, with three fresh-process repetitions and stable result digests. At 100k, the largest observed process peak was 163,992 KiB for bar integrity; peak RSS includes prepared input DTOs. Median function times were 0.083766 s tick frequency, 0.180846 s spread, 0.238963 s quote gaps, 1.182953 s volatility, 0.200847 s sessions, 0.324050 s bar integrity and 0.558070 s clock consistency.
+
+The warning-visible full suite passed 381 tests, but -X tracemalloc=25 exposed one further connection leak in test_archive_catalogue.py::ArchiveCatalogueTests.test_interrupted_publication_before_rename. The first connection had been opened inline and was not closed when the injected crash propagated. It is now closed in finally at commit a3c852d7f8a87f34c9b7089593f21aa59990bad8. The 381-test run predates this final fixture correction; do not claim warning-clean acceptance until the focused and full suites below pass without ResourceWarnings.
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_archive_catalogue.py' -v
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -q
+~~~
+
+These profiles use deterministic synthetic inputs only. The seven functions still accept materialized DTO collections, and process-level RSS includes those inputs. This does not accept million-record scale, bounded source adapters, HFM LIVE report lineage, production DuckDB integration or an SLO. Do not run a 1m profile until the warning-visible full suite is clean and current host memory headroom has been reviewed.
