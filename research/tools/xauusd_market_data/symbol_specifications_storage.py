@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS {SYMBOL_SPECIFICATION_FACT_TABLE} (
     quote_time_server VARCHAR,
     has_tick BOOLEAN NOT NULL,
     spec_fingerprint VARCHAR NOT NULL
-        CHECK (regexp_full_match(spec_fingerprint, '[0-9A-F]{64}')),
+        CHECK (regexp_full_match(spec_fingerprint, '[0-9A-F]{{64}}')),
     CHECK (
         (has_tick AND bid IS NOT NULL AND ask IS NOT NULL AND quote_time_server IS NOT NULL)
         OR
