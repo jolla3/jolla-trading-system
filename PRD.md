@@ -3435,3 +3435,20 @@ The v1.06 session schedule and symbol-specification source families are implemen
 The session contract was corrected against the official MQL5 Reference: `from`/`to` are seconds from midnight and the returned date should be ignored; the documented example contains a `00:00` end. The source value is retained as-is. No unsupported next-day `86,400+` interpretation is assigned by the adapter. See the MQL5 citations in §17.66.
 
 **Validation status: implementation committed; pinned-host validation pending.** No Python/DuckDB test was executed in the remote repository edit. Do not accept this milestone until the focused session/specification module, the ten-family dispatcher module and the complete `-B -W always::ResourceWarning` research suite all pass on the pinned Ubuntu host. The previous 474/474 result predates these two adapters and does not validate them. No LIVE rows have been admitted, and no collector, terminal, Common Files, raw archive, production DuckDB or production ingestion worker has been changed or authorized.
+
+
+## 17.68 Sessions and symbol-specification adapters: pinned-host synthetic acceptance (2026-11-19)
+
+The operator pulled and tested branch code head `2c1396f85f97ed4b177af0dab658d897890c6ff7` on the pinned Ubuntu research host. All three required gates passed:
+
+| Gate | Result | Runtime |
+|---|---:|---:|
+| `test_session_symbol_specification_adapters.py` | **18/18 in 1.877 s** | |
+| `test_source_family_dispatch.py` (ten-family dispatcher) | **6/6 in 0.912 s** | |
+| Complete `test_*.py` research suite | **492/492 in 31.654 s** | |
+
+The focused adapter run completed in 1.877 s, the dispatcher run in 0.912 s, and the complete suite in 31.654 s. All commands used `-B -W always::ResourceWarning`. No ResourceWarning appeared. The complete suite printed the expected malformed-UTF-8 negative-path diagnostic, then ended `OK`; the enclosing command exited **0**.
+
+This accepts the two new source-family adapters at the tested synthetic software scope: exact MQL v1.06 headers and run/path/XAUUSD identity, session schedule preservation including raw midnight end, typed specification conversion and opaque fingerprint semantics, append/no-op occurrence behavior, CRC rollback after Appender flush, and ten-family dispatcher initialization. The complete research suite also passed at 492/492 on this tested branch state.
+
+This is operator-run pinned-host evidence, not GitHub CI. The tests use temporary synthetic archive objects and disposable DuckDB state. It does **not** establish HFM LIVE session/specification ingestion, market-data coverage or schedule completeness, a production worker, production `research.duckdb`, a descriptive LIVE report, or any throughput/freshness SLO. No LIVE rows were admitted; the active MQL5 collector, MT5 terminal, Common Files, raw archive and production database were not modified. See design/failure contract §17.66 and implementation record §17.67.
