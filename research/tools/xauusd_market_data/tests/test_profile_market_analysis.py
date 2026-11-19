@@ -71,6 +71,13 @@ class ProfileWorkloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             profiler.build_profile_case("tick_frequency", True)
 
+    def test_fresh_worker_accepts_bar_count_below_expected_slot_count(self) -> None:
+        payload = profiler._run_fresh_worker("bar_integrity", 32, 30)
+
+        self.assertEqual(payload["requested_count"], 32)
+        self.assertEqual(payload["record_count"], 31)
+        self.assertEqual(payload["expected_slot_count"], 32)
+
     def test_worker_emits_one_machine_readable_result(self) -> None:
         script = TOOL_DIR / "profile_market_analysis.py"
         env = dict(os.environ)
