@@ -312,6 +312,14 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
                     self.relative_path.replace("manifest.csv", "events.csv"),
                 )
             )
+        with self.assertRaises(SourceContractError):
+            validate_source_key(
+                SourcePathKey(
+                    MANIFEST_HISTORY_SOURCE_NAMESPACE,
+                    RUN_ID,
+                    self.relative_path.replace("manifest.csv", "nested/manifest.csv"),
+                )
+            )
 
     def test_manifest_run_id_is_bound_to_the_verified_source_path(self) -> None:
         converted = convert_manifest_history_row(
