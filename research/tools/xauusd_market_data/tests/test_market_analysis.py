@@ -465,8 +465,8 @@ class BarIntegrityTests(unittest.TestCase):
             analysis.analyze_bar_integrity(
                 [],
                 expected_slots=[
-                    analysis.ExpectedBarSlot("M1", 1000),
-                    analysis.ExpectedBarSlot("M1", 1000),
+                    analysis.ExpectedBarSlot("M1", 1000, run_id="synthetic-run"),
+                    analysis.ExpectedBarSlot("M1", 1000, run_id="synthetic-run"),
                 ],
                 source_set_fingerprint=SOURCE_HASH,
             )
