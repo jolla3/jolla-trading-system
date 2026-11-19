@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS {POLL_FACT_TABLE} (
     batch_capped BOOLEAN NOT NULL,
     cursor_msc_after BIGINT NOT NULL CHECK (cursor_msc_after >= 0),
     cursor_occurrences_after BIGINT NOT NULL CHECK (cursor_occurrences_after >= 0),
-    rows_persisted BIGINT NOT NULL CHECK (rows_persisted >= 0 AND rows_persisted <= greatest(returned_count, 0)),
+    rows_persisted BIGINT NOT NULL CHECK (rows_persisted >= 0 AND rows_persisted <= CASE WHEN returned_count > 0 THEN returned_count ELSE 0 END),
     outcome VARCHAR NOT NULL,
     CHECK ((cursor_msc_before = 0) = (cursor_occurrences_before = 0)),
     CHECK ((cursor_msc_after = 0) = (cursor_occurrences_after = 0)),
@@ -219,6 +219,12 @@ def convert_tick_poll_metric_row(
             expected_outcomes = {"PARTIAL_API_ERROR_PAUSED"}
         elif boundary_status == "UNVERIFIED":
             expected_outcomes = {"UNVERIFIED_PAUSED"}
+        elif boundary_status not in known_boundaries:
+            expected_outcomes = (
+                {"UNVERIFIED_PAUSED", "CAP_NO_PROGRESS_PAUSED", "CAP_CONTINUE"}
+                if batch_capped
+                else {"UNVERIFIED_PAUSED", "OK"}
+            )
         elif batch_capped:
             expected_outcomes = {"CAP_NO_PROGRESS_PAUSED", "CAP_CONTINUE"}
         else:
