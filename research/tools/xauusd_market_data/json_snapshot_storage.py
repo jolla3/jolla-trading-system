@@ -335,6 +335,12 @@ def read_catalogued_snapshot_rows(
         if len(raw) > limit:
             raise SnapshotLineageError(f"catalogue selection exceeds the {limit} object limit")
         rows = tuple(validate_catalogue_row(item) for item in raw)
+        row_ids = [item.snapshot_id for item in rows]
+        if len(row_ids) != len(set(row_ids)):
+            raise SnapshotLineageError("catalogue contains multiple object rows for one snapshot_id")
+        object_ids = [item.snapshot_object_id for item in rows]
+        if len(object_ids) != len(set(object_ids)):
+            raise SnapshotLineageError("catalogue contains duplicate snapshot_object_id rows")
         if requested_ids is not None:
             found_ids = {item.snapshot_id for item in rows}
             missing_ids = sorted(set(requested_ids) - found_ids)
@@ -581,6 +587,8 @@ def _resolve_json_pointer(value: Any, pointer: str) -> Any:
         raise SnapshotLineageError("invalid JSON Pointer")
     current = value
     for raw_token in pointer[1:].split("/"):
+        if re.search(r"~(?![01])", raw_token):
+            raise SnapshotLineageError(f"JSON Pointer contains an invalid escape: {pointer}")
         token = raw_token.replace("~1", "/").replace("~0", "~")
         if isinstance(current, dict):
             if token not in current:
