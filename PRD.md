@@ -2824,7 +2824,7 @@ For JSON snapshot objects, use a separate object-level verifier and schema-bound
 **What is not yet proven:** normalized table models and constraints for each non-tick family; the generic source-object/context/result interface; family-specific row quality/nullability rules; source-epoch semantics for JSON snapshots; and cross-family join/coverage invariants. Do not code the adapters until these contracts are reviewed and their failure matrices are written.
 
 Recommended sequence:
-1. Keep the existing tick adapter/writer isolated and first complete the pending host parity tests for the volatility/bar-integrity allocation changes in §17.49.
+1. **Completed in §17.49:** the volatility/bar-integrity allocation changes passed focused and full host tests plus all seven 1m three-repeat profiles with exact digest parity. Keep those formulas and formula versions unchanged while using the freed memory headroom for subsequent adapter work.
 2. Freeze exact v1.06 CSV header/schema constants and family-specific test fixtures from the exporter/collector contract. Start with poll metrics and events because they directly qualify tick collection and explain known source-quality exceptions.
 3. Define a small shared source-occurrence envelope and a generic verified-object/write context only after comparing it against the tick callback. Preserve compatibility with the current tick tests; avoid a broad table migration.
 4. Implement and test one family at a time, including logical ordinals, malformed rows, nullability, timestamp basis, prefix append/replay, rejected/degraded counts, transaction rollback and SIGKILL restart.
@@ -2834,3 +2834,41 @@ Recommended sequence:
 **I/O review note:** catalogue_snapshot._verify_object() currently performs a full gzip hash/size pass and a separate CSV-parse pass; the transactional tick writer then reopens and verifies/parses the object while loading it. This is defensible preflight plus transaction-time revalidation, but the preflight's two passes are avoidable duplication. A future shared scanner should hash and parse the same preflight stream in one pass, then retain the writer's independent transaction-time revalidation. Measure this change and preserve CRC/EOF, exact counts, prefix checks and file-identity/TOCTOU protections. Do not remove the transaction-time verification to save a read.
 
 No production database, active collector/runtime, Common Files source object, alternative instrument/environment, model-training or broker-execution permission is granted by this design review.
+
+## 17.51 Analysis formula audit and versioning decision (2026-11-19)
+
+**Decision: retain all seven descriptive v1 formulas. Do not change the outputs or formula-version identifiers without a separately specified and tested metric version.** The current formula set is a first measurement layer, not a complete volatility model, signal set or trading strategy.
+
+### Current v1 definitions and boundaries
+
+| Measurement | Current v1 definition | Correct interpretation / boundary |
+|---|---|---|
+| Tick frequency | Accepted tick events divided by the union of verified coverage seconds; quote-update events are also counted separately | Event activity rate on verified coverage, not a rate inferred from first/last tick wall-clock span. |
+| Spread distribution | (s_i=ask_i-bid_i) on accepted valid Bid/Ask update observations; nearest-rank distribution quantiles; spread points = price spread / supplied time-valid tick size | Describes observed quoted spread; tick size must come from the correct time-valid symbol specification. |
+| Quote gaps | (g_i=t_i-t_{i-1}) between accepted valid quote updates within the same verified interval | Inter-arrival distribution only. It excludes the left/right censored quiet time at interval boundaries and must not be labelled total market inactivity. |
+| Realized log volatility | (r_i=ln(P_i/P_{i-1})), (RV=sum_i r_i^2), (sigma=sqrt{RV}), with price samples grouped by verified interval | Unannualized event-time realized volatility over eligible quote/last updates. Default midquote is (bid+ask)/2. It is not a fixed-horizon or annualized estimate. |
+| Session summary | Accepted ticks / verified covered session seconds, plus quote-update counts and nearest-rank spread statistics | Uses caller-supplied broker-time windows; it does not infer London/New York session names or fabricate timezone conversion. |
+| Bar integrity | Expected completed-slot comparison with OHLC validity, source-order, duplicate and conflict classification | A source-quality measurement, not a volatility/price-action estimator. Expected slots require an independently verified closure-aware calendar. |
+| Clock consistency | Descriptive server-minus-GMT, local-minus-GMT and calculated-server-minus-last-quote offsets; endpoint change / elapsed GMT hours for the current drift estimate | Raw naive clock comparisons only. The endpoint slope is sensitive to outliers and is an estimate, not UTC proof or a calibrated clock-drift model. |
+
+The current volatility formula is the standard realized-variance construction for a sequence of observed log returns. The implementation calculates it on explicit eligible quote updates and does not annualize it. Keep the existing identifier `realized-log-volatility-v1`. Its interpretation must include sample count, coverage duration, price basis and quality exclusions.
+
+### Why tick-by-tick volatility is not enough
+
+High-frequency observed prices can contain market-microstructure noise. Ordinary realized variance can be sensitive to very frequent sampling; midquotes reduce direct transaction bid/ask bounce but do not eliminate quote revisions, discreteness or other quote noise. The realized-kernel literature develops estimators designed to handle market frictions and serially dependent noise; see Barndorff-Nielsen, Hansen, Lunde and Shephard (2008), DOI 10.3982/ECTA6495, and the practical trades/quotes treatment (2009), DOI 10.1111/j.1368-423X.2008.00275.x. The foundational realized-volatility framework is Andersen, Bollerslev, Diebold and Ebens (2001), DOI 10.1016/S0304-405X(01)00055-1.
+
+### Recommended complementary estimator, not a replacement
+
+After the non-tick source adapters are implemented and an admitted HFM LIVE sample has sufficient verified quote coverage, define a separate fixed-time sampled midquote estimator:
+
+1. For each verified interval, define a broker-server-time grid with explicit spacing (Delta) (candidate sensitivity sweep: 1 s, 5 s, 15 s and 60 s).
+2. At each grid time (	au_k), select the latest accepted valid midquote observed at or before (	au_k), only if its age is within an explicit caller-supplied maximum quote age.
+3. If a quote is stale, invalid, absent or crosses a verified-coverage boundary, mark the sample unavailable and break the return chain. Do not interpolate through the gap or carry a stale quote indefinitely.
+4. For consecutive valid grid samples, calculate (r_k=ln(P_k/P_{k-1})), (RV_Delta=sum_k r_k^2), and (sigma_Delta=sqrt{RV_Delta}). Retain the actual eligible grid count and covered duration. Do not annualize until the horizon and annualization convention are explicit.
+5. Compare the fixed-grid estimates across (Delta), with the existing event-time v1 and, if the data quality/sample size justify it, a realized-kernel or other noise-robust benchmark. Freeze the method, parameters and formula version before comparing future observations.
+
+This is an additional measure with a different sampling contract. It must not overwrite v1. A robust clock-drift estimator (for example, a Theil-Sen slope of server-minus-GMT offset against elapsed GMT time) is another future v2 candidate, but requires sufficient clock observations and an outlier/quality policy before implementation.
+
+### Immediate conclusion
+
+No formula change is approved in this step. Preserve v1 and its digests, collect and admit real HFM LIVE XAUUSD observations, then assess sampling sensitivity and noise on the actual quote stream. A more sophisticated estimator is useful only if it answers a defined question and can be validated against source quality and coverage.
