@@ -26,6 +26,7 @@ def tick(
     last: str = "0.00",
     flags: int = analysis.TICK_FLAG_BID,
     quality: str = "ACCEPTED",
+    run_id: str = "synthetic-run",
 ) -> analysis.TickObservation:
     return analysis.TickObservation(
         tick_sequence=sequence,
@@ -36,6 +37,7 @@ def tick(
         flags=flags,
         quality_status=quality,
         occurrence_id=f"synthetic:{sequence}",
+        run_id=run_id,
     )
 
 
@@ -51,6 +53,9 @@ def bar(
     completed: bool = True,
     quality: str = "ACCEPTED",
     occurrence: str = "",
+    real_volume: int = 0,
+    spread_points: int = 0,
+    run_id: str = "synthetic-run",
 ) -> analysis.BarObservation:
     return analysis.BarObservation(
         timeframe=timeframe,
@@ -60,9 +65,12 @@ def bar(
         low=D(low),
         close=D(close),
         tick_volume=volume,
+        real_volume=real_volume,
+        spread_points=spread_points,
         is_completed=completed,
         quality_status=quality,
         occurrence_id=occurrence,
+        run_id=run_id,
     )
 
 
@@ -89,6 +97,35 @@ class AnalysisInputContractTests(unittest.TestCase):
             analysis.analyze_spread_distribution(
                 rows, tick_size=D("0.01"), source_set_fingerprint=SOURCE_HASH
             )
+
+    def test_mixed_collector_runs_are_rejected(self) -> None:
+        with self.assertRaises(analysis.AnalysisInputError):
+            analysis.analyze_spread_distribution(
+                [
+                    tick(1, 100, run_id="capture-a"),
+                    tick(2, 200, run_id="capture-b"),
+                ],
+                tick_size=D("0.01"),
+                source_set_fingerprint=SOURCE_HASH,
+            )
+
+        with self.assertRaises(analysis.AnalysisInputError):
+            analysis.analyze_tick_frequency(
+                [tick(1, 100, run_id="capture-a")],
+                window=analysis.AnalysisWindow(0, 1000),
+                verified_intervals=[
+                    analysis.VerifiedInterval(0, 1000, run_id="capture-b")
+                ],
+                source_set_fingerprint=SOURCE_HASH,
+            )
+
+    def test_result_metadata_retains_exact_run_identity(self) -> None:
+        result = analysis.analyze_spread_distribution(
+            [tick(1, 100, run_id="hfm-run-20261119")],
+            tick_size=D("0.01"),
+            source_set_fingerprint=SOURCE_HASH,
+        )
+        self.assertEqual(result.metadata.run_id, "hfm-run-20261119")
 
     def test_aware_clock_datetime_is_rejected(self) -> None:
         from datetime import timezone
@@ -249,6 +286,22 @@ class VolatilityTests(unittest.TestCase):
         self.assertAlmostEqual(float(result.realized_log_volatility), float(expected), places=12)
         self.assertGreater(result.max_absolute_log_return, D("0"))
 
+    def test_crossed_quotes_are_excluded_from_bid_ask_volatility(self) -> None:
+        rows = [
+            tick(1, 100, "100", "99", flags=analysis.TICK_FLAG_BID),
+            tick(2, 200, "101", "100", flags=analysis.TICK_FLAG_ASK),
+        ]
+        result = analysis.analyze_volatility(
+            rows,
+            verified_intervals=[analysis.VerifiedInterval(0, 1000)],
+            source_set_fingerprint=SOURCE_HASH,
+            price_basis="bid",
+        )
+        self.assertEqual(result.price_sample_count, 0)
+        self.assertEqual(result.invalid_price_count, 2)
+        self.assertEqual(result.return_count, 0)
+        self.assertIsNone(result.realized_log_volatility)
+
     def test_last_price_requires_last_update_flag_and_nonzero_price(self) -> None:
         rows = [
             tick(1, 100, last="0", flags=analysis.TICK_FLAG_LAST),
@@ -339,6 +392,16 @@ class BarIntegrityTests(unittest.TestCase):
             [(slot.timeframe, slot.open_time_msc) for slot in result.missing_expected_slots],
             [("M1", 3000)],
         )
+
+    def test_bars_and_expected_slots_must_belong_to_same_run(self) -> None:
+        with self.assertRaises(analysis.AnalysisInputError):
+            analysis.analyze_bar_integrity(
+                [bar("M1", 1000, run_id="capture-a")],
+                expected_slots=[
+                    analysis.ExpectedBarSlot("M1", 1000, run_id="capture-b")
+                ],
+                source_set_fingerprint=SOURCE_HASH,
+            )
 
     def test_expected_slots_must_be_unique(self) -> None:
         with self.assertRaises(analysis.AnalysisInputError):
