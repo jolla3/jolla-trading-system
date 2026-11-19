@@ -963,7 +963,13 @@ def build_path_snapshot(
     accepted prefix. Reconciliation returns complete chronology but verifies only
     the selected current head archive.
     """
-    contract = source_contract_for_namespace(key.source_namespace)
+    try:
+        contract = source_contract_for_namespace(key.source_namespace)
+    except SourceContractError as exc:
+        raise CatalogueIntegrityError(
+            "SOURCE_NAMESPACE_NOT_ALLOWED",
+            str(exc),
+        ) from exc
     complete_history = checkpoint is None or reconciliation
     view = _read_metadata_snapshot(
         catalogue_path,
