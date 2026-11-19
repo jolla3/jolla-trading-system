@@ -638,7 +638,7 @@ The first two auxiliary source adapters are coded on the review branch:
 
 They have independent typed fact tables and occurrence-quality ledgers. Logical occurrence identity remains source epoch plus CSV data-record ordinal, not poll sequence, batch sequence, event code or timestamp. Both use the existing admission transaction and accepted-prefix model. The active collector, terminal and Common Files were not changed. No production worker or LIVE ingestion is wired.
 
-**The 13 new synthetic regression tests have been authored but not run.** Execute these commands from the repository root on the pinned host:
+**The 16 new synthetic regression tests have been authored but not run.** Execute these commands from the repository root on the pinned host:
 
 ~~~bash
 export PYTHONDONTWRITEBYTECODE=1
