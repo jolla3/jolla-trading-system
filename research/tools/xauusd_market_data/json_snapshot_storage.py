@@ -507,6 +507,10 @@ def _canonical_json(value: Any) -> str:
         except UnicodeEncodeError as exc:
             raise SnapshotLineageError("snapshot string contains an invalid Unicode surrogate") from exc
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise SnapshotLineageError("non-finite float cannot be stored in JSON lineage")
+        return json.dumps(value, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise SnapshotLineageError("non-finite Decimal cannot be stored in JSON lineage")
@@ -541,7 +545,7 @@ def _value_kind(value: Any) -> str:
         return "OBJECT"
     if isinstance(value, list):
         return "ARRAY"
-    if isinstance(value, Decimal):
+    if isinstance(value, (Decimal, float)):
         return "NUMBER"
     if isinstance(value, int):
         return "INTEGER"
