@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
@@ -62,6 +63,19 @@ class ProfileWorkloadTests(unittest.TestCase):
         self.assertEqual(first["result_sha256"], second["result_sha256"])
         self.assertEqual(first["record_count"], 64)
         self.assertGreaterEqual(first["peak_rss_kib"], first["input_rss_kib"])
+
+    def test_peak_rss_includes_current_samples_when_high_water_lags(self) -> None:
+        case = profiler.ProfileCase(run=lambda: "synthetic-result", record_count=1)
+        with (
+            patch.object(profiler, "build_profile_case", return_value=case),
+            patch.object(profiler, "_current_rss_kib", side_effect=(20_000, 20_200)),
+            patch.object(profiler, "_peak_rss_kib", side_effect=(19_800, 20_100)),
+        ):
+            result = profiler.profile_one("spread_distribution", 1)
+
+        self.assertEqual(result["input_rss_kib"], 20_000)
+        self.assertEqual(result["peak_rss_kib"], 20_200)
+        self.assertEqual(result["peak_increment_kib"], 200)
 
     def test_invalid_function_and_count_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
