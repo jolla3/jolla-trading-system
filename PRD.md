@@ -2726,3 +2726,21 @@ Across all seven functions, bar integrity had the highest process peak (1,320,54
 The operator's pre-run memory checks before the two 1m batches each showed 7.6 GiB available RAM and 1 MiB used swap out of 4 GiB. All sequential workers completed without an OOM or timeout. No post-run free-memory snapshot was supplied, so these measurements do not claim a post-run host headroom figure.
 
 **Accepted:** the current in-memory pure-analysis API has reproducible synthetic 1m workload profiles for all seven functions on the pinned host. **Not accepted:** production-scale ingestion, streaming/bounded-memory behavior, parsing/archive/DuckDB throughput, exact source-object/logical-record lineage, a descriptive HFM LIVE report, or throughput/freshness SLOs. This profile does not read or describe actual broker market data.
+
+ 
+## 17.49 Volatility and bar-integrity allocation review (2026-11-19)
+ 
+A measured code review of the accepted synthetic 1m baseline identified avoidable retained structures in two pure analysis functions. The review changes are committed on the existing review branch:
+ 
+- `market_analysis.py` commit `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`.
+- `test_market_analysis.py` regression coverage commit `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`.
+ 
+**Volatility:** the prior implementation retained all squared and absolute log returns solely to calculate a sum, mean and maximum. It now accumulates the squared-return sum, absolute-return sum, maximum absolute return and return count while traversing the same verified-interval price groups. The price groups, input materialization, selected-price rules, Decimal calculation context, return order and interval boundaries remain unchanged. This removes the two return arrays; it does not make the public API streaming or bounded-input.
+ 
+**Bar integrity:** the prior implementation kept a completed-key set and a separate dictionary of lists of valid observations, plus a temporary list of every expected key for duplicate validation. It now uses one completed-key state map. Each key retains only its first valid bar, valid-sighting count and conflict flag; duplicate and conflicting-sighting totals are accumulated in the original definition (for a conflicting group, every valid sighting after the first counts as a conflicting sighting). Degraded, rejected, invalid, forming, missing and unusable classifications remain distinct. Expected-slot duplicate detection no longer creates an intermediate key list.
+ 
+Regression coverage now checks volatility mean/max outputs and the bar case where identical sightings precede the first conflicting payload, including keys seen only with degraded or invalid observations. Formula versions and output schemas were not changed.
+ 
+**Acceptance pending:** rerun the focused analysis tests and full research suite on the pinned Ubuntu host, then rerun the complete seven-function 1m profile with three fresh processes per function. Require all prior per-function result SHA-256 digests to remain identical. Capture new time, input RSS, peak RSS and peak increment; accept the optimization only if the output parity holds and the measurements support the claimed allocation reduction. No test or benchmark result has yet been supplied for these commits. Do not update the accepted baseline measurements until those host results are available.
+ 
+This work does not change the active HFM LIVE collector, admit any new market-data source, add source adapters, or accept streaming ingestion, exact source-object/logical-record lineage, production DuckDB integration, an HFM LIVE descriptive report, or a throughput/freshness SLO.
