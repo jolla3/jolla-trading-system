@@ -17,7 +17,6 @@ from collector_csv_common import (
 )
 from collector_csv_contracts import (
     COLLECTOR_EVENTS_SOURCE_CONTRACT,
-    COLLECTOR_EVENTS_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_V1_HEADERS,
 )
 from source_admission import FactWriteContext, FactWriteResult
@@ -67,13 +66,6 @@ CREATE TABLE IF NOT EXISTS {EVENT_FACT_TABLE} (
 def initialize_collector_events_schema(db: duckdb.DuckDBPyConnection) -> None:
     """Create collector-event fact and occurrence-quality tables."""
     db.execute(COLLECTOR_EVENTS_DDL)
-
-
-def _expected_run_id(context: FactWriteContext) -> str:
-    parts = context.key.run_id.split("|", 2)
-    if len(parts) != 3:
-        raise ValueError("collector source key has invalid run identity")
-    return parts[2]
 
 
 def convert_collector_event_row(
