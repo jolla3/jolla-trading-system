@@ -3265,3 +3265,41 @@ Acceptance is limited to synthetic software regression for poll metrics and coll
 
 The next bounded slice may implement dispatch only for these two allow-listed auxiliary families through the existing source-admission transaction. Keep the existing tick writer as a separate unchanged path. The dispatcher must not commit or advance checkpoints independently, broaden source identity or admit unimplemented source families. Re-review the transaction boundary, failure/rollback behavior, replay semantics and family allow-list before coding. Remaining collector families and JSON snapshots require separate contracts and acceptance.
 
+### 16.8.53 Source-family writer dispatch: design review and challenge (2026-11-19)
+
+**Status: design frozen before implementation.** This is a callback selector over the existing source-admission interface, not a production ingestion worker.
+
+#### Contract and routing
+
+Add `source_family_dispatch.py` with an explicit mapping from:
+- `hfm-mt5-ticks-v1` → the unchanged `tick_archive_writer.write_tick_archive_facts`;
+- `hfm-mt5-poll-metrics-v1` → `tick_poll_metrics_storage.write_tick_poll_metrics_archive_facts`;
+- `hfm-mt5-collector-events-v1` → `collector_events_storage.write_collector_events_archive_facts`.
+
+Resolution is by the exact `context.key.source_namespace`. `catalogue_snapshot` remains responsible for safe path, filename, run identity, header and immutable archive preflight. The dispatcher does not re-parse or reinterpret those values. No route may infer family from source-relative path, CSV headers, event code, symbol or payload.
+
+Expose `write_source_family_facts(db, context)` with the exact existing `FactWriter` callable contract. Callers pass it to `apply_snapshot` or `reconcile_quarantine`. It returns the selected writer's result unchanged. Unsupported namespaces raise; there is no fallback route.
+
+Expose `initialize_source_family_storage(db)` for setup only. It first invokes `source_admission.initialize_state(db)`, then initializes the existing tick fact schema and the poll/event fact plus quality schemas. The order is required by their foreign keys. The helper is idempotent, opens no database, creates no connection and does not begin/commit a data-ingestion transaction.
+
+#### Transaction owner and failure semantics
+
+The dispatcher owns no transaction and no checkpoint state. `apply_snapshot` and `reconcile_quarantine` remain the transaction owners. They create the source epoch/checkpoint state, call the selected writer on the same DuckDB connection, validate the returned source identity, count accounting and exact ordinal range, and commit only after all checks succeed. Exceptions must propagate so the caller transaction rolls back. Do not catch, downgrade or translate writer failures into an `AdmissionResult` that could be mistaken for acceptance.
+
+The tick route must retain the exact existing writer function and public behavior. Poll and event routes use their existing typed wrappers, which pin the family contract, converter and table names. Do not duplicate those settings in a second table of schema metadata.
+
+#### Challenge: what breaks, what is overkill, what remains missing
+
+- **Breakage risks:** namespace/fact-table mismatch; fallback to ticks for an unknown family; dispatch based on untrusted filenames or payload; schema setup before parent admission tables; a hidden second transaction; a swallowed parser/Appender exception; or checkpoint advancement without the existing `FactWriteResult` validation.
+- **Overkill:** plugin/entry-point registries, dynamic imports, class factories, event bus, a generic table abstraction, multiple writers or a second checkpoint service. An explicit three-entry mapping and a single callback are sufficient.
+- **Missing but deliberately out of scope:** no production caller currently loops over SQLite catalogue paths, loads the accepted checkpoint, builds a verified snapshot and applies it under a serialized writer lifecycle. `ingest.py` remains the raw archive/catalogue ingestor. This callback selector does not create that orchestration or establish that files are being consumed.
+
+#### Implementation and acceptance sequence
+
+1. Implement the exact three-route resolver, callback and ordered idempotent schema initializer.
+2. Test exact function identity for the legacy tick route, poll/event route selection, unknown namespace rejection and repeated schema initialization.
+3. Exercise each auxiliary route through actual `apply_snapshot` baseline and append. Verify persisted occurrence/fact ordinals and checkpoint counts.
+4. Inject a writer/archive failure after admission state is staged and prove the entire baseline transaction rolls back.
+5. Run focused dispatch tests, existing adapter/catalogue/tick-writer/source-admission regressions, then the full warning-visible research suite.
+
+This accepts only family callback dispatch. It does not authorize a normalized production database, worker, HFM LIVE run, descriptive report, throughput/freshness SLO or any other collector family. JSON snapshots remain a separate object-lineage adapter.
