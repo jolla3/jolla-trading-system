@@ -811,3 +811,41 @@ The next adapter is the independent `xauusd.market-state.v1` JSON publisher arch
 The design adds DuckDB `snapshot_object_facts` and `snapshot_json_occurrences`. Child rows retain the parent object ID/hash, RFC 6901 pointer, containing-array pointer and zero-based array index. It covers completed/forming bars, measurements, quality issues, external-context arrays (including opaque nested event-value arrays), nested input references and provenance/raw-chunk reference arrays. Run existing publisher/schema validation first, then parse the same verified bytes with Decimal for child serialization, because the current publisher semantic quote validator expects Python int/float. Decimal tokens remain exact; the original gzip archive remains authoritative. Parent and children are written in one caller-owned DuckDB transaction.
 
 The exporter and collector are unchanged. Implementation has not started. The full source-identity, archive-verification, transaction, failure and synthetic-test contract is in PRD §17.69 and architecture §16.8.69.
+
+### JSON snapshot lineage adapter — implementation staged; pinned-host validation pending
+
+`json_snapshot_storage.py` reads only registered `snapshot_objects` rows through read-only SQLite, validates exact HFM LIVE / XAUUSD / `xauusd.market-state.v1` scope and the null exporter `run_id`, then verifies the content-addressed gzip bytes through EOF/CRC and decompressed SHA-256/size. It runs the existing publisher decoder, schema and semantic checks before a second `Decimal` parse of the same bytes. Every JSON array element and each forming-bar singleton is recorded by parent object ID/hash and RFC 6901 pointer/index. The writer uses caller-owned DuckDB transactions; JSON facts remain outside the CSV source-family dispatcher.
+
+The focused module has **23 synthetic tests**. After pulling the implementation, run these terminal-only gates (no persistent test log):
+
+~~~bash
+(
+set -Eeuo pipefail
+trap 'rc=$?; echo; echo "=== EXIT CODE: $rc ==="; read -r -p "Copy output, then press Enter..." _ || true' EXIT
+
+REPO="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+TESTS="$REPO/research/tools/xauusd_market_data/tests"
+
+cd "$REPO"
+git fetch origin
+git pull --ff-only origin work/xauusd-snapshot-exporter-20261116
+git log -1 --oneline
+export PYTHONDONTWRITEBYTECODE=1
+
+echo
+echo "=== JSON SNAPSHOT LINEAGE TESTS ==="
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_json_snapshot_storage.py' -v
+
+echo
+echo "=== COMPLETE RESEARCH SUITE ==="
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_*.py' -q
+
+echo
+echo "=== BOTH JSON LINEAGE TEST GATES PASSED ==="
+)
+~~~
+
+**Validation status: pending operator run.** The new focused test count is not a pass result. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.70 and architecture §16.8.70.
