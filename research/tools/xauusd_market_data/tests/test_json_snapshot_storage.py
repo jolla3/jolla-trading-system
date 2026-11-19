@@ -257,8 +257,11 @@ class JsonSnapshotStorageTests(unittest.TestCase):
             "corroboration": ["second-source"],
             "status": "confirmed",
         }]
-        for timeframe, series in packet["bars"].items():
-            series["raw_chunk_refs"] = [f"{timeframe}-chunk"]
+        for timeframe, series in tuple(packet["bars"].items()):
+            packet["bars"][timeframe] = {
+                **series,
+                "raw_chunk_refs": [f"{timeframe}-chunk"],
+            }
         packet["ticks"]["raw_chunk_refs"] = ["tick-chunk"]
         packet["provenance"]["source_refs"].append("source-two")
         packet["provenance"]["calculation_versions"].append("calc-v2")
