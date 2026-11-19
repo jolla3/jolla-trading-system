@@ -764,11 +764,26 @@ All seven in-memory analysis functions completed three fresh-process 1m profiles
 This accepts the existing pure API's reproducible synthetic 1m profile only. It does not measure source parsing/archive/database ingestion or production streaming. Exact source-row lineage, bounded adapters, production integration, accepted HFM LIVE reporting and SLOs remain open. The 1m workloads ran sequentially; do not infer that concurrent execution is safe.
 
  
-## 49. Volatility and bar-integrity allocation review (2026-11-19)
- 
-Two allocation reductions are implemented on the review branch; pinned-host acceptance is pending. Volatility now accumulates squared-return sum, absolute-return sum, maximum and count instead of retaining two arrays of every return. It still materializes validated ticks and per-verified-interval prices. Bar integrity now has one completed-key state map retaining first valid payload, count and conflict flag, replacing separate observed-key and valid-group structures; expected-key uniqueness no longer builds a redundant list. Missing/unusable and duplicate/conflict semantics are preserved, including the rule that every valid sighting after the first counts as conflicting once a key has any differing payload.
- 
-Commits: `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7` (implementation), `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e` (regression tests). Rerun focused and full tests plus the seven-function 1m three-repeat profile. Require unchanged result digests before accepting new time/RSS numbers. This is not bounded streaming or source ingestion; exact source-object/logical-record lineage and the adapter/production-worker gates remain open.
+## 49. Volatility and bar-integrity allocation review: host acceptance PASS (2026-11-19)
+
+Pinned-host evidence after implementation commit `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7` and regression commit `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`:
+
+- Focused analysis tests: **24/24 passed**.
+- Full research suite: **382/382 passed in 22.759 s**, with `-B -W always::ResourceWarning` and no ResourceWarnings. The visible malformed-UTF-8 ERROR is the intentional negative-path dry-run test.
+- All seven 1m functions completed three sequential fresh-process repetitions. Every new digest exactly matches its prior accepted value.
+
+| Function | New median | Maximum peak RSS | Maximum peak increment |
+|---|---:|---:|---:|
+| Tick frequency | 0.917141 s | 654,452 KiB | 23,368 KiB |
+| Spread distribution | 1.990663 s | 774,920 KiB | 143,868 KiB |
+| Quote gaps | 2.609296 s | 790,792 KiB | 159,760 KiB |
+| Volatility | 11.674689 s | 762,520 KiB | 131,392 KiB |
+| Sessions | 2.300134 s | 707,436 KiB | 76,336 KiB |
+| Bar integrity (998,002 DTO / 1m expected slots) | 2.804172 s | 1,162,604 KiB | 215,080 KiB |
+| Clock consistency | 6.330848 s | 631,252 KiB | 236,612 KiB |
+
+The volatility maximum analysis increment fell **65.0%** (375,204 → 131,392 KiB); runtime remained essentially unchanged. Bar-integrity increment fell **42.3%** (372,968 → 215,080 KiB), peak RSS fell about 12.0%, and median runtime improved **19.8%** (3.496088 → 2.804172 s). This accepts the allocation changes at the tested pure-analysis/synthetic 1m scope only. Inputs remain materialized; no source ingestion, bounded streaming or SLO is accepted.
+
 
 ## 50. Family-specific bounded source-adapter design review (2026-11-19)
 
