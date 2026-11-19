@@ -320,7 +320,9 @@ class VolatilityTests(unittest.TestCase):
         self.assertEqual(result.metadata.rejected_count, 0)
         self.assertEqual(result.return_count, 2)
         self.assertAlmostEqual(float(result.realized_log_volatility), float(expected), places=12)
-        self.assertGreater(result.max_absolute_log_return, D("0"))
+        expected_absolute = sum((abs(value) for value in expected_returns), D("0")) / D(2)
+        self.assertAlmostEqual(float(result.mean_absolute_log_return), float(expected_absolute), places=12)
+        self.assertEqual(result.max_absolute_log_return, max(abs(value) for value in expected_returns))
 
     def test_crossed_quotes_are_excluded_from_bid_ask_volatility(self) -> None:
         rows = [
@@ -471,6 +473,44 @@ class BarIntegrityTests(unittest.TestCase):
                 ],
                 source_set_fingerprint=SOURCE_HASH,
             )
+
+
+    def test_conflict_summary_counts_all_valid_sightings_and_keeps_unusable_distinct(self) -> None:
+        rows = [
+            bar("M1", 1000, occurrence="first"),
+            bar("M1", 1000, occurrence="identical-duplicate"),
+            bar("M1", 1000, close="106", occurrence="first-conflict"),
+            bar("M1", 1000, close="107", occurrence="later-conflict"),
+            bar("M1", 2000, quality="DEGRADED", occurrence="degraded-a"),
+            bar("M1", 2000, quality="DEGRADED", occurrence="degraded-b"),
+            bar("M1", 3000, high="100", occurrence="invalid-a"),
+            bar("M1", 3000, high="100", occurrence="invalid-b"),
+        ]
+        result = analysis.analyze_bar_integrity(
+            rows,
+            expected_slots=[
+                analysis.ExpectedBarSlot("M1", 1000, run_id="synthetic-run"),
+                analysis.ExpectedBarSlot("M1", 2000, run_id="synthetic-run"),
+                analysis.ExpectedBarSlot("M1", 3000, run_id="synthetic-run"),
+                analysis.ExpectedBarSlot("M1", 4000, run_id="synthetic-run"),
+            ],
+            source_set_fingerprint=SOURCE_HASH,
+        )
+
+        self.assertEqual(result.completed_observation_count, 4)
+        self.assertEqual(result.degraded_observation_count, 2)
+        self.assertEqual(result.invalid_ohlc_count, 2)
+        self.assertEqual(result.duplicate_sightings, 3)
+        self.assertEqual(result.conflicting_key_count, 1)
+        self.assertEqual(result.conflicting_sightings, 3)
+        self.assertEqual(
+            [(slot.timeframe, slot.open_time_msc) for slot in result.unusable_expected_slots],
+            [("M1", 2000), ("M1", 3000)],
+        )
+        self.assertEqual(
+            [(slot.timeframe, slot.open_time_msc) for slot in result.missing_expected_slots],
+            [("M1", 4000)],
+        )
 
 
 class ClockTests(unittest.TestCase):
