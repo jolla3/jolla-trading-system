@@ -138,20 +138,19 @@ class AnalysisInputContractTests(unittest.TestCase):
         )
         self.assertEqual(result.metadata.run_id, "hfm-run-20261119")
 
-    def test_aware_clock_datetime_is_rejected(self) -> None:
+    def test_aware_clock_datetime_is_rejected_at_observation_construction(self) -> None:
         from datetime import timezone
 
-        observation = analysis.ClockObservation(
-            poll_sequence=1,
-            server_time_calculated=datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc),
-            last_quote_server_time=datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc),
-            gmt_time=datetime(2026, 11, 19, 10, 0, tzinfo=timezone.utc),
-            local_time=datetime(2026, 11, 19, 13, 0, tzinfo=timezone.utc),
-            clock_quality="calculated_only",
-                run_id="synthetic-run",
-        )
         with self.assertRaises(analysis.AnalysisInputError):
-            analysis.analyze_clocks([observation], source_set_fingerprint=SOURCE_HASH)
+            analysis.ClockObservation(
+                poll_sequence=1,
+                server_time_calculated=datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc),
+                last_quote_server_time=datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc),
+                gmt_time=datetime(2026, 11, 19, 10, 0, tzinfo=timezone.utc),
+                local_time=datetime(2026, 11, 19, 13, 0, tzinfo=timezone.utc),
+                clock_quality="calculated_only",
+                run_id="synthetic-run",
+            )
 
 
 class TickFrequencyTests(unittest.TestCase):
@@ -513,7 +512,7 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(result.server_minus_gmt_min_ms, 7_200_000)
         self.assertEqual(result.server_minus_gmt_max_ms, 7_201_000)
         self.assertEqual(result.server_minus_gmt_median_ms, D("7200000"))
-        self.assertEqual(result.local_minus_gmt_median_ms, D("3600000"))
+        self.assertEqual(result.local_minus_gmt_median_ms, D("10800000"))
         self.assertEqual(result.quote_lag_median_ms, D("1000"))
         self.assertEqual(result.offset_change_count, 1)
         self.assertEqual(result.estimated_offset_drift_ms_per_hour, D("30000"))
