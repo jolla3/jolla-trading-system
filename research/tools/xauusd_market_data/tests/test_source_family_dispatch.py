@@ -33,10 +33,22 @@ from forming_bar_samples_storage import (
     FORMING_BAR_QUALITY_TABLE,
     write_forming_bar_samples_archive_facts,
 )
+from sessions_storage import (
+    SESSION_FACT_TABLE,
+    SESSION_QUALITY_TABLE,
+    write_sessions_archive_facts,
+)
+from symbol_specifications_storage import (
+    SYMBOL_SPECIFICATION_FACT_TABLE,
+    SYMBOL_SPECIFICATION_QUALITY_TABLE,
+    write_symbol_specifications_archive_facts,
+)
 from collector_csv_contracts import (
     CLOCK_SAMPLE_SOURCE_NAMESPACE,
     COMPLETED_BAR_SOURCE_NAMESPACE,
     FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
+    SESSIONS_SOURCE_NAMESPACE,
+    SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_V1_HEADERS,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
@@ -356,7 +368,7 @@ class SourceFamilyDispatchTests(unittest.TestCase):
             2,
         )
 
-    def test_resolver_maps_only_the_eight_exact_registered_writers(self) -> None:
+    def test_resolver_maps_only_the_ten_exact_registered_writers(self) -> None:
         self.assertIs(
             resolve_source_fact_writer(TICK_SOURCE_NAMESPACE),
             tick_archive_writer.write_tick_archive_facts,
@@ -388,6 +400,14 @@ class SourceFamilyDispatchTests(unittest.TestCase):
         self.assertIs(
             resolve_source_fact_writer(FORMING_BAR_SAMPLE_SOURCE_NAMESPACE),
             write_forming_bar_samples_archive_facts,
+        )
+        self.assertIs(
+            resolve_source_fact_writer(SESSIONS_SOURCE_NAMESPACE),
+            write_sessions_archive_facts,
+        )
+        self.assertIs(
+            resolve_source_fact_writer(SYMBOL_SPECIFICATION_SOURCE_NAMESPACE),
+            write_symbol_specifications_archive_facts,
         )
 
     def test_unknown_namespace_fails_closed_without_tick_fallback(self) -> None:
@@ -423,6 +443,10 @@ class SourceFamilyDispatchTests(unittest.TestCase):
                 COMPLETED_BAR_FACT_TABLE,
                 FORMING_BAR_QUALITY_TABLE,
                 FORMING_BAR_FACT_TABLE,
+                SESSION_QUALITY_TABLE,
+                SESSION_FACT_TABLE,
+                SYMBOL_SPECIFICATION_QUALITY_TABLE,
+                SYMBOL_SPECIFICATION_FACT_TABLE,
             }.issubset(tables)
         )
 
