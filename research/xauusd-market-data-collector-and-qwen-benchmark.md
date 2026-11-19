@@ -2114,3 +2114,19 @@ The full-suite output's malformed-manifest `ERROR run=...` is an expected diagno
 Combined with the post-repair 10k/100k synthetic profile in §11.42, this closes the profiler's initial host-validation gate. All seven analysis functions have stable three-repeat result digests at both sizes. The largest observed 100k process peak was 163,992 KiB for bar integrity; process RSS includes prepared DTO inputs. This is not a benchmark of real HFM price data or CSV/archive/database ingestion.
 
 **Still open:** selected 1m profiling after review of live host memory headroom; bounded source adapters and exact source-object/logical-record lineage; production worker and normalized DuckDB integration; restore/rebuild acceptance; first admitted HFM LIVE XAUUSD descriptive report; and separately declared/confirmed throughput and freshness SLOs. Do not infer a market edge, execution readiness or production throughput from synthetic analysis timings. The active HFM LIVE collector was not touched by this validation.
+
+
+### 11.44 First million-slot synthetic analysis profile: bar integrity (2026-11-19)
+
+The operator ran `profile_market_analysis.py --counts 1000000 --functions bar_integrity --repeats 3`. The workload ran in three fresh child processes, sequentially. All runs completed with identical result SHA-256 `faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9`.
+
+- Expected M1 slots: 1,000,000
+- Actual synthetic bar DTO rows: 998,002
+- Median wall time: 3.496088 s
+- Maximum input RSS: 947,588 KiB
+- Maximum process peak RSS: 1,320,540 KiB (~1.26 GiB)
+- Maximum peak increment: 372,968 KiB (~364 MiB)
+
+The row count differs from expected slots because the test workload deliberately mixes missing expected bars and duplicate/conflicting/invalid observations; the net difference of 1,998 is not a count of missing bars. Pre-run host memory was 7.6 GiB available with 1 MiB swap used of 4 GiB. All three isolated workers completed. Continue with the remaining six functions at 1m, sequentially, after a fresh available-memory check; no parallel profiling.
+
+This result accepts only the bar-integrity synthetic workload at the one-million-slot size. It does not validate broker data, CSV/source adapters, archive/DuckDB ingestion, a production worker, or a throughput SLO. The seven-function API still materializes its inputs.
