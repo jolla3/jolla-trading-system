@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Mapping
 
-from collector_csv_contracts import EXPECTED_SYMBOL
 
 _INTEGER_TOKEN = re.compile(r"[+-]?[0-9]+\Z", flags=re.ASCII)
 _DATETIME_FORMAT = "%Y.%m.%d %H:%M:%S"
