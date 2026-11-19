@@ -3456,3 +3456,33 @@ Clock samples remain unregistered. No bar/forming-bar/session/specification adap
 ### 16.8.59 Manifest-history adapter: pinned-host acceptance boundary
 
 The 443/443 complete suite and the focused 24/24 + 6/6 results accept the manifest adapter's synthetic software behavior only. Clock samples remain unregistered and no live clock records have been ingested. The next adapter must call the manifest scope helper inside the same caller-owned source-admission transaction before any clock fact is committed. This preserves manifest-to-clock scope against a prior or current quarantine/checkpoint change. No production worker/database, HFM LIVE ingestion or SLO is accepted.
+
+
+### 16.8.60 Clock-sample adapter: design, manifest authorization and failure matrix (2026-11-19)
+
+**Decision:** add only the v1.06 clock_samples.csv family next. Its rows have no symbol or run_id. It cannot inherit XAUUSD scope from the path alone. The manifest-history adapter is accepted (§16.8.58); the clock writer must re-check its current projection inside the existing source-admission callback transaction.
+
+#### Exact source contract
+
+- Namespace hfm-mt5-clock-samples-v1; exact filename clock_samples.csv; exact path JollaResearch/HFM/LIVE/HFMarketsKE-Live2/<source_run_id>/clock_samples.csv.
+- Exact ten ordered headers from WriteClockSample: poll_sequence, server_time_calculated, last_quote_server_time, gmt_time, local_time, calculated_server_minus_gmt_seconds, last_quote_lag_ms, clock_quality, terminal_connected, terminal_trade_allowed.
+- No row run_id and no row symbol. The clock adapter's run identity comes only from the exact root-level SourcePathKey plus the admitted manifest authorization.
+- Identity remains source epoch + logical CSV record ordinal + source object/hash. poll_sequence is a domain attribute; require strict increase across persisted valid facts, but do not use it as a primary key. Gaps are expected because the clock logger samples periodically.
+- Preserve the four timestamp strings as naive second-resolution collector values. Do not convert UTC/local time or apply an offset to history. Validate only the collector's exact recorded arithmetic relationships: calculated-server minus GMT in seconds, and calculated-server minus last-quote multiplied by 1,000. No fixed timezone assumption.
+- Clock quality follows MQL5's exact 5,000 ms absolute-lag threshold. Unknown or contradictory labels are DEGRADED. A disconnected terminal is DEGRADED evidence. Terminal trade-allowed remains a boolean observation, never authorization.
+
+#### Manifest binding required for each clock source epoch
+
+Extend manifest lookup to return the verified active manifest descriptor, not only a boolean. It must validate exactly one path, ACTIVE state, no quarantine, VERIFIED_XAUUSD projection and equality with the current checkpoint for manifest epoch/object/hash/record count.
+
+Add clock_source_manifest_bindings keyed by clock source epoch, recording run ID and the exact manifest source epoch/object/SHA/record count that authorized the clock source. On first clock baseline, store this immutable binding in the same apply_snapshot() transaction as clock facts/quality/checkpoint. On append, re-run manifest validation inside the same transaction and require exact equality with the stored binding. If the manifest has changed epoch or become stale/quarantined, fail and roll back. A clock source must not silently combine rows written under different scope evidence.
+
+#### Validation and challenge
+
+Reuse the existing auxiliary writer, exact dispatcher, source admission transaction and 4,096-row sequential Appenders. No new transaction owner or collector change. The writer must check scope before any fact write, verify monotonic persisted poll sequence before callback return, and preserve the binding row under the same rollback semantics.
+
+Reject/rollback a missing or stale manifest authorization; exact path/run mismatch; invalid numeric/timestamp syntax; inconsistent offset/lag arithmetic; malformed row shape; non-increasing persisted poll sequence; and gzip/prefix/hash/CRC failure. Preserve unknown clock quality or label/lag contradiction as DEGRADED. Do not infer that all clock strings share a timezone. Do not turn a positive terminal trade-allowed flag into execution permission.
+
+Avoid new NTP synchronization, clock correction, UTC conversion, event-sourcing, worker services, multiple writers or generic temporal abstractions. The next adapter is a raw evidence-ingestion component, not a clock repair system.
+
+Synthetic tests must prove header/path/identity, strict values and arithmetic, quality labels, terminal state, raw naive string preservation, append/non-contiguous poll sequence, binding immutability, no-manifest/quarantine/stale-epoch refusal, sequence rollback and full CRC rollback. Clock route remains unregistered until focused tests and the full suite pass. See PRD §17.61.
