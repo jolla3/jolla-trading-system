@@ -145,6 +145,8 @@ class BarObservation:
     low: Decimal
     close: Decimal
     tick_volume: int
+    real_volume: int = 0
+    spread_points: int = 0
     is_completed: bool = True
     quality_status: str = "ACCEPTED"
     occurrence_id: str = ""
@@ -163,8 +165,10 @@ class BarObservation:
             raise AnalysisInputError("bar requires a nonblank run_id")
         if not isinstance(self.is_completed, bool):
             raise AnalysisInputError("is_completed must be a boolean")
-        if isinstance(self.tick_volume, bool) or not isinstance(self.tick_volume, int):
-            raise AnalysisInputError("tick_volume must be an integer")
+        for name in ("tick_volume", "real_volume", "spread_points"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise AnalysisInputError(f"{name} must be a non-negative integer")
         if self.quality_status not in _VALID_QUALITY:
             raise AnalysisInputError(f"unknown bar quality status: {self.quality_status!r}")
         for name in ("open", "high", "low", "close"):
@@ -399,6 +403,7 @@ def _validate_ticks(ticks: Iterable[TickObservation]) -> list[TickObservation]:
             raise AnalysisInputError("tick event time moves backwards in source sequence")
         previous_sequence = tick.tick_sequence
         previous_time = tick.time_msc_server
+    _single_run_id(materialized)
     return materialized
 
 
@@ -688,6 +693,7 @@ def analyze_volatility(
         raise AnalysisInputError("price_basis must be one of: mid, bid, ask, last")
     rows = _validate_ticks(ticks)
     intervals = _merge_intervals(verified_intervals)
+    run_id = _single_run_id(rows, intervals)
     starts = _interval_starts(intervals)
     groups: list[list[Decimal]] = [[] for _ in intervals]
     eligible_count = 0
@@ -855,7 +861,6 @@ def analyze_bar_integrity(
     expected_keys = [(slot.timeframe, slot.open_time_msc) for slot in expected]
     if len(expected_keys) != len(set(expected_keys)):
         raise AnalysisInputError("expected bar slots contain duplicate keys")
-    expected_set = set(expected_keys)
     groups: dict[tuple[str, int], list[BarObservation]] = {}
     forming = degraded = rejected = invalid = 0
     invalid_refs: list[str] = []
@@ -885,7 +890,15 @@ def analyze_bar_integrity(
             continue
         duplicate_sightings += len(sightings) - 1
         payloads = {
-            (bar.open, bar.high, bar.low, bar.close, bar.tick_volume)
+            (
+                bar.open,
+                bar.high,
+                bar.low,
+                bar.close,
+                bar.tick_volume,
+                bar.real_volume,
+                bar.spread_points,
+            )
             for bar in sightings
         }
         if len(payloads) > 1:
@@ -974,7 +987,7 @@ def analyze_clocks(
     )
     drift = None
     if len(eligible) >= 2:
-        elapsed = Decimal(str((eligible[-1].local_time - eligible[0].local_time).total_seconds()))
+        elapsed = Decimal(str((eligible[-1].gmt_time - eligible[0].gmt_time).total_seconds()))
         if elapsed > 0:
             drift = (
                 Decimal(server_offsets[-1] - server_offsets[0])
