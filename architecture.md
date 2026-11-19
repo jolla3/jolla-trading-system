@@ -3460,7 +3460,7 @@ The 443/443 complete suite and the focused 24/24 + 6/6 results accept the manife
 
 ### 16.8.60 Clock-sample adapter: design, implementation staging and failure matrix (2026-11-19)
 
-**Implementation staged; pinned-host validation pending.** The v1.06 clock_samples.csv adapter is now committed and registered as family six through code head `0173979a691afeefdde0cb7e58485c85fdbcaa5f`. Its rows have no symbol or run_id. It cannot inherit XAUUSD scope from the path alone. The manifest-history adapter is accepted (§16.8.58); the clock writer re-checks its current projection inside the existing source-admission callback transaction. The previous 443/443 full suite predates this adapter.
+**Implementation staged; pinned-host validation pending.** The v1.06 clock_samples.csv adapter is now committed and registered as family six through code head `842b2732440d33c561f23de450aeef86436d24ce`. Its rows have no symbol or run_id. It cannot inherit XAUUSD scope from the path alone. The manifest-history adapter is accepted (§16.8.58); the clock writer re-checks its current projection inside the existing source-admission callback transaction. The previous 443/443 full suite predates this adapter.
 
 #### Exact source contract
 
@@ -3485,11 +3485,11 @@ Reject/rollback a missing or stale manifest authorization; exact path/run mismat
 
 Avoid new NTP synchronization, clock correction, UTC conversion, event-sourcing, worker services, multiple writers or generic temporal abstractions. The next adapter is a raw evidence-ingestion component, not a clock repair system.
 
-Synthetic tests now cover header/path/identity, catalogue preflight without row identity, strict values and arithmetic, quality labels, terminal state, raw naive string preservation, same-epoch manifest append compatibility, new-epoch/quarantine refusal, sequence rollback and full CRC rollback. The 14 focused clock tests and sixth dispatcher route are committed but have not run on the pinned host. The route is registered in code, not accepted software behavior. See PRD §§17.61–17.62.
+Synthetic tests now cover header/path/identity, catalogue preflight without row identity, strict values and arithmetic, quality labels, terminal state, raw naive string preservation, same-epoch manifest append compatibility, missing-binding and binding-path-drift refusal, new-epoch/quarantine refusal, sequence rollback and full CRC rollback. The 15 focused clock tests and sixth dispatcher route are committed but have not run on the pinned host. The route is registered in code, not accepted software behavior. See PRD §§17.61–17.62.
 
 
 ### 16.8.61 Clock-sample adapter implementation staged
 
-Code head 0173979a691afeefdde0cb7e58485c85fdbcaa5f adds clock_samples_storage.py, the clock contract, sixth dispatcher registration, manifest descriptor lookup and immutable per-clock-epoch manifest binding. The manifest scope projection may be replaced during ordinary append, so the binding references the stable manifest source epoch row; the current projection/checkpoint pair is revalidated on each clock append. Hash/count evolution within the same manifest epoch is allowed; a changed epoch is not.
+Code head 842b2732440d33c561f23de450aeef86436d24ce adds clock_samples_storage.py, the clock contract, sixth dispatcher registration, manifest descriptor lookup and immutable per-clock-epoch manifest binding. The manifest scope projection may be replaced during ordinary append, so the binding references the stable manifest source epoch row; the current projection/checkpoint pair is revalidated on each clock append. Hash/count evolution within the same manifest epoch is allowed; a changed epoch is not.
 
-The new test_clock_samples_adapter.py contains 14 focused synthetic tests. These plus the six dispatcher tests and complete warning-visible research suite are **pending pinned-host execution**. The previous 443/443 run predates this adapter. No live clock ingestion, production worker/database, report or SLO is accepted.
+The new test_clock_samples_adapter.py contains 15 focused synthetic tests. These plus the six dispatcher tests and complete warning-visible research suite are **pending pinned-host execution**. The previous 443/443 run predates this adapter. No live clock ingestion, production worker/database, report or SLO is accepted.
