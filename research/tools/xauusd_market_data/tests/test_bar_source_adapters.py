@@ -341,8 +341,9 @@ class BarSourceAdapterTests(unittest.TestCase):
     def test_completed_numeric_and_ohlc_failures_are_rejected_without_facts(self) -> None:
         bad_cases = (
             ({"open": "NaN"}, "INVALID_DECIMAL:open"),
-            ({"tick_volume": "-1"}, "INVALID_INTEGER:tick_volume"),
-            ({"spread_points": "-1"}, "INVALID_INTEGER:spread_points"),
+            ({"tick_volume": "-1"}, "INTEGER_OUT_OF_RANGE:tick_volume"),
+            ({"tick_volume": "1.5"}, "INVALID_INTEGER:tick_volume"),
+            ({"spread_points": "-1"}, "INTEGER_OUT_OF_RANGE:spread_points"),
             ({"is_completed": "false"}, "COMPLETED_BAR_FLAG_FALSE"),
             ({"high": "4000.150"}, "OHLC_ENVELOPE_INVALID"),
             ({"low": "0"}, "NON_POSITIVE_OHLC"),
