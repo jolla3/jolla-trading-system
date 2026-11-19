@@ -799,7 +799,7 @@ Bounded ingestion means one object stream, one row conversion at a time, no whol
 
 The code review also identified redundant preflight I/O: catalogue_snapshot._verify_object() hashes and parses in separate gzip passes before the transactional writer's independent verification pass. Future shared scanning may combine preflight hash and parse while preserving the separate transaction-time TOCTOU/integrity recheck.
 
-Full family contracts, failure matrix, challenge and implementation order are in PRD.md §17.50 and architecture.md §16.8.48. The volatility/bar-integrity allocation changes in §49 remain pending pinned-host parity tests; no performance win is accepted yet.
+Full family contracts, failure matrix, challenge and implementation order are in PRD.md §17.50 and architecture.md §16.8.48. The volatility/bar-integrity allocation changes in §49 passed pinned-host tests and all seven 1m three-repeat profiles with exact digest parity. Volatility's peak increment fell 65.0%; bar-integrity peak increment fell 42.3% and median runtime improved 19.8%.
 
 ## 51. Analysis formula audit: preserve v1; add complementary measures deliberately (2026-11-19)
 
