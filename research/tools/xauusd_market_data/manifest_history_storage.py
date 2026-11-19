@@ -390,9 +390,17 @@ def _project_manifest_history(
             issue_codes.add("UNKNOWN_TICK_STREAM_STATUS")
         if slug in final_status and ordered and final_status[slug] != ordered[-1][2]:
             issue_codes.add("FINAL_TICK_STREAM_STATUS_MISMATCH")
+    for slug, status in final_status.items():
+        if status not in _TICK_STREAM_STATUS_VALUES:
+            issue_codes.add("UNKNOWN_TICK_STREAM_STATUS")
     for slug in set(final_status) | set(final_stalled):
         if slug not in final_status or slug not in final_stalled:
             issue_codes.add("INCOMPLETE_FINAL_TICK_STREAM_FIELDS")
+
+    if (final_status or final_stalled) and (
+        not run_status_history or run_status_history[-1] != "STOPPED"
+    ):
+        issue_codes.add("FINAL_TICK_STREAM_FIELDS_BEFORE_STOPPED")
 
     rejected_count = db.execute(
         f"SELECT COUNT(*) FROM {MANIFEST_QUALITY_TABLE} "
@@ -440,6 +448,7 @@ def _project_manifest_history(
         "DUPLICATE_FINAL_TICK_STREAM_CURSOR",
         "INCOMPLETE_FINAL_TICK_STREAM_FIELDS",
         "FINAL_TICK_STREAM_STATUS_MISMATCH",
+        "FINAL_TICK_STREAM_FIELDS_BEFORE_STOPPED",
         "MANIFEST_OCCURRENCE_COUNT_MISMATCH",
         "MANIFEST_FACT_QUALITY_COUNT_MISMATCH",
         "REJECTED_MANIFEST_OCCURRENCES",
@@ -567,7 +576,13 @@ def has_verified_xauusd_manifest_scope(
             c.state,
             c.active_quarantine_event_id,
             s.scope_status,
-            cp.source_epoch_id
+            s.source_object_id,
+            s.source_sha256,
+            s.source_record_count,
+            cp.source_epoch_id,
+            cp.source_object_id,
+            cp.source_sha256,
+            cp.record_count
         FROM source_path_control AS c
         LEFT JOIN {MANIFEST_SCOPE_TABLE} AS s
           ON s.source_epoch_id=c.active_source_epoch_id
@@ -579,19 +594,52 @@ def has_verified_xauusd_manifest_scope(
     ).fetchall()
 
     candidates = []
-    for relative_path, epoch_id, state, quarantine_id, scope_status, checkpoint_epoch in rows:
+    for (
+        relative_path,
+        epoch_id,
+        state,
+        quarantine_id,
+        scope_status,
+        scope_object_id,
+        scope_sha256,
+        scope_record_count,
+        checkpoint_epoch,
+        checkpoint_object_id,
+        checkpoint_sha256,
+        checkpoint_record_count,
+    ) in rows:
         path = PurePosixPath(relative_path)
         if path.name == "manifest.csv" and path.parent.name == source_run_id:
             candidates.append(
-                (epoch_id, state, quarantine_id, scope_status, checkpoint_epoch)
+                (
+                    epoch_id, state, quarantine_id, scope_status,
+                    scope_object_id, scope_sha256, scope_record_count,
+                    checkpoint_epoch, checkpoint_object_id, checkpoint_sha256,
+                    checkpoint_record_count,
+                )
             )
     if len(candidates) != 1:
         return False
-    epoch_id, state, quarantine_id, scope_status, checkpoint_epoch = candidates[0]
+    (
+        epoch_id,
+        state,
+        quarantine_id,
+        scope_status,
+        scope_object_id,
+        scope_sha256,
+        scope_record_count,
+        checkpoint_epoch,
+        checkpoint_object_id,
+        checkpoint_sha256,
+        checkpoint_record_count,
+    ) = candidates[0]
     return (
         isinstance(epoch_id, str)
         and state == "ACTIVE"
         and quarantine_id is None
         and scope_status == "VERIFIED_XAUUSD"
         and checkpoint_epoch == epoch_id
+        and scope_object_id == checkpoint_object_id
+        and scope_sha256 == checkpoint_sha256
+        and scope_record_count == checkpoint_record_count
     )
