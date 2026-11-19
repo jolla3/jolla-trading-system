@@ -3670,3 +3670,17 @@ The parent and all children are written within one caller-owned DuckDB transacti
 Cover catalogue and object ID identity, exact archive path, null run ID, HFM LIVE/XAUUSD scope, schema and publisher semantic checks, duplicate/non-finite JSON, safe file opening and replacement detection, gzip EOF/CRC and exact digest/size, maximum payload boundary, Decimal roundtrip, RFC 6901 escaping, all array families and nested arrays, five timeframe/forming-bar lineage, repeated value preservation, idempotent replay, snapshot ID/hash conflict, persisted parent/child hash and count checks, and rollback after an injected child failure. Run focused JSON-lineage tests and the complete warning-visible research suite on the pinned host.
 
 No exporter or collector source is changed. No Common Files, published folder, raw archive or production database is read or modified by the synthetic unit tests.
+
+### 16.8.70 JSON snapshot lineage adapter: implementation staged, host validation pending (2026-11-19)
+
+`json_snapshot_storage.py` implements the §16.8.69 design as a separate immutable-object adapter, not a CSV dispatcher route.
+
+It reads exact LIVE/schema rows from SQLite with `mode=ro`, requires the exporter catalogue's null `run_id`, verifies deterministic parent identity and the exact canonical path, opens the gzip without following symlinks, checks file identity before/during/after read, streams through EOF/CRC and verifies decompressed byte count plus SHA-256. The catalogue and archive are never modified.
+
+The JSON is decoded first with the publisher's existing duplicate-key/non-finite decoder and validated against the exact v1 JSON Schema and semantic contract. Because that validator expects Python `int`/`float`, the same verified bytes are then parsed a second time with `Decimal`; float overflow is rejected before schema traversal. The extracted values are serialized deterministically without float conversion.
+
+The extractor traverses all arrays recursively, including nested arrays inside open-shaped external event/news values, and separately records each of the five `forming_bar` singleton objects. It stores parent object ID/hash, RFC 6901 JSON Pointer, collection pointer, zero-based array index, child family, JSON kind and compact value JSON. Pointer/index resolution is checked against the parsed payload. Bounds are 128 JSON levels, 100,000 child occurrences and 8 MB aggregate projected child JSON, after the 2 MB original-payload cap.
+
+`snapshot_object_facts` and `snapshot_json_occurrences` are separate DuckDB tables with parent/hash composite foreign-key lineage and pointer uniqueness. `write_snapshot_projection()` writes one parent and its children only within the caller's transaction, proves exact persisted parent/child equality and accepts only identical replay as NOOP. It never commits, advances CSV checkpoints or mutates SQLite. Twenty-three focused synthetic tests were added in `tests/test_json_snapshot_storage.py`.
+
+**Pinned-host validation pending.** Run the focused JSON adapter module and the complete `-B -W always::ResourceWarning` research suite on the pinned Ubuntu host. No tests were run in the remote edit session. No archive, catalogue, published JSON, Common Files, MT5 terminal, exporter/collector source or production DuckDB was touched. This is not LIVE normalization or production worker acceptance.
