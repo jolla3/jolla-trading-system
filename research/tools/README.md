@@ -866,3 +866,22 @@ At tested code head `d530e192c1a0a38f3e729479252f6e2be47fea40`, operator-run pin
 
 **Repeat host verification after documentation-only pull (2026-11-20):** The operator then pulled branch HEAD `e25acbaaa0bbf86f99ad10047dd96c3c6b759c8f` and reran both gates. The implementation and test file blob hashes were unchanged from tested code head `d530e192c1a0a38f3e729479252f6e2be47fea40`. The focused module again passed **25/25** in **5.711 seconds**; the complete research suite again passed **517/517** in **37.276 seconds**. Both commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared, the malformed-UTF-8 diagnostic remained expected negative-path output, both suites ended `OK`, and exit code was **0**. This is a repeat of the same code-level synthetic acceptance after a docs-only update, not a new code change or LIVE/production validation.
 
+
+
+## M11.1 serialized normalized-ingestion worker — design audit only (2026-11-20)
+
+No integrated normalized worker exists yet. The current `ingest.py` is the raw archive producer and writes SQLite; it is not a normalized loader. The current test-only subprocess helpers call existing admission/writer primitives using fixture snapshots; they are not a production inventory/dispatch process.
+
+The accepted worker boundary is a finite one-shot process with one Linux process lock, one read-write DuckDB connection, one source object at a time, and one transaction per object. CSV uses the read-only catalogue snapshot API, then `source_admission.apply_snapshot()` which owns the complete CSV facts/quality/admission/checkpoint transaction and invokes the explicit ten-family dispatcher. JSON remains separate: build one verified projection, then let the worker own one transaction around `write_snapshot_projection()`. Existing checkpoints and immutable JSON parent rows are durable progress; no Redis/Kafka, parallel writers, second checkpoint manager or queue is justified.
+
+Before worker implementation, close these audited gaps:
+- Add bounded read-only candidate inventory over SQLite `runs` + `source_path_heads`; the current path snapshot API takes one caller-supplied key.
+- Add keyset-paged JSON catalogue selection; the current reader materializes up to 500,000 rows.
+- Add a public consistent source control/checkpoint reader; current helpers are private to `source_admission.py`.
+- Generalize catalogue-integrity quarantine beyond the current tick-only `apply_catalogue_failure()`, and do not quarantine transient I/O failures.
+- Add versioned schema preflight and a separate setup path covering all ten CSV families plus JSON tables. The worker must refuse missing DB/schema and must never silently create a database.
+- Enforce manifest-before-clock ordering and the current VERIFIED_XAUUSD manifest requirement.
+
+The worker must not read MT5 Common Files, invoke raw `ingest.py`, write SQLite, auto-reconcile quarantined paths, repair archive objects, combine multiple source objects in one transaction, or report success after candidate failures. It is a one-shot operator-invoked CLI first; external scheduling is a later decision.
+
+**M11.1 is design-only.** Full audit, transaction/crash matrix and challenge are recorded in PRD §17.73 and architecture §16.8.73. The next implementation slice is the bounded inventory/state/failure/schema prerequisites on disposable fixtures, not the worker loop and not LIVE ingestion.
