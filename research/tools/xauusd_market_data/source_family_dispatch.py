@@ -12,6 +12,8 @@ from collector_csv_contracts import (
     CLOCK_SAMPLE_SOURCE_NAMESPACE,
     COMPLETED_BAR_SOURCE_NAMESPACE,
     FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
+    SESSIONS_SOURCE_NAMESPACE,
+    SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_SOURCE_NAMESPACE,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
     POLL_METRICS_SOURCE_NAMESPACE,
@@ -43,6 +45,14 @@ from forming_bar_samples_storage import (
     initialize_forming_bar_samples_schema,
     write_forming_bar_samples_archive_facts,
 )
+from sessions_storage import (
+    initialize_sessions_schema,
+    write_sessions_archive_facts,
+)
+from symbol_specifications_storage import (
+    initialize_symbol_specifications_schema,
+    write_symbol_specifications_archive_facts,
+)
 from source_admission import (
     FactWriteContext,
     FactWriteResult,
@@ -70,6 +80,8 @@ _FACT_WRITERS: dict[str, FactWriter] = {
     CLOCK_SAMPLE_SOURCE_NAMESPACE: write_clock_samples_archive_facts,
     COMPLETED_BAR_SOURCE_NAMESPACE: write_completed_bars_archive_facts,
     FORMING_BAR_SAMPLE_SOURCE_NAMESPACE: write_forming_bar_samples_archive_facts,
+    SESSIONS_SOURCE_NAMESPACE: write_sessions_archive_facts,
+    SYMBOL_SPECIFICATION_SOURCE_NAMESPACE: write_symbol_specifications_archive_facts,
 }
 
 if frozenset(_FACT_WRITERS) != frozenset(SOURCE_CONTRACTS):
@@ -102,7 +114,7 @@ def write_source_family_facts(
 
 
 def initialize_source_family_storage(db: duckdb.DuckDBPyConnection) -> None:
-    """Idempotently initialize admission state before its eight fact families.
+    """Idempotently initialize admission state before its ten fact families.
 
     Call once during database setup, outside an ingestion transaction. This
     function uses the caller's connection and never opens, commits or closes it.
@@ -116,3 +128,5 @@ def initialize_source_family_storage(db: duckdb.DuckDBPyConnection) -> None:
     initialize_clock_samples_schema(db)
     initialize_completed_bars_schema(db)
     initialize_forming_bar_samples_schema(db)
+    initialize_sessions_schema(db)
+    initialize_symbol_specifications_schema(db)
