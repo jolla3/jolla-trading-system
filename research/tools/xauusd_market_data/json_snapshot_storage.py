@@ -34,6 +34,9 @@ SNAPSHOT_ARCHIVE_DIR = PurePosixPath("snapshots/real/HFMarketsKE-Live2")
 MAX_SNAPSHOT_BYTES = 2_000_000
 MAX_ARCHIVE_BYTES = 3_000_000
 HASH_BLOCK_SIZE = 64 * 1024
+MAX_JSON_DEPTH = 128
+MAX_SNAPSHOT_CHILDREN = 100_000
+MAX_PROJECTED_VALUE_BYTES = 8_000_000
 SNAPSHOT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z", flags=re.ASCII)
 SHA256_RE = re.compile(r"[0-9a-f]{64}\Z", flags=re.ASCII)
 
@@ -305,24 +308,40 @@ def read_catalogued_snapshot_rows(
         query = (
             "SELECT snapshot_object_id, snapshot_id, run_id, account_mode, server, sha256, "
             "original_size, archive_path, schema_version, published_utc "
-            "FROM snapshot_objects"
+            "FROM snapshot_objects "
+            "WHERE account_mode=? AND server=? AND schema_version=?"
         )
-        params: list[Any] = []
+        params: list[Any] = [
+            EXPECTED_ACCOUNT_MODE, EXPECTED_SERVER, EXPECTED_SCHEMA_VERSION
+        ]
+        requested_ids: tuple[str, ...] | None = None
         if snapshot_ids is not None:
-            ids = tuple(snapshot_ids)
-            if not ids:
+            requested_ids = tuple(snapshot_ids)
+            if not requested_ids:
+                connection.execute("COMMIT")
                 return ()
-            if any(not isinstance(item, str) or SNAPSHOT_ID_RE.fullmatch(item) is None for item in ids):
+            if any(
+                not isinstance(item, str) or SNAPSHOT_ID_RE.fullmatch(item) is None
+                for item in requested_ids
+            ):
                 raise ValueError("snapshot_ids contains an invalid identifier")
-            placeholders = ",".join("?" for _ in ids)
-            query += f" WHERE snapshot_id IN ({placeholders})"
-            params.extend(ids)
+            placeholders = ",".join("?" for _ in requested_ids)
+            query += f" AND snapshot_id IN ({placeholders})"
+            params.extend(requested_ids)
         query += " ORDER BY snapshot_id, snapshot_object_id LIMIT ?"
         params.append(limit + 1)
         raw = connection.execute(query, params).fetchall()
         if len(raw) > limit:
             raise SnapshotLineageError(f"catalogue selection exceeds the {limit} object limit")
         rows = tuple(validate_catalogue_row(item) for item in raw)
+        if requested_ids is not None:
+            found_ids = {item.snapshot_id for item in rows}
+            missing_ids = sorted(set(requested_ids) - found_ids)
+            if missing_ids:
+                raise SnapshotLineageError(
+                    "requested snapshot IDs are missing or outside exact LIVE scope: "
+                    + ", ".join(missing_ids[:20])
+                )
         connection.execute("COMMIT")
         return rows
     except SnapshotLineageError:
@@ -457,6 +476,10 @@ def _canonical_json(value: Any) -> str:
     if value is False:
         return "false"
     if isinstance(value, str):
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise SnapshotLineageError("snapshot string contains an invalid Unicode surrogate") from exc
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     if isinstance(value, Decimal):
         if not value.is_finite():
@@ -517,7 +540,7 @@ def _child_family(collection_tokens: Sequence[str]) -> str:
         return "external_event"
     if parts == ("external_context", "news"):
         return "external_news"
-    if parts[:2] == ("external_context",):
+    if len(parts) > 2 and parts[0] == "external_context":
         return "external_context_nested_value"
     if parts == ("provenance", "source_refs"):
         return "provenance_source_ref"
@@ -539,6 +562,8 @@ def extract_snapshot_occurrences(
     """Extract every array element recursively, plus forming-bar singleton objects."""
     children: list[SnapshotJsonOccurrence] = []
 
+    projected_value_bytes = 0
+
     def add(
         value: Any,
         *,
@@ -547,9 +572,19 @@ def extract_snapshot_occurrences(
         index: int | None,
         family: str,
     ) -> None:
+        nonlocal projected_value_bytes
         json_pointer = _pointer(tokens)
         if not json_pointer:
             raise SnapshotLineageError("root JSON value cannot be a child occurrence")
+        value_json = _canonical_json(value)
+        try:
+            projected_value_bytes += len(value_json.encode("utf-8", errors="strict"))
+        except UnicodeEncodeError as exc:
+            raise SnapshotLineageError("snapshot contains an invalid Unicode surrogate") from exc
+        if projected_value_bytes > MAX_PROJECTED_VALUE_BYTES:
+            raise SnapshotLineageError("projected JSON child values exceed the bounded 8 MB limit")
+        if len(children) >= MAX_SNAPSHOT_CHILDREN:
+            raise SnapshotLineageError("snapshot contains too many JSON child occurrences")
         children.append(SnapshotJsonOccurrence(
             parent_snapshot_object_id=parent_snapshot_object_id,
             parent_snapshot_sha256=parent_snapshot_sha256,
@@ -558,12 +593,18 @@ def extract_snapshot_occurrences(
             array_index=index,
             child_family=family,
             value_kind=_value_kind(value),
-            value_json=_canonical_json(value),
+            value_json=value_json,
         ))
 
-    def walk(value: Any, tokens: tuple[str, ...]) -> None:
+    def walk(value: Any, tokens: tuple[str, ...], depth: int) -> None:
+        if depth > MAX_JSON_DEPTH:
+            raise SnapshotLineageError("snapshot JSON nesting exceeds the 128-level safety limit")
         if isinstance(value, dict):
             for key, child in value.items():
+                try:
+                    key.encode("utf-8", errors="strict")
+                except UnicodeEncodeError as exc:
+                    raise SnapshotLineageError("snapshot object key contains an invalid Unicode surrogate") from exc
                 child_tokens = tokens + (key,)
                 if (
                     key == "forming_bar"
@@ -579,7 +620,7 @@ def extract_snapshot_occurrences(
                         index=None,
                         family="forming_bar",
                     )
-                walk(child, child_tokens)
+                walk(child, child_tokens, depth + 1)
         elif isinstance(value, list):
             family = _child_family(tokens)
             for index, item in enumerate(value):
@@ -591,9 +632,9 @@ def extract_snapshot_occurrences(
                     index=index,
                     family=family,
                 )
-                walk(item, child_tokens)
+                walk(item, child_tokens, depth + 1)
 
-    walk(packet, ())
+    walk(packet, (), 0)
     pointers = [item.json_pointer for item in children]
     if len(pointers) != len(set(pointers)):
         raise SnapshotLineageError("extracted JSON pointers are not unique within parent object")
@@ -706,6 +747,44 @@ def write_snapshot_projection(
     accepted only when the existing parent and child set are byte-for-byte equal.
     """
     parent = projection.parent
+    if parent.snapshot_object_id != expected_snapshot_object_id(
+        parent.snapshot_id, parent.snapshot_sha256
+    ):
+        raise SnapshotLineageError("projection parent object ID does not match snapshot ID/hash")
+    if (
+        parent.snapshot_sha256 != parent.snapshot_sha256.lower()
+        or SHA256_RE.fullmatch(parent.snapshot_sha256) is None
+        or parent.archive_path != expected_snapshot_archive_path(parent.snapshot_sha256)
+        or parent.account_mode != EXPECTED_ACCOUNT_MODE
+        or parent.server != EXPECTED_SERVER
+        or parent.symbol != EXPECTED_SYMBOL
+        or parent.schema_version != EXPECTED_SCHEMA_VERSION
+    ):
+        raise SnapshotLineageError("projection parent metadata differs from exact LIVE snapshot contract")
+    if len(projection.children) != parent.child_count:
+        raise SnapshotLineageError("projection child count differs from parent declaration")
+    pointers = [item.json_pointer for item in projection.children]
+    if len(pointers) != len(set(pointers)):
+        raise SnapshotLineageError("projection contains duplicate JSON pointers")
+    for child in projection.children:
+        if (
+            child.parent_snapshot_object_id != parent.snapshot_object_id
+            or child.parent_snapshot_sha256 != parent.snapshot_sha256
+            or child.child_family not in CHILD_FAMILIES
+            or child.value_kind not in {"OBJECT", "ARRAY", "STRING", "NUMBER", "INTEGER", "BOOLEAN", "NULL"}
+        ):
+            raise SnapshotLineageError("projection child identity or family differs from parent contract")
+        if child.child_family == "forming_bar":
+            if child.collection_pointer is not None or child.array_index is not None:
+                raise SnapshotLineageError("forming-bar singleton must not have an array index")
+        elif (
+            child.collection_pointer is None
+            or not isinstance(child.array_index, int)
+            or isinstance(child.array_index, bool)
+            or child.array_index < 0
+            or child.json_pointer != f"{child.collection_pointer}/{child.array_index}"
+        ):
+            raise SnapshotLineageError("array child pointer/index identity is inconsistent")
     expected_parent = parent.as_tuple()
     existing_parent, existing_children = _read_existing_projection(
         db, parent.snapshot_object_id
