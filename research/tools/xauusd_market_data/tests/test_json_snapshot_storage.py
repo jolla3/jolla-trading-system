@@ -407,7 +407,7 @@ class JsonSnapshotStorageTests(unittest.TestCase):
     def test_duplicate_snapshot_identity_across_page_boundary_is_rejected(self) -> None:
         identifier = "M11_Duplicate_Page_Boundary"
         first_payload = self.payload(identifier, bid=4000.0)
-        second_payload = self.payload(identifier, bid=4001.0)
+        second_payload = self.payload(identifier, bid=4000.01)
         self.register(first_payload, snapshot_id=identifier)
         self.register(second_payload, snapshot_id=identifier)
 
