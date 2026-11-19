@@ -552,6 +552,73 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             [(1, "COLLECTOR_STARTED"), (2, "TIMER_LAG")],
         )
 
+    def test_changed_accepted_prefix_rolls_back_a_flushed_append_batch(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-prefix-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        first_row = event_row()
+        first_raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [first_row])
+        first_source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=first_raw,
+            complete_records=1,
+        )
+        first_context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=first_source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=1,
+        )
+        self.run_in_transaction(write_collector_events_archive_facts, first_context)
+
+        changed_prefix = csv_bytes(
+            COLLECTOR_EVENTS_V1_HEADERS,
+            [event_row(detail="tampered accepted prefix")],
+        )
+        append_row = event_row(code="TIMER_LAG", detail="timer delayed")
+        changed_raw = changed_prefix + csv_row_bytes(COLLECTOR_EVENTS_V1_HEADERS, append_row)
+        changed_source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=changed_raw,
+            complete_records=2,
+        )
+        changed_context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=changed_source,
+            previous_records=1,
+            previous_size=len(first_raw),
+            previous_hash=hashlib.sha256(first_raw).hexdigest(),
+            expected_start=2,
+            expected_end=2,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "accepted checkpoint prefix"):
+            self.run_in_transaction(
+                lambda db, ctx: write_collector_events_archive_facts(
+                    db, ctx, batch_size=1
+                ),
+                changed_context,
+            )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT data_record_ordinal, code FROM {EVENT_FACT_TABLE} ORDER BY 1"
+            ).fetchall(),
+            [(1, "COLLECTOR_STARTED")],
+        )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE}").fetchone()[0],
+            1,
+        )
+
     def test_incomplete_terminal_event_tail_is_deferred_not_promoted(self) -> None:
         relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
         epoch = "event-tail-epoch"
