@@ -446,7 +446,7 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
   -p 'test_market_analysis.py' -v
 ~~~
 
-Then run the complete suite using the full-suite command in the test section below. The recorded operator result is 23/23 focused analysis tests and 372/372 complete research tests in 26.832 seconds at branch HEAD 3c41492; this is not CI evidence. The next step is a disposable synthetic profile of memory/runtime before optimizing or integrating the library.
+Then run the complete suite using the full-suite command in the test section below. The recorded operator result is 23/23 focused analysis tests and 372/372 complete research tests in 26.832 seconds at branch HEAD 3c41492; this is not CI evidence. The initial disposable synthetic profiler is committed as profile_market_analysis.py. Its own focused tests and host run are pending.
 
 The raw archive remains immutable. SQLite `index.sqlite3` is the raw-source catalogue. DuckDB `research.duckdb` is the intended normalized analytical store but must not be created until typed source-family contracts, provenance, transactional replay/recovery, multi-run and restore/rebuild gates are accepted. The raw archiver is operator-invoked; it is not a scheduler. Collection, archive freshness and normalized-writer recovery capacity are separate operational concerns.
 
@@ -507,3 +507,23 @@ These are source-contract checks, not a substitute for MetaEditor compilation or
 ### Analysis-library scale profiling gate
 
 The passing test suites establish synthetic regression correctness at the tested cases; they do not establish million-record performance. Profile the seven entry points separately using synthetic-only workloads, first at 10k and 100k and then at 1m if measured headroom permits. Use three fresh-process repetitions per case. Report sample count/scenario, function wall time, base/input RSS and peak RSS during analysis. Generate data before the timed call, keep the seven workloads separate and emit results to the terminal only. Do not write benchmark logs or persistent fixtures. Include quote-update density, quality states, verified interval topology, session count and bar anomalies. Check exact-output parity and denominator/provenance invariants before accepting any optimization. Initial code-review candidates are input materialization, repeated exact-distribution sorting, per-interval grouping and per-session full scans; measure before changing code. Do not set an SLO or introduce parallel workers, DuckDB tables or Parquet for this synthetic engineering benchmark.
+
+
+Run the initial synthetic scale profile. The default stops at 100,000 observations per function; inspect RSS output before opting into 1,000,000. Each repetition runs in a fresh process and writes results to the terminal only:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B research/tools/xauusd_market_data/profile_market_analysis.py \
+  --counts 10000 100000 --repeats 3
+~~~
+
+After reviewing the first run's RSS numbers, profile one metric at a time at one million observations, for example:
+
+~~~bash
+"$PY" -B research/tools/xauusd_market_data/profile_market_analysis.py \
+  --counts 1000000 --functions spread_distribution --repeats 3
+~~~
+
+Counts above one million require explicit --allow-large. Do not jump to larger counts until the measured peak RSS and available memory have been reviewed. The profiler is synthetic-only and does not read broker data, MT5, the archive, SQLite or DuckDB. Its peak RSS includes the prepared synthetic input; input_rss_kib and peak_increment_kib help distinguish the baseline input footprint from additional process high-water growth. Runtime is measured around the analysis call after input preparation.
