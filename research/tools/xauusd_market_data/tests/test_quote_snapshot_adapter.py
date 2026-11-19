@@ -242,7 +242,7 @@ class QuoteSnapshotAdapterTests(unittest.TestCase):
             root / "research" / "tools" / "mt5" / "JollaGoldReadOnlyCollector.mq5"
         ).read_text(encoding="utf-8")
         body = source.split("void WriteQuoteSnapshot(", 1)[1].split(
-            "bool WriteTickBatch(", 1
+            "void WriteClockSample(", 1
         )[0]
         observed = tuple(
             re.findall(r'header\[\d+\]="([^"]+)";', body)
