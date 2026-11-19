@@ -687,7 +687,7 @@ Clock samples are not part of this next slice. Their rows contain neither symbol
 The implementation and pinned-host verification gate are recorded in the following subsection. Passing synthetic tests only accepts software behavior; it does not prove live ingestion or authorize a production database/worker/report/SLO.
 
 
-### Quote-snapshot implementation staged; pinned-host validation pending
+### Quote-snapshot adapter — pinned-host validation PASS (2026-11-19)
 
 Implementation commit: `8015aed75ebe8f76bf63361fbda4beac8cbf06a4`.
 
@@ -710,4 +710,4 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
   -p 'test_*.py' -q
 ```
 
-Do not treat these gates as passed until their terminal output is reviewed. No collector, terminal, Common Files, raw archive or production research database is modified by this code.
+Operator-run pinned-host results after pulling corrected branch HEAD `4d7c1513789746cb79807a935571305a820285e3`: quote adapter **14/14 passed in 1.348 s**, dispatcher **6/6 passed in 0.700 s**, and the complete warning-visible research suite **419/419 passed in 23.003 s**. The commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The malformed-UTF-8 `ERROR run=.../broken-live-run` diagnostic is expected negative-path output. The first attempt before the dispatcher namespace-import fix failed at import and executed no quote tests. The corrected run is the accepted result. This validates synthetic software behavior only, not HFM LIVE ingestion, production worker/database, report availability or an SLO. No collector, terminal, Common Files, raw archive or production research database was modified.
