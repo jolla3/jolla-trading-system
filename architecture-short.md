@@ -748,3 +748,10 @@ After fast-forwarding to verified remote HEAD `ca770ef156f918937060119962dce6d45
 The visible malformed-UTF-8 `ERROR run=...` line is expected output from the negative-path ingestion test. It asserts that invalid manifest bytes produce a nonzero dry-run result and no archive; unittest reports the overall suite as OK.
 
 This accepts the research unit tests and SQLite fixture lifecycle at this tested scope. It does not accept million-record performance, source adapters/row lineage, production DuckDB or worker integration, a LIVE report or any SLO. The 10k/100k synthetic profile is recorded in §45; inspect current available memory before selected 1m profiles. The active HFM LIVE collector remains outside the test scope.
+
+
+## 47. First 1m synthetic profile: bar integrity (2026-11-19)
+
+Bar integrity completed three fresh-process runs at one million expected M1 slots. Each run processed 998,002 synthetic bar DTO rows; the fixture deliberately mixes missing expected slots with duplicate/conflicting/invalid bars, so the 1,998 row-count difference is not itself the number of missing bars. Median runtime was **3.496088 s**, maximum process peak RSS **1,320,540 KiB (~1.26 GiB)**, and maximum peak increment **372,968 KiB (~364 MiB)**. All three result digests matched: `faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9`.
+
+The operator's pre-run memory check showed 7.6 GiB available and 1 MiB swap used; all three sequential child processes completed. Proceed with the other six functions at 1m sequentially, after another available-memory check. Do not parallelize. This accepts only the bar-integrity synthetic case, not all-seven 1m scale, HFM data ingestion, production integration or an SLO.
