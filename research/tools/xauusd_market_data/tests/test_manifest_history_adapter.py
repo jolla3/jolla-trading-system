@@ -494,30 +494,20 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         self.assertIn("INCOMPLETE_FINAL_TICK_STREAM_FIELDS", scope[5])
 
     def test_valid_stopped_manifest_preserves_transition_and_final_status(self) -> None:
-        rows = manifest_rows(
-            run_statuses=("STARTING", "RUNNING", "STOPPED"),
-            extra=(
+        rows = manifest_rows(run_statuses=("STARTING", "RUNNING"))
+        rows.extend(
+            [
+                ("run_status", "STOPPED"),
+                ("stop_reason", "0"),
+                ("stop_server_time_calculated", STAMP),
+                ("stop_last_quote_server_time", STAMP),
+                ("stop_gmt_time", STAMP),
+                ("poll_count", "1"),
                 ("tick_stream_state_XAUUSD_2", "ACTIVE"),
                 ("tick_stream_final_status_XAUUSD", "ACTIVE"),
                 ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
-            ),
-        )
-        # Replace the fixture's initial transition state with a real two-step
-        # sequence; the final status must match the final transition.
-        rows = [
-            (field, value)
-            for field, value in rows
-            if field != "tick_stream_state_XAUUSD_1"
-            and field != "tick_stream_final_status_XAUUSD"
-        ]
-        transition_two_index = rows.index(("tick_stream_state_XAUUSD_2", "ACTIVE"))
-        rows.insert(
-            transition_two_index,
-            ("tick_stream_state_XAUUSD_1", "INITIALIZING"),
-        )
-        rows.insert(
-            rows.index(("tick_stream_final_cursor_stalled_XAUUSD", "false")),
-            ("tick_stream_final_status_XAUUSD", "ACTIVE"),
+                ("deinit_local_time", STAMP),
+            ]
         )
         self.admit_baseline(rows)
         scope = self.scope_row()
@@ -526,13 +516,14 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         self.assertTrue(has_verified_xauusd_manifest_scope(self.db, RUN_ID))
 
     def test_wrong_final_status_is_contradictory(self) -> None:
-        rows = manifest_rows(
-            run_statuses=("STARTING", "RUNNING", "STOPPED"),
-            extra=(
+        rows = manifest_rows(run_statuses=("STARTING", "RUNNING"))
+        rows.extend(
+            [
+                ("run_status", "STOPPED"),
                 ("tick_stream_state_XAUUSD_2", "ACTIVE"),
                 ("tick_stream_final_status_XAUUSD", "STALLED_UNVERIFIED"),
                 ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
-            ),
+            ]
         )
         self.admit_baseline(rows)
         scope = self.scope_row()
@@ -561,6 +552,34 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
             WHERE source_epoch_id=?
             """,
             (source.sha256, result.source_epoch_id),
+        )
+        self.assertTrue(has_verified_xauusd_manifest_scope(self.db, RUN_ID))
+
+        self.db.execute(
+            """
+            UPDATE source_path_control
+            SET active_source_epoch_id='superseded-manifest-epoch'
+            WHERE source_namespace=? AND run_id=? AND source_relative_path=?
+            """,
+            (
+                MANIFEST_HISTORY_SOURCE_NAMESPACE,
+                RUN_ID,
+                self.relative_path,
+            ),
+        )
+        self.assertFalse(has_verified_xauusd_manifest_scope(self.db, RUN_ID))
+        self.db.execute(
+            """
+            UPDATE source_path_control
+            SET active_source_epoch_id=?
+            WHERE source_namespace=? AND run_id=? AND source_relative_path=?
+            """,
+            (
+                result.source_epoch_id,
+                MANIFEST_HISTORY_SOURCE_NAMESPACE,
+                RUN_ID,
+                self.relative_path,
+            ),
         )
         self.assertTrue(has_verified_xauusd_manifest_scope(self.db, RUN_ID))
 
