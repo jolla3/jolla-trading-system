@@ -461,9 +461,19 @@ def _project_manifest_history(
     if missing_fields:
         issue_codes.add("MANIFEST_SCOPE_FIELDS_MISSING")
 
+    if parsed_symbols == [EXPECTED_SYMBOL]:
+        observed_tick_symbols = (
+            set(tick_transitions)
+            | set(final_status)
+            | set(final_stalled)
+        )
+        if observed_tick_symbols.difference({EXPECTED_SYMBOL}):
+            issue_codes.add("TICK_STREAM_SYMBOL_NOT_CONFIGURED")
+
     critical_history_issues = {
         "RUN_STATUS_HISTORY_INVALID",
         "TICK_STREAM_TRANSITION_SEQUENCE_INVALID",
+        "TICK_STREAM_SYMBOL_NOT_CONFIGURED",
         "UNKNOWN_TICK_STREAM_STATUS",
         "MALFORMED_TICK_STREAM_TRANSITION_KEY",
         "DUPLICATE_FINAL_TICK_STREAM_STATUS",
