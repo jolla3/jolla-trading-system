@@ -22,6 +22,7 @@ TICK_SOURCE_NAMESPACE = "hfm-mt5-ticks-v1"
 POLL_METRICS_SOURCE_NAMESPACE = "hfm-mt5-poll-metrics-v1"
 COLLECTOR_EVENTS_SOURCE_NAMESPACE = "hfm-mt5-collector-events-v1"
 QUOTE_SNAPSHOT_SOURCE_NAMESPACE = "hfm-mt5-quote-snapshots-v1"
+MANIFEST_HISTORY_SOURCE_NAMESPACE = "hfm-mt5-manifest-history-v1"
 
 TICK_REQUIRED_HEADERS = frozenset({
     "symbol",
@@ -85,6 +86,8 @@ QUOTE_SNAPSHOT_V1_HEADERS = (
     "tick_flags",
     "status",
 )
+
+MANIFEST_HISTORY_V1_HEADERS = ("field", "value")
 
 COLLECTOR_EVENTS_V1_HEADERS = (
     "capture_server_time_calculated",
@@ -162,6 +165,18 @@ COLLECTOR_EVENTS_SOURCE_CONTRACT = CsvSourceContract(
     required_symbol=None,
 )
 
+MANIFEST_HISTORY_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=MANIFEST_HISTORY_SOURCE_NAMESPACE,
+    relative_path_pattern=r"(?:.*/)?manifest\.csv",
+    ordered_headers=MANIFEST_HISTORY_V1_HEADERS,
+    required_headers=frozenset(MANIFEST_HISTORY_V1_HEADERS),
+    # Run identity is bound by SourcePathKey and verified catalogue metadata.
+    run_id_field=None,
+    symbol_field=None,
+    required_symbol=None,
+)
+
+
 SOURCE_CONTRACTS = {
     contract.source_namespace: contract
     for contract in (
@@ -169,6 +184,7 @@ SOURCE_CONTRACTS = {
         POLL_METRICS_SOURCE_CONTRACT,
         COLLECTOR_EVENTS_SOURCE_CONTRACT,
         QUOTE_SNAPSHOT_SOURCE_CONTRACT,
+        MANIFEST_HISTORY_SOURCE_CONTRACT,
     )
 }
 
