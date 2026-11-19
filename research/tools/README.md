@@ -711,3 +711,12 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
 ```
 
 Operator-run pinned-host results after pulling corrected branch HEAD `4d7c1513789746cb79807a935571305a820285e3`: quote adapter **14/14 passed in 1.348 s**, dispatcher **6/6 passed in 0.700 s**, and the complete warning-visible research suite **419/419 passed in 23.003 s**. The commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The malformed-UTF-8 `ERROR run=.../broken-live-run` diagnostic is expected negative-path output. The first attempt before the dispatcher namespace-import fix failed at import and executed no quote tests. The corrected run is the accepted result. This validates synthetic software behavior only, not HFM LIVE ingestion, production worker/database, report availability or an SLO. No collector, terminal, Common Files, raw archive or production research database was modified.
+
+
+### Next: ordered collector-manifest history adapter (2026-11-19)
+
+The next bounded family is the v1.06 run-local `manifest.csv`, exact ordered header `field,value`, namespace `hfm-mt5-manifest-history-v1`. It contains no row-level run_id or symbol; path/run identity is authoritative and the manifest's single `run_id` entry must match it. Preserve every row occurrence by source epoch plus logical CSV ordinal; do not convert the file into a last-write-wins dictionary.
+
+The manifest records critical startup metadata, `configured_symbols`, a repeated `run_status` lifecycle and uniquely numbered per-symbol tick-stream transitions. Only a run configured for exactly XAUUSD and with a valid lifecycle that reached RUNNING can authorize future clock samples. Partial STARTING history remains PENDING; multi-symbol/other-symbol configuration is OUT_OF_SCOPE; contradictory identity/lifecycle is unusable. Unknown extension keys remain preserved as DEGRADED evidence. Raw start/stop clock strings remain naive.
+
+Store raw field/value rows and occurrence quality separately from a run-scope projection tied to the manifest source epoch. A future clock adapter must prove the projection's epoch is the manifest path's current ACTIVE epoch in `source_path_control`; stale projections from quarantined or superseded epochs cannot authorize clock rows. Reuse the current parser, bounded writer and source-admission transaction. The PRD and architecture specify the failure matrix and synthetic gates. Clock samples remain unregistered until this manifest prerequisite is implemented and accepted.
