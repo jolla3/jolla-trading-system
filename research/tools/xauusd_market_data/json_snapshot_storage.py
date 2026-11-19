@@ -822,6 +822,19 @@ def _read_existing_projection(
     return tuple(parent_row), tuple(tuple(row) for row in child_rows)
 
 
+def _require_caller_transaction(db: duckdb.DuckDBPyConnection) -> None:
+    """Require an explicit caller transaction; reject separate autocommit statements."""
+    first = db.execute("SELECT txid_current()").fetchall()
+    second = db.execute("SELECT txid_current()").fetchall()
+    if (
+        len(first) != 1 or len(second) != 1
+        or first[0][0] != second[0][0]
+    ):
+        raise SnapshotLineageError(
+            "snapshot parent and children require one explicit caller-owned DuckDB transaction"
+        )
+
+
 def write_snapshot_projection(
     db: duckdb.DuckDBPyConnection,
     projection: SnapshotProjection,
@@ -834,6 +847,7 @@ def write_snapshot_projection(
     connection or transaction. Replays compare every persisted value and are
     accepted only when the existing parent and child set are byte-for-byte equal.
     """
+    _require_caller_transaction(db)
     parent = projection.parent
     if (
         not isinstance(parent.snapshot_id, str)
