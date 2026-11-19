@@ -3458,9 +3458,9 @@ Clock samples remain unregistered. No bar/forming-bar/session/specification adap
 The 443/443 complete suite and the focused 24/24 + 6/6 results accept the manifest adapter's synthetic software behavior only. Clock samples remain unregistered and no live clock records have been ingested. The next adapter must call the manifest scope helper inside the same caller-owned source-admission transaction before any clock fact is committed. This preserves manifest-to-clock scope against a prior or current quarantine/checkpoint change. No production worker/database, HFM LIVE ingestion or SLO is accepted.
 
 
-### 16.8.60 Clock-sample adapter: design, manifest authorization and failure matrix (2026-11-19)
+### 16.8.60 Clock-sample adapter: design, implementation staging and failure matrix (2026-11-19)
 
-**Decision:** add only the v1.06 clock_samples.csv family next. Its rows have no symbol or run_id. It cannot inherit XAUUSD scope from the path alone. The manifest-history adapter is accepted (§16.8.58); the clock writer must re-check its current projection inside the existing source-admission callback transaction.
+**Implementation staged; pinned-host validation pending.** The v1.06 clock_samples.csv adapter is now committed and registered as family six through code head `825848d0c58040e95377fdf2e852c9b33e04c3da`. Its rows have no symbol or run_id. It cannot inherit XAUUSD scope from the path alone. The manifest-history adapter is accepted (§16.8.58); the clock writer re-checks its current projection inside the existing source-admission callback transaction. The previous 443/443 full suite predates this adapter.
 
 #### Exact source contract
 
@@ -3485,4 +3485,11 @@ Reject/rollback a missing or stale manifest authorization; exact path/run mismat
 
 Avoid new NTP synchronization, clock correction, UTC conversion, event-sourcing, worker services, multiple writers or generic temporal abstractions. The next adapter is a raw evidence-ingestion component, not a clock repair system.
 
-Synthetic tests must prove header/path/identity, strict values and arithmetic, quality labels, terminal state, raw naive string preservation, append/non-contiguous poll sequence, binding immutability, no-manifest/quarantine/stale-epoch refusal, sequence rollback and full CRC rollback. Clock route remains unregistered until focused tests and the full suite pass. See PRD §17.61.
+Synthetic tests now cover header/path/identity, catalogue preflight without row identity, strict values and arithmetic, quality labels, terminal state, raw naive string preservation, same-epoch manifest append compatibility, new-epoch/quarantine refusal, sequence rollback and full CRC rollback. The 13 focused clock tests and sixth dispatcher route are committed but have not run on the pinned host. The route is registered in code, not accepted software behavior. See PRD §§17.61–17.62.
+
+
+### 16.8.61 Clock-sample adapter implementation staged
+
+Code head 825848d0c58040e95377fdf2e852c9b33e04c3da adds clock_samples_storage.py, the clock contract, sixth dispatcher registration, manifest descriptor lookup and immutable per-clock-epoch manifest binding. The manifest scope projection may be replaced during ordinary append, so the binding references the stable manifest source epoch row; the current projection/checkpoint pair is revalidated on each clock append. Hash/count evolution within the same manifest epoch is allowed; a changed epoch is not.
+
+The new test_clock_samples_adapter.py contains 13 focused synthetic tests. These plus the six dispatcher tests and complete warning-visible research suite are **pending pinned-host execution**. The previous 443/443 run predates this adapter. No live clock ingestion, production worker/database, report or SLO is accepted.
