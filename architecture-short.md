@@ -864,4 +864,11 @@ This is design-only until the quote adapter code and tests land. Synthetic test 
 
 ### Quote adapter implementation status
 
-The v1.06 quote adapter and focused tests are committed at `8015aed75ebe8f76bf63361fbda4beac8cbf06a4`. The fact table maps exactly the 20 source columns; run identity resolves through the source-epoch foreign key to the verified source path, not a fabricated CSV field. The earlier 405/405 result predates this implementation. Quote-focused, dispatcher and full warning-visible host tests are **pending**. This is not LIVE-ingestion acceptance.
+The v1.06 quote adapter maps exactly the 20 source columns; run identity resolves through the source-epoch foreign key to the verified source path, not a fabricated CSV field. After the dispatcher namespace-import fix at `4d7c1513789746cb79807a935571305a820285e3`, pinned-host validation passed: quote tests 14/14 (1.348 s), dispatcher tests 6/6 (0.700 s), and full warning-visible research suite 419/419 (23.003 s). No ResourceWarning appeared. The malformed-UTF-8 diagnostic was expected negative-path output. This is synthetic software acceptance, not LIVE ingestion.
+
+
+## 57. Quote-snapshot adapter host acceptance (2026-11-19)
+
+At corrected branch HEAD `4d7c1513789746cb79807a935571305a820285e3`, pinned-host tests passed: quote adapter **14/14**, dispatcher **6/6**, complete research suite **419/419** in 23.003 s. All commands used `-B -W always::ResourceWarning`; none appeared. The malformed UTF-8 `ERROR` diagnostic is expected negative-path test output. This accepts synthetic adapter behavior and dispatcher compatibility only, not HFM LIVE ingestion, production worker/database, report or SLO.
+
+Clock samples remain blocked until an ordered manifest-history adapter proves each run's exact `configured_symbols` set is XAUUSD-only. Preserve the manifest as an ordered two-column history with explicit repeated-key semantics; do not collapse it into a last-write-wins dictionary.
