@@ -31,7 +31,7 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _create_catalogue(self) -> None:
-        with sqlite3.connect(self.catalogue) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue)) as db, db:
             db.executescript(
                 """
                 CREATE TABLE runs (
@@ -96,7 +96,7 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
                 stream.write(data)
 
         digest = hashlib.sha256(data).hexdigest()
-        with sqlite3.connect(self.catalogue) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue)) as db, db:
             db.execute(
                 """
                 INSERT INTO source_objects
@@ -253,7 +253,7 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
             write_archive=False,
         )
         self._add_object("bad-hash", "symbols.csv", good)
-        with sqlite3.connect(self.catalogue) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue)) as db, db:
             db.execute(
                 "UPDATE source_objects SET sha256=? WHERE source_object_id='bad-hash'",
                 ("0" * 64,),
@@ -283,7 +283,7 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
         self._add_object("bad-size", "b.csv", data)
         with (self.archive / "objects/bad-gzip.csv.gz").open("wb") as stream:
             stream.write(b"not-a-gzip")
-        with sqlite3.connect(self.catalogue) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue)) as db, db:
             db.execute(
                 "UPDATE source_objects SET original_size=original_size+1 "
                 "WHERE source_object_id='bad-size'"
@@ -384,7 +384,7 @@ class HeaderFingerprintBackfillTests(unittest.TestCase):
         data = self._csv_bytes(["field", "value"])
         self._add_object("a", "a.csv", data)
         scan = self._scan()
-        with sqlite3.connect(self.catalogue) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue)) as db, db:
             db.execute(
                 "UPDATE source_objects SET archive_path='objects/changed.csv.gz' "
                 "WHERE source_object_id='a'"
