@@ -897,3 +897,12 @@ The cross-family helper requires exactly one exact run-local manifest path in AC
 ## 60. Manifest adapter host gate (2026-11-19)
 
 The pinned Ubuntu host passed 24/24 manifest tests, 6/6 five-family dispatcher tests and 443/443 complete research tests in 23.809 s using `-B -W always::ResourceWarning`, with no ResourceWarning. The expected malformed-UTF-8 fixture diagnostic does not indicate failure. Clock samples remain unregistered; future clock admission must call the current-active-manifest scope helper inside the source-admission transaction. No LIVE ingestion or production acceptance is implied.
+
+
+## 61. Clock samples: next bounded adapter design (2026-11-19)
+
+Implement only clock_samples.csv next. Exact ten-column v1.06 contract from WriteClockSample: poll_sequence; server_time_calculated; last_quote_server_time; gmt_time; local_time; calculated_server_minus_gmt_seconds; last_quote_lag_ms; clock_quality; terminal_connected; terminal_trade_allowed. The row has no run_id or symbol, so the adapter must require the currently active, non-quarantined VERIFIED_XAUUSD manifest projection inside the same source-admission transaction.
+
+Bind each clock source epoch immutably to the manifest epoch/object/SHA/record-count descriptor that authorized it. On append, revalidate and require the binding to remain identical; otherwise fail closed and require reconciliation. Preserve timestamps as raw naive strings. Validate only the exact source arithmetic and its 5,000 ms label rule. Do not convert to UTC/Nairobi or imply workstation/server clock authority. terminal_trade_allowed is evidence only.
+
+Add typed clock facts, quality ledger and the epoch-level manifest binding. Keep poll_sequence non-key but require strictly increasing persisted values (gaps allowed). Use existing bounded writer and transaction ownership. No clock route until focused tests cover manifest authorization, stale/quarantined refusal, path/header, arithmetic, append, monotonic sequence and CRC rollback. See PRD §17.61 and architecture §16.8.60.
