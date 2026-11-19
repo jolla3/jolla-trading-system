@@ -256,19 +256,37 @@ def write_completed_bars_archive_facts(
         context.key.source_relative_path
     )
 
+    previous_source_bar_open: datetime | None = None
+
     def converter(
         row: Mapping[str, Any],
         *,
         data_record_ordinal: int,
         expected_run_id: str,
     ) -> CollectorRowConversion:
-        return convert_completed_bar_row(
+        nonlocal previous_source_bar_open
+        converted = convert_completed_bar_row(
             row,
             data_record_ordinal=data_record_ordinal,
             expected_run_id=expected_run_id,
             expected_timeframe=expected_timeframe,
             expected_date=expected_date,
         )
+        # Check every source occurrence, including rows later classified REJECTED
+        # for numeric/domain defects. A rejected price row cannot hide a chronology
+        # reversal in the collector's completed-bar file.
+        current_source_bar_open = _bar_datetime(row["bar_open_server_time"])
+        if (
+            previous_source_bar_open is not None
+            and current_source_bar_open <= previous_source_bar_open
+        ):
+            raise CompletedBarOrderError(
+                "completed-bar open times must strictly increase in logical source-record order "
+                f"(ordinal={data_record_ordinal}, current={current_source_bar_open}, "
+                f"previous={previous_source_bar_open})"
+            )
+        previous_source_bar_open = current_source_bar_open
+        return converted
 
     result = write_auxiliary_csv_archive_facts(
         db,
