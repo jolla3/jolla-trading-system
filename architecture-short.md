@@ -899,10 +899,15 @@ The cross-family helper requires exactly one exact run-local manifest path in AC
 The pinned Ubuntu host passed 24/24 manifest tests, 6/6 five-family dispatcher tests and 443/443 complete research tests in 23.809 s using `-B -W always::ResourceWarning`, with no ResourceWarning. The expected malformed-UTF-8 fixture diagnostic does not indicate failure. Clock samples remain unregistered; future clock admission must call the current-active-manifest scope helper inside the source-admission transaction. No LIVE ingestion or production acceptance is implied.
 
 
-## 61. Clock samples: next bounded adapter design (2026-11-19)
+## 61. Clock samples: implementation staged, host validation pending (2026-11-19)
 
 Implement only clock_samples.csv next. Exact ten-column v1.06 contract from WriteClockSample: poll_sequence; server_time_calculated; last_quote_server_time; gmt_time; local_time; calculated_server_minus_gmt_seconds; last_quote_lag_ms; clock_quality; terminal_connected; terminal_trade_allowed. The row has no run_id or symbol, so the adapter must require the currently active, non-quarantined VERIFIED_XAUUSD manifest projection inside the same source-admission transaction.
 
 Bind each clock source epoch immutably to the manifest source epoch and record the initial manifest object/SHA/count as provenance. On every append, revalidate that the current projection matches its current checkpoint and that its epoch is still the bound epoch. Hash/count may evolve within that same append-only manifest epoch; a new/reconciled epoch or lost scope fails closed. Preserve timestamps as raw naive strings. TimeCurrent in OnTimer is the last quote time from any Market Watch instrument, not guaranteed XAUUSD; the clock row is run-level operational evidence. Validate only the exact source arithmetic and its 5,000 ms label rule. Do not convert to UTC/Nairobi or imply workstation/server clock authority. terminal_trade_allowed is evidence only.
 
-Add typed clock facts, quality ledger and the epoch-level manifest binding. Keep poll_sequence non-key but require strictly increasing persisted values (gaps allowed). Use existing bounded writer and transaction ownership. No clock route until focused tests cover manifest authorization, stale/quarantined refusal, path/header, arithmetic, append, monotonic sequence and CRC rollback. See PRD §17.61 and architecture §16.8.60.
+The typed clock facts, quality ledger, immutable manifest-epoch binding and sixth dispatcher route are now committed through code head `825848d0c58040e95377fdf2e852c9b33e04c3da`. The manifest projection can evolve within the same source epoch; each clock append revalidates the current projection/checkpoint and requires that same bound epoch. A changed epoch or lost scope fails closed. poll_sequence is not a key but persisted values must strictly increase (gaps allowed). **Host validation pending:** 13 focused clock tests, six dispatcher tests and the complete warning-visible suite must run on the pinned host. The previous 443/443 result predates this adapter. No LIVE clock ingestion, production worker/database or SLO is claimed. See PRD §§17.61–17.62 and architecture §§16.8.60–16.8.61.
+
+
+## 62. Clock-sample adapter staging
+
+Code is registered as the sixth source family; 13 focused synthetic tests have been added but are not yet pinned-host evidence. Run the clock, dispatcher and complete warning-visible test gates. No clock records have been ingested from HFM LIVE.
