@@ -3243,6 +3243,25 @@ The writer neither commits nor advances source_path_checkpoints. It returns Fact
 
 #### Validation status and next gate
 
-The new test file currently defines 17 tests. They cover path/header contracts, catalogue preflight, empty/error/positive/capped/unverified poll cases, event payload/new labels, duplicate occurrences, baseline/no-op, append, changed-prefix rollback, terminal partial tail, malformed UTF-8 rollback, gzip CRC rollback, short/surplus-width row rollback, wrong run identity and a complete REJECTED row. **These tests have been authored but were not executed in this session.** No host acceptance is claimed.
+The new test file currently defines 17 tests. They cover path/header contracts, catalogue preflight, empty/error/positive/capped/unverified poll cases, event payload/new labels, duplicate occurrences, baseline/no-op, append, changed-prefix rollback, terminal partial tail, malformed UTF-8 rollback, gzip CRC rollback, short/surplus-width row rollback, wrong run identity and a complete REJECTED row. **Pinned-host validation PASS:** the adapter module passed 17/17 tests in 0.671 seconds; after the verifier-mock compatibility fix at `e8de9ff11ec2e5694bbeef97d0cd5495ae6f4e2f`, catalogue snapshot passed 31/31 in 0.170 seconds and the complete research suite passed 399/399 in 22.916 seconds. Catalogue and full-suite commands used `-B -W always::ResourceWarning` with no ResourceWarning. Operator-run evidence, not CI; see §16.8.52.
 
-Run the focused adapter module, then the existing catalogue snapshot, tick archive writer and source-admission modules, then the full test_*.py suite using the pinned research venv and -B -W always::ResourceWarning; commands are recorded in research/tools/README.md and PRD §17.53. Do not profile adapter throughput until tests pass. This code is not wired to a production worker and has not ingested HFM LIVE objects. The active collector/exporter, MT5 terminal/Common Files, raw SQLite ingestor, existing tick writer, formulas and analysis reports remain unchanged.
+The focused adapter module, catalogue snapshot regression and complete `test_*.py` suite have passed as recorded in §16.8.52. Do not infer production throughput from synthetic test results. This code is not wired to a production worker and has not ingested HFM LIVE objects. The active collector/exporter, MT5 terminal/Common Files, raw SQLite ingestor, existing tick writer, formulas and analysis reports remain unchanged.
+
+### 16.8.52 Poll-metrics and collector-events adapters: pinned-host validation PASS (2026-11-19)
+
+Operator-run validation on the pinned research host:
+
+| Gate | Result | Time |
+|---|---:|---:|
+| `test_auxiliary_collector_csv_adapters.py` | 17/17 passed | 0.671 s |
+| `test_catalogue_snapshot.py` | 31/31 passed | 0.170 s |
+| Complete `test_*.py` research suite | 399/399 passed | 22.916 s |
+
+The catalogue and complete-suite commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The expected malformed-UTF-8 diagnostic from the negative-path dry-run test appeared, while the unittest suite ended with `OK`.
+
+The verifier-mock fix at `e8de9ff11ec2e5694bbeef97d0cd5495ae6f4e2f` forwards the optional family-contract argument supplied by the snapshot verifier. It changes test compatibility only; production adapter behavior was not changed by that fix.
+
+Acceptance is limited to synthetic software regression for poll metrics and collector events, plus compatibility with the current research test suite. It is not evidence of a production worker, actual HFM LIVE source ingestion, collector completeness/cadence, normalized DuckDB operation, a LIVE analysis report or a performance SLO. The active collector/exporter, MT5 terminal, Common Files, raw archive and production database were not touched.
+
+The next bounded slice may implement dispatch only for these two allow-listed auxiliary families through the existing source-admission transaction. Keep the existing tick writer as a separate unchanged path. The dispatcher must not commit or advance checkpoints independently, broaden source identity or admit unimplemented source families. Re-review the transaction boundary, failure/rollback behavior, replay semantics and family allow-list before coding. Remaining collector families and JSON snapshots require separate contracts and acceptance.
+
