@@ -320,6 +320,14 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
                     self.relative_path.replace("manifest.csv", "nested/manifest.csv"),
                 )
             )
+        with self.assertRaises(SourceContractError):
+            validate_source_key(
+                SourcePathKey(
+                    MANIFEST_HISTORY_SOURCE_NAMESPACE,
+                    RUN_ID,
+                    self.relative_path.replace(SOURCE_RUN_ID, "different-run"),
+                )
+            )
 
     def test_manifest_run_id_is_bound_to_the_verified_source_path(self) -> None:
         converted = convert_manifest_history_row(
@@ -490,6 +498,13 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         rows = manifest_rows() + [("run_id", SOURCE_RUN_ID)]
         self.admit_baseline(rows)
         self.assertEqual(self.scope_row()[0], "CONTRADICTORY")
+
+    def test_duplicate_optional_singleton_is_also_contradictory(self) -> None:
+        rows = manifest_rows() + [("broker_company", "HFM")]
+        self.admit_baseline(rows)
+        scope = self.scope_row()
+        self.assertEqual(scope[0], "CONTRADICTORY")
+        self.assertIn("DUPLICATE_MANIFEST_FIELD:broker_company", scope[5])
 
     def test_invalid_run_status_order_is_contradictory(self) -> None:
         self.admit_baseline(
