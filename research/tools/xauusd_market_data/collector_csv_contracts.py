@@ -23,6 +23,7 @@ POLL_METRICS_SOURCE_NAMESPACE = "hfm-mt5-poll-metrics-v1"
 COLLECTOR_EVENTS_SOURCE_NAMESPACE = "hfm-mt5-collector-events-v1"
 QUOTE_SNAPSHOT_SOURCE_NAMESPACE = "hfm-mt5-quote-snapshots-v1"
 MANIFEST_HISTORY_SOURCE_NAMESPACE = "hfm-mt5-manifest-history-v1"
+CLOCK_SAMPLE_SOURCE_NAMESPACE = "hfm-mt5-clock-samples-v1"
 
 TICK_REQUIRED_HEADERS = frozenset({
     "symbol",
@@ -88,6 +89,19 @@ QUOTE_SNAPSHOT_V1_HEADERS = (
 )
 
 MANIFEST_HISTORY_V1_HEADERS = ("field", "value")
+
+CLOCK_SAMPLE_V1_HEADERS = (
+    "poll_sequence",
+    "server_time_calculated",
+    "last_quote_server_time",
+    "gmt_time",
+    "local_time",
+    "calculated_server_minus_gmt_seconds",
+    "last_quote_lag_ms",
+    "clock_quality",
+    "terminal_connected",
+    "terminal_trade_allowed",
+)
 
 COLLECTOR_EVENTS_V1_HEADERS = (
     "capture_server_time_calculated",
@@ -177,6 +191,17 @@ MANIFEST_HISTORY_SOURCE_CONTRACT = CsvSourceContract(
     required_symbol=None,
 )
 
+CLOCK_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=CLOCK_SAMPLE_SOURCE_NAMESPACE,
+    relative_path_pattern=r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/clock_samples\.csv",
+    ordered_headers=CLOCK_SAMPLE_V1_HEADERS,
+    required_headers=frozenset(CLOCK_SAMPLE_V1_HEADERS),
+    # Clock rows carry neither run_id nor symbol; manifest scope authorizes them.
+    run_id_field=None,
+    symbol_field=None,
+    required_symbol=None,
+)
+
 
 SOURCE_CONTRACTS = {
     contract.source_namespace: contract
@@ -186,6 +211,7 @@ SOURCE_CONTRACTS = {
         COLLECTOR_EVENTS_SOURCE_CONTRACT,
         QUOTE_SNAPSHOT_SOURCE_CONTRACT,
         MANIFEST_HISTORY_SOURCE_CONTRACT,
+        CLOCK_SAMPLE_SOURCE_CONTRACT,
     )
 }
 
@@ -226,17 +252,21 @@ def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
         raise SourceContractError(
             f"source path does not match the {contract.source_namespace!r} filename contract"
         )
-    if contract.source_namespace == MANIFEST_HISTORY_SOURCE_NAMESPACE:
-        expected_manifest_path = (
+    expected_run_relative_path = {
+        MANIFEST_HISTORY_SOURCE_NAMESPACE: "manifest.csv",
+        CLOCK_SAMPLE_SOURCE_NAMESPACE: "clock_samples.csv",
+    }.get(contract.source_namespace)
+    if expected_run_relative_path is not None:
+        expected_path = (
             "JollaResearch",
             "HFM",
             EXPECTED_MODE,
             EXPECTED_SERVER,
             source_run_id,
-            "manifest.csv",
+            expected_run_relative_path,
         )
-        if path.parts != expected_manifest_path:
+        if path.parts != expected_path:
             raise SourceContractError(
-                "manifest path must be the exact run-local path for the source run ID"
+                "source path must be the exact run-local path for the source run ID"
             )
     return source_run_id, contract
