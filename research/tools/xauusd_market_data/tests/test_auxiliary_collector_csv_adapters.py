@@ -719,7 +719,7 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
         relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
         epoch = "event-invalid-utf8-epoch"
         self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
-        raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [event_row()]) + b"\\xff\\n"
+        raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [event_row()]) + b"\xff\n"
         source = self.make_source(
             namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
             relative_path=relative,
