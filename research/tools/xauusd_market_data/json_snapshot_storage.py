@@ -573,6 +573,61 @@ def _child_family(collection_tokens: Sequence[str]) -> str:
     return "schema_defined_nested_value"
 
 
+def _resolve_json_pointer(value: Any, pointer: str) -> Any:
+    """Resolve one RFC 6901 pointer against the parsed source JSON value."""
+    if pointer == "":
+        return value
+    if not isinstance(pointer, str) or not pointer.startswith("/"):
+        raise SnapshotLineageError("invalid JSON Pointer")
+    current = value
+    for raw_token in pointer[1:].split("/"):
+        token = raw_token.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict):
+            if token not in current:
+                raise SnapshotLineageError(f"JSON Pointer key does not exist: {pointer}")
+            current = current[token]
+        elif isinstance(current, list):
+            if re.fullmatch(r"(?:0|[1-9][0-9]*)", token, flags=re.ASCII) is None:
+                raise SnapshotLineageError(f"JSON Pointer array index is not canonical: {pointer}")
+            index = int(token, 10)
+            if index >= len(current):
+                raise SnapshotLineageError(f"JSON Pointer array index is out of range: {pointer}")
+            current = current[index]
+        else:
+            raise SnapshotLineageError(f"JSON Pointer traverses a scalar value: {pointer}")
+    return current
+
+
+def verify_snapshot_occurrence_pointers(
+    packet: Mapping[str, Any],
+    children: Sequence[SnapshotJsonOccurrence],
+) -> None:
+    """Prove every stored pointer/index resolves to the exact parsed child value."""
+    for child in children:
+        resolved = _resolve_json_pointer(packet, child.json_pointer)
+        if _canonical_json(resolved) != child.value_json:
+            raise SnapshotLineageError(
+                f"JSON Pointer does not resolve to the serialized child value: {child.json_pointer}"
+            )
+        if child.child_family == "forming_bar":
+            if child.collection_pointer is not None or child.array_index is not None:
+                raise SnapshotLineageError("forming-bar singleton has array collection metadata")
+            continue
+        collection = _resolve_json_pointer(packet, child.collection_pointer or "")
+        if not isinstance(collection, list):
+            raise SnapshotLineageError(
+                f"child collection pointer does not resolve to an array: {child.collection_pointer}"
+            )
+        if child.array_index is None or child.array_index >= len(collection):
+            raise SnapshotLineageError(
+                f"child array index is outside its source collection: {child.json_pointer}"
+            )
+        if collection[child.array_index] != resolved:
+            raise SnapshotLineageError(
+                f"child array index selects a different source value: {child.json_pointer}"
+            )
+
+
 def extract_snapshot_occurrences(
     packet: Mapping[str, Any],
     *,
@@ -735,6 +790,7 @@ def build_snapshot_projection(
         parent_snapshot_object_id=identity.snapshot_object_id,
         parent_snapshot_sha256=identity.sha256,
     )
+    verify_snapshot_occurrence_pointers(decimal_packet, children)
     parent = SnapshotParentValues(**parent_without_count, child_count=len(children))
     return SnapshotProjection(parent=parent, children=children)
 
