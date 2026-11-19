@@ -3216,3 +3216,33 @@ The writer receives the existing FactWriteContext and returns FactWriteResult. I
 Tests must cover both schemas and every API outcome shape observed in collector v1.06, duplicate domain values with distinct ordinals, exact identity mismatch, malformed rows, UTF-8/quoting/gzip failures, unterminated terminal tails, no-op and append revisions, raw prefix mismatch, bounded batch flush, persisted-range verification and rollback. A synthetic test pass remains software validation only; it does not prove HFM LIVE source ingestion or production operation.
 
 This step does not modify the collector/exporter, raw SQLite ingestor, active terminal/Common Files, tick formula definitions or market-analysis outputs. It does not wire a production polling worker or authorize a LIVE report.
+
+
+### 16.8.51 Implemented poll/event adapter code and validation gate (2026-11-19)
+
+#### Code boundary
+
+The first two non-tick source families now have code, still behind the existing source-admission transaction:
+
+| Family | Namespace | Fact table | Occurrence quality table |
+|---|---|---|---|
+| CopyTicks poll metrics | hfm-mt5-poll-metrics-v1 | tick_poll_metrics | tick_poll_metric_occurrence_quality |
+| Collector operational events | hfm-mt5-collector-events-v1 | collector_events | collector_event_occurrence_quality |
+
+collector_csv_contracts.py is an explicit allow-list, not an open plugin registry. catalogue_snapshot.py selects its path/header/run-identity contract by namespace. Tick contract is the legacy default; its public writer and fact schema remain separate. New auxiliary tables are versioned by explicit module and source namespace. New family headers are exact order, not merely sets.
+
+Converters retain all declared columns. Poll integer tokens are canonical base-10 int64, booleans are exact lowercase true/false, and four clock columns retain exact YYYY.MM.DD HH:MM:SS source text. Poll count/status/outcome and cursor invariants are checked against collector v1.06. Coherent API errors, partial results, unverified boundaries, capped requests and persistence failures are DEGRADED, not dropped. A contradictory or unrepresentable complete row is REJECTED in the occurrence ledger. Run identity mismatch is structural and blocks the path.
+
+Events validate the exact run identity, four timestamp strings, signed offsets/lags and non-negative counters. code is open-ended. symbol and detail are payload values and may be empty; symbol labels such as XAUUSD_M1 are retained. Unknown clock-quality labels, quality/lag disagreement and partial/reversed interval endpoints are retained as DEGRADED facts. No server/GMT/local string is converted to UTC.
+
+#### Writer and transaction
+
+auxiliary_csv_writer.py serves exactly these two contracts. It uses csv_records.py logical ordinals, one decompression stream per object, a full decompressed digest and accepted-prefix digest, safe no-follow open, before/after inode/size/mtime checks, gzip EOF/CRC completion, one-row conversion and sequential Appenders. Pending occurrence rows are capped at 4,096. Complete rows in the accepted prefix are reconverted for structural validation but not reinserted. Only the new ordinal suffix is written. Source facts and occurrence quality are checked for exact ordinal bounds, object/hash provenance and one-to-one ACCEPTED/DEGRADED fact-parent correspondence. REJECTED rows must have no fact.
+
+The writer neither commits nor advances source_path_checkpoints. It returns FactWriteResult to the caller; source facts, quality rows, admission events and checkpoint remain in the existing single source-admission transaction. A prefix mismatch discovered after an Appender flush must still cause the caller transaction to roll back. Tests explicitly exercise this.
+
+#### Validation status and next gate
+
+The new test file currently defines 13 tests. They cover path/header contracts, catalogue preflight, empty/error/positive/capped/unverified poll cases, event payload/new labels, duplicate occurrences, baseline, append, changed-prefix rollback, terminal partial tail, wrong run identity and a complete REJECTED row. **These tests have been authored but were not executed in this session.** No host acceptance is claimed.
+
+Run the focused adapter module, then the existing catalogue snapshot, tick archive writer and source-admission modules, then the full test_*.py suite using the pinned research venv and -B -W always::ResourceWarning; commands are recorded in research/tools/README.md and PRD §17.53. Do not profile adapter throughput until tests pass. This code is not wired to a production worker and has not ingested HFM LIVE objects. The active collector/exporter, MT5 terminal/Common Files, raw SQLite ingestor, existing tick writer, formulas and analysis reports remain unchanged.
