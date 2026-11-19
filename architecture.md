@@ -666,9 +666,9 @@ This section defines a separate research instrument path. It does not alter the 
 
 The HFM Live inventory on `HFMarketsKE-Live2` reported HFM Investments Ltd, KES account currency, REAL mode, 1:400 leverage and retail hedging. The terminal-global trade permission was false during collection. The account/expert permission fields were true. No permission change or trade request occurred.
 
-The Live symbol inventory contained five name matches. The initial market-data allowlist is `XAUUSD` and `XAUUSD247`. Both reported 100 ounces per lot, 0.01 minimum volume, 0.01 tick size and FULL trade mode at capture. At 0.01 lots, OrderCalcMargin returned KSh 1,262.30 for XAUUSD and KSh 252.25 for XAUUSD247; OrderCalcProfit returned about -KSh 129.99 for a 1.00 USD adverse move on either. Those figures are point-in-time, depend on quote/conversion state and are not universal sizing constants.
+Historical broker-inventory finding only; it did not establish an approved product allowlist. The prior candidate list included XAUUSD and another separately quoted CFD, with different point-in-time margin calculations. That candidate was not accepted. The current product input is exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD only. No alternate-instrument dataset or comparison is authorized.
 
-The two spreads in the one-time capture were not synchronized: XAUUSD's last quote was Friday 23:59:59 server time; XAUUSD247 had a Saturday 01:42:00 quote. No normal-cost ranking can be derived from those two numbers. Commission remains unverified. XAUUSDpro.D was disabled with no current tick despite historical bars; XAUUSD.FIX was disabled/stale; XAUEUR is excluded because zero-valued hypothetical economics were returned despite successful calculation calls. Demo2's XAUUSDb/XAUUSDr observations are not Live account evidence.
+Historical broker-inventory caveat only: the candidate quotes were not synchronized and could not support a cost ranking. Commission was unverified. Other inventory matches were disabled/stale or returned invalid hypothetical economics. None of those alternate-instrument observations is authorized as a product input or comparison dataset.
 
 ### 14.2 Collection topology
 
@@ -699,7 +699,7 @@ Collect M1/M5/M15/H1/H4. Keep completed bars and the current forming bar separat
 
 Store TimeCurrent (last known Market Watch quote time), TimeTradeServer (terminal-calculated server-clock estimate), TimeGMT and local time. TimeTradeServer depends on local machine clock settings; TimeGMT depends on local timezone configuration. Preserve both raw values, the calculated TimeTradeServer-TimeGMT offset estimate, and the lag between the calculated server clock and TimeCurrent. Label the offset calculated_only unless a recent quote provides a close cross-check; that cross-check is not proof of the offset for historical data. Do not convert old bars/ticks with one current offset. Each UTC estimate references a contemporaneous defensible offset observation; when historical offset/DST mapping is unavailable, UTC is null and broker/server time remains authoritative.
 
-Quote age is evaluated in the context of quote sessions. A closed market with no new tick is not automatically stale. Preserve raw SymbolInfoSessionQuote/Trade results, including zero/zero rows, and empirically reconcile them against observed quotes. Do not infer continuous weekend trading from the string XAUUSD247.
+Quote age is evaluated in the context of quote sessions. A closed market with no new tick is not automatically stale. Preserve raw SymbolInfoSessionQuote/Trade results, including zero/zero rows, and empirically reconcile them against observed quotes. Do not infer a symbol's trading schedule from a marketing label or symbol name.
 
 ### 14.5 Storage, run isolation and recovery
 
