@@ -44,7 +44,7 @@ def tick(
 def verified_interval(
     start_msc: int, end_msc: int, run_id: str = "synthetic-run"
 ) -> analysis.VerifiedInterval:
-    return verified_interval(start_msc, end_msc, run_id=run_id)
+    return analysis.VerifiedInterval(start_msc, end_msc, run_id=run_id)
 
 
 def bar(
@@ -93,7 +93,7 @@ class AnalysisInputContractTests(unittest.TestCase):
             analysis.analyze_tick_frequency(
                 rows,
                 window=analysis.AnalysisWindow(0, 1000),
-                verified_intervals=[analysis.VerifiedInterval(0, 1000)],
+                verified_intervals=[verified_interval(0, 1000)],
                 source_set_fingerprint=SOURCE_HASH,
             )
 
@@ -124,7 +124,7 @@ class AnalysisInputContractTests(unittest.TestCase):
                 [tick(1, 100, run_id="capture-a")],
                 window=analysis.AnalysisWindow(0, 1000),
                 verified_intervals=[
-                    analysis.VerifiedInterval(0, 1000, run_id="capture-b")
+                    verified_interval(0, 1000, run_id="capture-b")
                 ],
                 source_set_fingerprint=SOURCE_HASH,
             )
@@ -167,8 +167,8 @@ class TickFrequencyTests(unittest.TestCase):
             rows,
             window=analysis.AnalysisWindow(0, 4000),
             verified_intervals=[
-                analysis.VerifiedInterval(0, 1500),
-                analysis.VerifiedInterval(3000, 4000),
+                verified_interval(0, 1500),
+                verified_interval(3000, 4000),
             ],
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -187,8 +187,8 @@ class TickFrequencyTests(unittest.TestCase):
             [tick(1, 100), tick(2, 1100)],
             window=analysis.AnalysisWindow(0, 2000),
             verified_intervals=[
-                analysis.VerifiedInterval(0, 1500),
-                analysis.VerifiedInterval(1000, 2000),
+                verified_interval(0, 1500),
+                verified_interval(1000, 2000),
             ],
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -206,6 +206,7 @@ class SpreadTests(unittest.TestCase):
             tick(4, 400, "100.00", "100.40", flags=analysis.TICK_FLAG_BID, quality="DEGRADED"),
             tick(5, 500, "100.50", "100.40", flags=analysis.TICK_FLAG_ASK),
             tick(6, 600, flags=analysis.TICK_FLAG_ASK, quality="REJECTED"),
+            tick(7, 1500, "101.00", "101.20", flags=analysis.TICK_FLAG_BID),
         ]
         result = analysis.analyze_spread_distribution(
             rows,
@@ -216,6 +217,7 @@ class SpreadTests(unittest.TestCase):
         self.assertEqual(result.valid_quote_count, 2)
         self.assertEqual(result.non_quote_update_count, 1)
         self.assertEqual(result.invalid_quote_count, 1)
+        self.assertEqual(result.outside_verified_intervals_count, 1)
         self.assertEqual(result.degraded_tick_count, 1)
         self.assertEqual(result.rejected_tick_count, 1)
         self.assertEqual(result.metadata.degraded_count, 1)
@@ -226,7 +228,7 @@ class SpreadTests(unittest.TestCase):
         self.assertEqual(result.median_price_units, D("0.40"))
         self.assertEqual(result.p95_price_units, D("0.50"))
         self.assertEqual(result.median_points, D("40"))
-        self.assertEqual(result.metadata.excluded_count, 4)
+        self.assertEqual(result.metadata.excluded_count, 5)
 
     def test_empty_spread_sample_returns_null_statistics(self) -> None:
         result = analysis.analyze_spread_distribution(
@@ -252,9 +254,9 @@ class QuoteGapTests(unittest.TestCase):
         result = analysis.analyze_quote_gaps(
             rows,
             verified_intervals=[
-                analysis.VerifiedInterval(0, 1000),
-                analysis.VerifiedInterval(2000, 4000),
-                analysis.VerifiedInterval(5000, 6000),
+                verified_interval(0, 1000),
+                verified_interval(2000, 4000),
+                verified_interval(5000, 6000),
             ],
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -276,7 +278,7 @@ class QuoteGapTests(unittest.TestCase):
         ]
         result = analysis.analyze_quote_gaps(
             rows,
-            verified_intervals=[analysis.VerifiedInterval(0, 1000)],
+            verified_intervals=[verified_interval(0, 1000)],
             source_set_fingerprint=SOURCE_HASH,
         )
         self.assertEqual(result.gap_count, 1)
@@ -301,8 +303,8 @@ class VolatilityTests(unittest.TestCase):
         result = analysis.analyze_volatility(
             rows,
             verified_intervals=[
-                analysis.VerifiedInterval(0, 1000),
-                analysis.VerifiedInterval(2000, 4000),
+                verified_interval(0, 1000),
+                verified_interval(2000, 4000),
             ],
             source_set_fingerprint=SOURCE_HASH,
             price_basis="mid",
@@ -326,7 +328,7 @@ class VolatilityTests(unittest.TestCase):
         ]
         result = analysis.analyze_volatility(
             rows,
-            verified_intervals=[analysis.VerifiedInterval(0, 1000)],
+            verified_intervals=[verified_interval(0, 1000)],
             source_set_fingerprint=SOURCE_HASH,
             price_basis="bid",
         )
@@ -343,7 +345,7 @@ class VolatilityTests(unittest.TestCase):
         ]
         result = analysis.analyze_volatility(
             rows,
-            verified_intervals=[analysis.VerifiedInterval(0, 1000)],
+            verified_intervals=[verified_interval(0, 1000)],
             source_set_fingerprint=SOURCE_HASH,
             price_basis="last",
         )
@@ -368,7 +370,7 @@ class SessionTests(unittest.TestCase):
                 analysis.SessionWindow("session-a", 0, 1000, run_id="synthetic-run"),
                 analysis.SessionWindow("session-b", 2000, 3000, run_id="synthetic-run"),
             ],
-            verified_intervals=[analysis.VerifiedInterval(0, 3000)],
+            verified_intervals=[verified_interval(0, 3000)],
             tick_size=D("0.01"),
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -376,6 +378,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(result.sessions[0].tick_count, 2)
         self.assertEqual(result.sessions[0].ticks_per_second, D("2"))
         self.assertEqual(result.sessions[0].median_spread_price_units, D("0.30"))
+        self.assertEqual(result.sessions[0].median_spread_points, D("30"))
+        self.assertEqual(result.sessions[0].p95_spread_points, D("40"))
         self.assertEqual(result.sessions[1].tick_count, 2)
         self.assertEqual(result.sessions[1].ticks_per_second, D("2"))
         self.assertEqual(result.metadata.eligible_count, 4)
@@ -388,7 +392,7 @@ class SessionTests(unittest.TestCase):
                     analysis.SessionWindow("a", 0, 1000, run_id="synthetic-run"),
                     analysis.SessionWindow("b", 900, 2000, run_id="synthetic-run"),
                 ],
-                verified_intervals=[analysis.VerifiedInterval(0, 2000)],
+                verified_intervals=[verified_interval(0, 2000)],
                 tick_size=D("0.01"),
                 source_set_fingerprint=SOURCE_HASH,
             )
@@ -411,6 +415,7 @@ class BarIntegrityTests(unittest.TestCase):
                 analysis.ExpectedBarSlot("M1", 1000, run_id="synthetic-run"),
                 analysis.ExpectedBarSlot("M1", 2000, run_id="synthetic-run"),
                 analysis.ExpectedBarSlot("M1", 3000, run_id="synthetic-run"),
+                analysis.ExpectedBarSlot("M1", 3500, run_id="synthetic-run"),
             ],
             source_set_fingerprint=SOURCE_HASH,
         )
@@ -426,6 +431,10 @@ class BarIntegrityTests(unittest.TestCase):
         self.assertEqual(result.conflicting_sightings, 1)
         self.assertEqual(
             [(slot.timeframe, slot.open_time_msc) for slot in result.missing_expected_slots],
+            [("M1", 3500)],
+        )
+        self.assertEqual(
+            [(slot.timeframe, slot.open_time_msc) for slot in result.unusable_expected_slots],
             [("M1", 3000)],
         )
 
