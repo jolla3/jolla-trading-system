@@ -816,7 +816,7 @@ The exporter and collector are unchanged. Implementation has not started. The fu
 
 `json_snapshot_storage.py` reads only registered `snapshot_objects` rows through read-only SQLite, validates exact HFM LIVE / XAUUSD / `xauusd.market-state.v1` scope and the null exporter `run_id`, then verifies the content-addressed gzip bytes through EOF/CRC and decompressed SHA-256/size. It runs the existing publisher decoder, schema and semantic checks before a second `Decimal` parse of the same bytes. Every JSON array element and each forming-bar singleton is recorded by parent object ID/hash and RFC 6901 pointer/index. The writer uses caller-owned DuckDB transactions; JSON facts remain outside the CSV source-family dispatcher.
 
-The focused module has **23 synthetic tests**. After pulling the implementation, run these terminal-only gates (no persistent test log):
+The focused module has **24 synthetic tests**. The writer uses two fully consumed `txid_current()` reads to require one explicit caller-owned DuckDB transaction and refuses autocommit writes. After pulling the implementation, run these terminal-only gates (no persistent test log):
 
 ~~~bash
 (
