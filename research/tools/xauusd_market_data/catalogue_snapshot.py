@@ -30,6 +30,12 @@ from source_admission import (
     SourcePathKey,
     VerifiedTickSource,
 )
+from collector_csv_contracts import (
+    CsvSourceContract,
+    SourceContractError,
+    TICK_SOURCE_CONTRACT,
+    source_contract_for_namespace,
+)
 
 
 EXPECTED_MODE = "LIVE"
@@ -193,11 +199,13 @@ def _validate_checkpoint(checkpoint: AcceptedCheckpoint | None) -> None:
 
 
 def _validate_key(key: SourcePathKey) -> str:
-    if key.source_namespace != SOURCE_NAMESPACE:
+    try:
+        contract = source_contract_for_namespace(key.source_namespace)
+    except SourceContractError as exc:
         raise CatalogueIntegrityError(
             "SOURCE_NAMESPACE_NOT_ALLOWED",
-            f"Source namespace must be {SOURCE_NAMESPACE!r}",
-        )
+            str(exc),
+        ) from exc
     parts = key.run_id.split("|", 2)
     if len(parts) != 3:
         raise CatalogueIntegrityError(
@@ -218,14 +226,13 @@ def _validate_key(key: SourcePathKey) -> str:
         or ".." in path.parts
         or "\\" in relative
         or path.as_posix() != relative
-        or re.fullmatch(r"(?:.*/)?ticks_XAUUSD_[A-Za-z0-9_.-]+\.csv", relative) is None
+        or re.fullmatch(contract.relative_path_pattern, relative) is None
     ):
         raise CatalogueIntegrityError(
             "SOURCE_PATH_NOT_ALLOWED",
-            "Source path must be a safe relative ticks_XAUUSD_*.csv path",
+            f"Source path does not match the {contract.source_namespace!r} filename contract",
         )
     return source_run_id
-
 
 def _required_schema(connection: sqlite3.Connection) -> None:
     required = {
@@ -696,6 +703,7 @@ def _parse_tick_csv(
     *,
     allow_incomplete_tail: bool,
     ends_with_line_terminator: bool,
+    contract: CsvSourceContract = TICK_SOURCE_CONTRACT,
 ) -> _VerifiedObject:
     observed_rows = 0
     complete_records = 0
@@ -709,11 +717,16 @@ def _parse_tick_csv(
                 raise CatalogueIntegrityError("CSV_HEADER_MISSING", f"No CSV header in {path}")
             if len(headers) != len(set(headers)):
                 raise CatalogueIntegrityError("CSV_HEADER_DUPLICATE", f"Duplicate CSV header names in {path}")
-            missing = REQUIRED_TICK_HEADERS - set(headers)
+            missing = contract.required_headers - set(headers)
+            if contract.ordered_headers is not None and tuple(headers) != contract.ordered_headers:
+                raise CatalogueIntegrityError(
+                    "CSV_HEADER_ORDER_MISMATCH",
+                    f"CSV header does not exactly match the ordered {contract.source_namespace!r} contract in {path}",
+                )
             if missing:
                 raise CatalogueIntegrityError(
                     "CSV_HEADER_INCOMPLETE",
-                    f"Tick CSV {path} is missing required headers {sorted(missing)}",
+                    f"CSV {path} is missing required headers {sorted(missing)}",
                 )
 
             fingerprint = header_fingerprint(headers)
@@ -738,22 +751,34 @@ def _parse_tick_csv(
                     has_missing_cells = row.has_missing_fields or any(
                         value is None for value in row.values()
                     )
+                    present_symbol = (
+                        row.get(contract.symbol_field)
+                        if contract.symbol_field is not None
+                        else None
+                    )
+                    present_run_id = row.get(contract.run_id_field)
                     missing_identity = (
-                        row.get("symbol") is None or row.get("run_id") is None
+                        present_run_id is None
+                        or (
+                            contract.symbol_field is not None
+                            and present_symbol is None
+                        )
                     )
                     if has_missing_cells or missing_identity:
-                        present_symbol = row.get("symbol")
-                        present_run_id = row.get("run_id")
-                        if present_symbol not in (None, EXPECTED_SYMBOL):
+                        if (
+                            contract.required_symbol is not None
+                            and present_symbol not in (None, contract.required_symbol)
+                        ):
                             raise CatalogueIntegrityError(
                                 "CSV_SYMBOL_MISMATCH",
-                                f"CSV record {row_number} symbol is not XAUUSD in {path}",
+                                f"CSV record {row_number} symbol does not match {contract.required_symbol} in {path}",
                             )
                         if present_run_id not in (None, source_run_id):
                             raise CatalogueIntegrityError(
                                 "CSV_RUN_ID_MISMATCH",
                                 f"CSV record {row_number} run_id does not match catalogue source run",
                             )
+
                         if not allow_incomplete_tail or ends_with_line_terminator:
                             raise CatalogueIntegrityError(
                                 "CSV_ROW_SHAPE_INVALID",
@@ -766,16 +791,21 @@ def _parse_tick_csv(
                             )
                         break
 
-                    if row.get("symbol") != EXPECTED_SYMBOL:
-                        raise CatalogueIntegrityError(
-                            "CSV_SYMBOL_MISMATCH",
-                            f"CSV record {row_number} symbol is not XAUUSD in {path}",
-                        )
-                    if row.get("run_id") != source_run_id:
+                    if row.get(contract.run_id_field) != source_run_id:
                         raise CatalogueIntegrityError(
                             "CSV_RUN_ID_MISMATCH",
                             f"CSV record {row_number} run_id does not match catalogue source run",
                         )
+                    if (
+                        contract.symbol_field is not None
+                        and row.get(contract.symbol_field) != contract.required_symbol
+                    ):
+                        raise CatalogueIntegrityError(
+                            "CSV_SYMBOL_MISMATCH",
+                            f"CSV record {row_number} symbol does not match {contract.required_symbol} in {path}",
+                        )
+                    complete_records += 1
+
                     complete_records += 1
 
             except csv.Error as exc:
@@ -841,6 +871,7 @@ def _verify_object(
     metadata: _ObjectMetadata,
     source_run_id: str,
     cache: dict[str, _VerifiedObject],
+    contract: CsvSourceContract = TICK_SOURCE_CONTRACT,
 ) -> _VerifiedObject:
     cached = cache.get(metadata.source_object_id)
     if cached is not None:
@@ -855,6 +886,7 @@ def _verify_object(
         source_run_id,
         allow_incomplete_tail=True,
         ends_with_line_terminator=ends_with_line_terminator,
+        contract=contract,
     )
     cache[metadata.source_object_id] = verified
     return verified
@@ -933,6 +965,7 @@ def build_path_snapshot(
     accepted prefix. Reconciliation returns complete chronology but verifies only
     the selected current head archive.
     """
+    contract = source_contract_for_namespace(key.source_namespace)
     complete_history = checkpoint is None or reconciliation
     view = _read_metadata_snapshot(
         catalogue_path,
@@ -946,7 +979,7 @@ def build_path_snapshot(
 
     if reconciliation:
         current_verified = _verify_object(
-            archive_root, head_observation.object, view.source_run_id, cache
+            archive_root, head_observation.object, view.source_run_id, cache, contract
         )
         revisions = tuple(
             _revision(
@@ -962,7 +995,7 @@ def build_path_snapshot(
         verified_by_id: dict[str, _VerifiedObject] = {}
         for item in view.observations:
             verified_by_id[item.source_object_id] = _verify_object(
-                archive_root, item.object, view.source_run_id, cache
+                archive_root, item.object, view.source_run_id, cache, contract
             )
         current_verified = verified_by_id[head_observation.source_object_id]
         revisions = tuple(
@@ -980,7 +1013,7 @@ def build_path_snapshot(
                 "Accepted checkpoint object is missing from the captured SQLite metadata snapshot",
             )
         accepted_verified = _verify_object(
-            archive_root, accepted_metadata, view.source_run_id, cache
+            archive_root, accepted_metadata, view.source_run_id, cache, contract
         )
         if (
             accepted_metadata.source_object_id != checkpoint.source_object_id
