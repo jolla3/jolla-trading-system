@@ -696,10 +696,16 @@ class CatalogueSnapshotTests(unittest.TestCase):
         original = adapter._verify_object
         writer_completed: list[bool] = []
 
-        def verify_then_write(root, metadata, source_run_id, cache):
+        def verify_then_write(
+            root,
+            metadata,
+            source_run_id,
+            cache,
+            contract=adapter.TICK_SOURCE_CONTRACT,
+        ):
             self._add_revision(second, "APPEND_ONLY", first_hash)
             writer_completed.append(True)
-            return original(root, metadata, source_run_id, cache)
+            return original(root, metadata, source_run_id, cache, contract)
 
         with patch.object(adapter, "_verify_object", side_effect=verify_then_write):
             bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
