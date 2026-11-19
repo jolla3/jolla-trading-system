@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS {CLOCK_MANIFEST_BINDING_TABLE} (
     FOREIGN KEY (clock_source_epoch_id)
         REFERENCES source_path_epochs(source_epoch_id),
     FOREIGN KEY (manifest_source_epoch_id)
-        REFERENCES {MANIFEST_SCOPE_TABLE}(source_epoch_id)
+        REFERENCES source_path_epochs(source_epoch_id)
 );
 """
 
