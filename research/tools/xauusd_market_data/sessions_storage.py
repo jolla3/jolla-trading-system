@@ -60,8 +60,8 @@ CREATE TABLE IF NOT EXISTS {SESSION_FACT_TABLE} (
     session_index BIGINT NOT NULL CHECK (session_index BETWEEN 0 AND 15),
     from_seconds_after_midnight BIGINT NOT NULL CHECK (from_seconds_after_midnight >= 0),
     to_seconds_after_midnight BIGINT NOT NULL CHECK (to_seconds_after_midnight >= 0),
-    from_hhmm VARCHAR NOT NULL CHECK (regexp_full_match(from_hhmm, '(?:[01][0-9]|2[0-3]):[0-5][0-9]')),
-    to_hhmm VARCHAR NOT NULL CHECK (regexp_full_match(to_hhmm, '(?:[01][0-9]|2[0-3]):[0-5][0-9]')),
+    from_hhmm VARCHAR NOT NULL CHECK (regexp_full_match(from_hhmm, '[01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]')),
+    to_hhmm VARCHAR NOT NULL CHECK (regexp_full_match(to_hhmm, '[01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]')),
     PRIMARY KEY (source_epoch_id, data_record_ordinal),
     FOREIGN KEY (source_epoch_id, data_record_ordinal)
         REFERENCES {SESSION_QUALITY_TABLE}(source_epoch_id, data_record_ordinal)
