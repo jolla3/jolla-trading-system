@@ -630,39 +630,24 @@ The first new adapters should be poll metrics and events, then quote/clock, bars
 All seven versioned v1 descriptive formulas are retained. Realized volatility v1 is unannualized event-time `sqrt(sum(log(P_i/P_(i-1))^2))), using midquote by default and respecting verified interval boundaries. It is not a fixed-horizon volatility estimate. High-frequency quote noise is a known limitation; a separately versioned fixed-grid midquote estimator and a realized-kernel comparison are future research candidates after HFM LIVE data admission. Clock v1 endpoint drift is similarly only a descriptive estimate; a robust slope requires an explicit quality/outlier policy. Do not modify v1 outputs in place. See PRD.md §17.51 and architecture.md §16.8.49.
 
 
-### Poll-metrics and collector-events adapters — host validation pending (2026-11-19)
+### Poll-metrics and collector-events adapters — pinned-host validation PASS (2026-11-19)
 
-The first two auxiliary source adapters are coded on the review branch:
-- poll metrics: 25 ordered v1.06 columns, with empty/error/partial/capped/paused outcomes retained as operational evidence;
-- collector events: 15 ordered v1.06 columns, with event code open-ended and empty symbol/detail preserved.
+The first two auxiliary source adapters are implemented and have passed synthetic software regression:
 
-They have independent typed fact tables and occurrence-quality ledgers. Logical occurrence identity remains source epoch plus CSV data-record ordinal, not poll sequence, batch sequence, event code or timestamp. Both use the existing admission transaction and accepted-prefix model. The active collector, terminal and Common Files were not changed. No production worker or LIVE ingestion is wired.
+- Poll metrics: 25 ordered v1.06 columns; empty/error/partial/capped/paused outcomes remain operational evidence, never market ticks.
+- Collector events: 15 ordered v1.06 columns; event code is open-ended and empty symbol/detail are preserved.
+- Occurrence identity is source epoch plus logical CSV data-record ordinal, with object/hash provenance. Domain values such as poll sequence, event code and timestamp are not deduplication keys.
+- Both adapters use separate typed fact and occurrence-quality tables and the existing caller-owned source-admission transaction. The writer does not commit or advance checkpoints.
+- The active collector, MT5 terminal, Common Files, raw archive and production research database were not changed.
 
-**The 17 new synthetic regression tests have been authored but not run.** Execute these commands from the repository root on the pinned host:
+Pinned-host results (operator-run, not CI):
 
-~~~bash
-export PYTHONDONTWRITEBYTECODE=1
-PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+| Test gate | Result | Time |
+|---|---:|---:|
+| `test_auxiliary_collector_csv_adapters.py` | 17/17 passed | 0.671 s |
+| `test_catalogue_snapshot.py` | 31/31 passed | 0.170 s |
+| Complete `test_*.py` suite | 399/399 passed | 22.916 s |
 
-"$PY" -B -W always::ResourceWarning -m unittest discover \
-  -s research/tools/xauusd_market_data/tests \
-  -p 'test_auxiliary_collector_csv_adapters.py' -v
+The catalogue and complete-suite commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The printed malformed-UTF-8 ERROR line is expected negative-path output from a dry-run test.
 
-"$PY" -B -W always::ResourceWarning -m unittest discover \
-  -s research/tools/xauusd_market_data/tests \
-  -p 'test_catalogue_snapshot.py' -q
-
-"$PY" -B -W always::ResourceWarning -m unittest discover \
-  -s research/tools/xauusd_market_data/tests \
-  -p 'test_tick_archive_writer.py' -q
-
-"$PY" -B -W always::ResourceWarning -m unittest discover \
-  -s research/tools/xauusd_market_data/tests \
-  -p 'test_source_admission.py' -q
-
-"$PY" -B -W always::ResourceWarning -m unittest discover \
-  -s research/tools/xauusd_market_data/tests \
-  -p 'test_*.py' -q
-~~~
-
-Do not treat source-contract/preflight changes as accepted until the existing tick catalogue/writer/admission regression tests pass too. Do not start throughput profiling or LIVE ingestion until this gate is clean. Passing synthetic tests is not evidence of HFM LIVE source completeness, collector continuity, production worker operation or a descriptive report.
+This accepts synthetic adapter behavior and regression compatibility only. It does not prove HFM LIVE ingestion, source completeness/cadence, production worker dispatch, normalized DuckDB operation, a LIVE report or an ingestion/freshness SLO. Next implementation slice: design and challenge a dispatcher restricted to these two allow-listed families and the existing source-admission transaction. Keep the tick writer separate and unchanged; do not add quote/clock/bar/session/spec/manifest or JSON snapshot families without their own contracts and tests.
