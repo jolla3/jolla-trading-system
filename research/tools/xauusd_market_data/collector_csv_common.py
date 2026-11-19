@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Mapping
 
 
-_INTEGER_TOKEN = re.compile(r"[+-]?[0-9]+\Z", flags=re.ASCII)
+_INTEGER_TOKEN = re.compile(r"(?:0|-?[1-9][0-9]*)\Z", flags=re.ASCII)
 _DATETIME_FORMAT = "%Y.%m.%d %H:%M:%S"
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
