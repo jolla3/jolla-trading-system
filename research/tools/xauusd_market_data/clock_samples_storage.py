@@ -214,7 +214,7 @@ def _bind_manifest_epoch(
 
     existing = db.execute(
         f"""
-        SELECT run_id, manifest_source_epoch_id
+        SELECT run_id, manifest_source_epoch_id, manifest_source_relative_path
         FROM {CLOCK_MANIFEST_BINDING_TABLE}
         WHERE clock_source_epoch_id=?
         """,
@@ -249,10 +249,11 @@ def _bind_manifest_epoch(
         )
         return
 
-    bound_run_id, bound_manifest_epoch_id = existing
+    bound_run_id, bound_manifest_epoch_id, bound_manifest_path = existing
     if (
         bound_run_id != context.key.run_id
         or bound_manifest_epoch_id != scope.source_epoch_id
+        or bound_manifest_path != scope.source_relative_path
     ):
         raise ClockManifestEpochChangedError(
             "clock source epoch is bound to a different manifest epoch; reconcile the clock path before appending"
