@@ -27,6 +27,8 @@ MANIFEST_HISTORY_SOURCE_NAMESPACE = "hfm-mt5-manifest-history-v1"
 CLOCK_SAMPLE_SOURCE_NAMESPACE = "hfm-mt5-clock-samples-v1"
 COMPLETED_BAR_SOURCE_NAMESPACE = "hfm-mt5-completed-bars-v1"
 FORMING_BAR_SAMPLE_SOURCE_NAMESPACE = "hfm-mt5-forming-bar-samples-v1"
+SESSIONS_SOURCE_NAMESPACE = "hfm-mt5-sessions-v1"
+SYMBOL_SPECIFICATION_SOURCE_NAMESPACE = "hfm-mt5-symbol-specifications-v1"
 
 TICK_REQUIRED_HEADERS = frozenset({
     "symbol",
@@ -135,6 +137,55 @@ FORMING_BAR_SAMPLE_V1_HEADERS = (
     "real_volume",
     "spread_points",
     "status",
+)
+
+SESSIONS_V1_HEADERS = (
+    "symbol",
+    "session_type",
+    "day",
+    "session_index",
+    "from_seconds_after_midnight",
+    "to_seconds_after_midnight",
+    "from_hhmm",
+    "to_hhmm",
+)
+
+SYMBOL_SPECIFICATION_V1_HEADERS = (
+    "observed_server_time_calculated",
+    "last_quote_server_time",
+    "reason",
+    "symbol",
+    "description",
+    "path",
+    "base_currency",
+    "profit_currency",
+    "margin_currency",
+    "digits",
+    "point",
+    "contract_size",
+    "tick_size",
+    "tick_value",
+    "tick_value_profit",
+    "tick_value_loss",
+    "volume_min",
+    "volume_max",
+    "volume_step",
+    "volume_limit",
+    "trade_calc_mode",
+    "trade_mode",
+    "execution_mode",
+    "filling_mode_flags",
+    "order_mode_flags",
+    "stops_level_points",
+    "freeze_level_points",
+    "swap_mode",
+    "swap_long",
+    "swap_short",
+    "bid",
+    "ask",
+    "quote_time_server",
+    "has_tick",
+    "spec_fingerprint",
 )
 
 SUPPORTED_BAR_TIMEFRAMES = (
@@ -275,6 +326,31 @@ FORMING_BAR_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
 )
 
 
+SESSIONS_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=SESSIONS_SOURCE_NAMESPACE,
+    relative_path_pattern=(
+        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/sessions\.csv"
+    ),
+    ordered_headers=SESSIONS_V1_HEADERS,
+    required_headers=frozenset(SESSIONS_V1_HEADERS),
+    run_id_field=None,
+    symbol_field="symbol",
+    required_symbol=EXPECTED_SYMBOL,
+)
+
+SYMBOL_SPECIFICATION_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
+    relative_path_pattern=(
+        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/symbols\.csv"
+    ),
+    ordered_headers=SYMBOL_SPECIFICATION_V1_HEADERS,
+    required_headers=frozenset(SYMBOL_SPECIFICATION_V1_HEADERS),
+    run_id_field=None,
+    symbol_field="symbol",
+    required_symbol=EXPECTED_SYMBOL,
+)
+
+
 SOURCE_CONTRACTS = {
     contract.source_namespace: contract
     for contract in (
@@ -286,6 +362,8 @@ SOURCE_CONTRACTS = {
         CLOCK_SAMPLE_SOURCE_CONTRACT,
         COMPLETED_BAR_SOURCE_CONTRACT,
         FORMING_BAR_SAMPLE_SOURCE_CONTRACT,
+        SESSIONS_SOURCE_CONTRACT,
+        SYMBOL_SPECIFICATION_SOURCE_CONTRACT,
     )
 }
 
@@ -329,6 +407,8 @@ def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
     expected_run_relative_path = {
         MANIFEST_HISTORY_SOURCE_NAMESPACE: "manifest.csv",
         CLOCK_SAMPLE_SOURCE_NAMESPACE: "clock_samples.csv",
+        SESSIONS_SOURCE_NAMESPACE: "sessions.csv",
+        SYMBOL_SPECIFICATION_SOURCE_NAMESPACE: "symbols.csv",
     }.get(contract.source_namespace)
     if expected_run_relative_path is not None:
         expected_path = (
