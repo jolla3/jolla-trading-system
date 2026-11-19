@@ -3625,3 +3625,48 @@ The commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. 
 Accepted synthetic scope covers the exact v1.06 source headers and source-path/run/XAUUSD binding; session weekday/type/index validation and preservation of raw seconds plus display strings, including `to=0`; all 35 symbol-specification fields, exact Decimal/nullability handling and opaque uppercase fingerprint; baseline/append/no-op occurrence behavior; CRC rollback after a flushed Appender batch; and registration/initialization of all ten exact source-family writers.
 
 This is operator-run pinned-host software regression evidence, not GitHub CI. The fixtures use temporary synthetic archives and disposable DuckDB databases. It does not accept or imply LIVE ingestion, schedule completeness, live quote freshness, production worker/database/report operation or a throughput/freshness SLO. No LIVE rows were admitted, and the active MQL5 collector, MT5 terminal, Common Files, raw archive and production research database were not modified.
+
+### 16.8.69 JSON snapshot object and child lineage: design decision and challenge (2026-11-19)
+
+**Decision:** normalize the existing `xauusd.market-state.v1` publisher archive as one immutable JSON parent object plus pointer-addressed child occurrences. This is a distinct JSON adapter, not a CSV namespace or an eleventh source-family dispatcher route.
+
+#### Source identity and verification
+
+The exporter is `JollaXauusdSnapshotExporter.mq5`; the publisher validates the closed READY handoff, exact bytes, payload digest, schema and semantic safety contract before atomic publication. The SQLite `snapshot_objects` table is the immutable object inventory. Its identity is:
+
+`snapshot_object_id = SHA256("snapshot\\0" + snapshot_id + "\\0" + uncompressed_payload_sha256)`
+
+The archive path is `snapshots/real/HFMarketsKE-Live2/<uncompressed_payload_sha256>.json.gz`. The digest in the path is the SHA-256 of the original JSON payload bytes; it is not the gzip-container digest. The catalogue row records payload size, account mode, server, schema version, publication time and archive path.
+
+The exporter manifest has `payload_sha256`, while the packet's optional `snapshot_hash_sha256` is required to be absent/null/empty. The normalized parent hash therefore comes from the independently verified catalogue/archive bytes. The publisher explicitly supplies `run_id=None`; the exporter run suffix embedded in `snapshot_id` is opaque and must not be parsed into the collector's run namespace. No parent/previous-snapshot ID exists in the packet, so each snapshot is an independent parent of its JSON children.
+
+For each selected catalogue row, the adapter must require null run ID, `real` account mode, exact `HFMarketsKE-Live2`, schema version `xauusd.market-state.v1`, valid object-ID formula, lowercase 64-hex payload hash, byte count 1..2,000,000 and the exact canonical archive path. Resolve beneath the configured archive root with no symlink/path traversal; verify regular-file identity before/during/after read; stream gzip through EOF/CRC; check uncompressed size and SHA-256; reject duplicate JSON keys and non-standard numeric constants; parse decimal tokens with `Decimal`; and apply both JSON Schema and the publisher's existing semantic validator. Cross-check the embedded HFM, real, server, XAUUSD, snapshot ID, schema, capture clock and contract fingerprint. The adapter reads only already catalogued objects; orphan registration/repair remains explicit reconciliation work.
+
+#### DuckDB lineage model
+
+Use two family-specific tables:
+
+1. `snapshot_object_facts`: one parent row keyed by `snapshot_object_id`, with a unique `snapshot_id`, exact payload SHA-256/size, canonical archive path, schema, account/server/symbol, raw broker-server capture time, decision-scope fields, contract fingerprint, data-quality status, catalogue publication timestamp and extracted child count. A second hash for an existing snapshot ID is a conflict.
+2. `snapshot_json_occurrences`: one row for every schema-defined array element, recursively, plus the five timeframe `forming_bar` singleton objects. Columns: parent object ID, repeated parent payload SHA-256, exact RFC 6901 JSON Pointer, containing-array pointer, nullable zero-based array index, constrained child family, value kind and deterministic compact JSON value. PK is `(parent_snapshot_object_id,json_pointer)`; the parent object ID/hash are jointly foreign-keyed.
+
+Extract every list element in the exact v1 JSON tree. This includes five timeframe completed-bar arrays (currently 5 × 64), measurements, nested measurement input references, quality issues, external macro/event/news entries, provenance source/calculation references, timeframe raw-chunk references and tick raw-chunk references. Add each forming bar at `/bars/{timeframe}/forming_bar` with null array index/collection pointer. Empty arrays create no child rows and do not imply the underlying external activity or raw data is absent.
+
+Use RFC 6901 key escaping and canonical zero-based array-index tokens. Pointer/index identity is local to one immutable parent; repeated bars, measurement names, event IDs or references across different snapshots are distinct. The exact parent hash is repeated on every child so a child cannot be detached from the bytes it describes. `value_json` is an extracted compact representation with exact Decimal tokens; the content-addressed gzip archive remains the original-byte source of truth.
+
+This stage intentionally uses one lineage-occurrence table rather than one physical table per JSON field. The JSON schema and original child object remain preserved; typed analytical projections are a later query-driven decision. Do not add source epochs, CSV ordinals, checkpoint rows or a JSON route to `source_family_dispatch.py`.
+
+#### Transaction and replay
+
+The parent and all children are written within one caller-owned DuckDB transaction; this adapter never opens/commits a connection or modifies the SQLite catalogue. Persisted verification proves parent object/hash identity, exact child count, unique JSON pointers, index/pointer-to-source-value agreement and parent hash foreign-key agreement before the caller can commit. Replaying the exact same object is a no-op. Conflicting snapshot ID/hash, changed metadata, duplicated pointer, changed source bytes or any child-write error fails the whole object transaction. No partial parent or child rows survive.
+
+#### Plan challenge
+
+- **Failure risks:** hash the reserialized JSON instead of the original bytes; trust the gzip path/name without validating contents; confuse compressed and decompressed hashes; invent a collector run ID from the opaque snapshot ID; treat snapshots as a parent chain; collapse array items by semantic fields; omit nested references; conflate pointer and array index; forget JSON Pointer escaping; or accept a catalogued object whose archive has changed.
+- **Overkill:** per-field tables, generic document-database infrastructure, duplicate full payloads on each child, source-path epochs/checkpoints, CSV dispatcher routing, autonomous orphan repair, parent-chain inference, services or event buses.
+- **Still open:** this is not the serialized ingestion worker, a cross-family join, LIVE admission/coverage, production DuckDB, a descriptive LIVE report, restore/rebuild or an SLO.
+
+#### Synthetic validation matrix
+
+Cover catalogue and object ID identity, exact archive path, null run ID, HFM LIVE/XAUUSD scope, schema and publisher semantic checks, duplicate/non-finite JSON, safe file opening and replacement detection, gzip EOF/CRC and exact digest/size, maximum payload boundary, Decimal roundtrip, RFC 6901 escaping, all array families and nested arrays, five timeframe/forming-bar lineage, repeated value preservation, idempotent replay, snapshot ID/hash conflict, persisted parent/child hash and count checks, and rollback after an injected child failure. Run focused JSON-lineage tests and the complete warning-visible research suite on the pinned host.
+
+No exporter or collector source is changed. No Common Files, published folder, raw archive or production database is read or modified by the synthetic unit tests.
