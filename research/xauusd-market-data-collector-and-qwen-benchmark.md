@@ -214,7 +214,7 @@ The challenge set contains:
 - CPI/NFP/FOMC release with point-in-time consensus and actual;
 - gold rising alongside USD and yields;
 - stale/missing/contradictory external data;
-- weekend gap and distinct XAUUSD/XAUUSD247 sessions;
+- weekend gaps and session-boundary behaviour for the approved XAUUSD source;
 - conflicting M1/M5/M15/H1/H4 evidence.
 
 A separate position-management challenge set tests HOLD/REDUCE/EXIT with one stable position lifecycle per request. Supervisor tests—not model tests—cover stale position state, invalid reductions and broker volume-step constraints.
@@ -956,7 +956,7 @@ The 12 ingestion issue rows and five run-quality rows include repeated represent
 5. Prove logical CSV record ordinals and DuckDB gzip/ordinality behaviour.
 6. Implement typed source-family adapters and the transactional fact writer only after admission, coexistence and parser contracts pass.
 
-No production `research.duckdb` or descriptive LIVE report is authorized until the required source-family records have passed admission. The active scope stays HFM LIVE / HFMarketsKE-Live2 / XAUUSD; DEMO is engineering-only; XAUUSD247/Gold247 is excluded; the active collector/runtime remains untouched.
+No production `research.duckdb` or descriptive LIVE report is authorized until the required source-family records have passed admission. The active scope stays HFM LIVE / HFMarketsKE-Live2 / exact XAUUSD only. No alternate instrument or environment market-data corpus is authorized; deterministic synthetic fixtures are permitted only for software tests and failure injection. The active collector/runtime remains untouched.
 
 ### 11.16 LIVE tick-quality investigation and MQL5 CSV serialization defect (2026-11-17)
 
