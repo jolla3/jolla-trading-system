@@ -3610,3 +3610,18 @@ The focused test module checks MQL header parity, exact run-root path binding, r
 The session rules were corrected against the official MQL5 Reference: returned values are seconds from midnight and their date should be ignored; the documented example includes an end at `00:00`. The adapter preserves the numeric and display fields independently and assigns no unsupported next-day marker. Citations are in PRD §17.66.
 
 **Pinned-host validation pending.** The preceding 474/474 host result predates these families. Run the new focused module, ten-family dispatcher tests and complete warning-visible research suite on the pinned host. No LIVE ingestion, production worker/database/report or SLO is authorized. The active MQL5 collector and Common Files are unchanged. See PRD §17.67.
+
+
+### 16.8.68 Sessions and symbol-specification adapters: pinned-host synthetic acceptance (2026-11-19)
+
+The operator pulled tested code head `2c1396f85f97ed4b177af0dab658d897890c6ff7` and passed the pinned-host gates:
+
+- Session/specification adapter module: **18/18** in **1.877 s**.
+- Ten-family source dispatcher: **6/6** in **0.912 s**.
+- Complete warning-visible research suite: **492/492** in **31.654 s**.
+
+The commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The full suite emitted its expected malformed-UTF-8 negative-path diagnostic, completed with `OK`, and exited **0**. This supersedes the pending validation status in §16.8.67.
+
+Accepted synthetic scope covers the exact v1.06 source headers and source-path/run/XAUUSD binding; session weekday/type/index validation and preservation of raw seconds plus display strings, including `to=0`; all 35 symbol-specification fields, exact Decimal/nullability handling and opaque uppercase fingerprint; baseline/append/no-op occurrence behavior; CRC rollback after a flushed Appender batch; and registration/initialization of all ten exact source-family writers.
+
+This is operator-run pinned-host software regression evidence, not GitHub CI. The fixtures use temporary synthetic archives and disposable DuckDB databases. It does not accept or imply LIVE ingestion, schedule completeness, live quote freshness, production worker/database/report operation or a throughput/freshness SLO. No LIVE rows were admitted, and the active MQL5 collector, MT5 terminal, Common Files, raw archive and production research database were not modified.
