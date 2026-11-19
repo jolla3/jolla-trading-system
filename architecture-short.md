@@ -975,11 +975,11 @@ The planned DuckDB shape is `snapshot_object_facts` plus `snapshot_json_occurren
 
 **Status: design documented; implementation and pinned-host validation pending.** Full failure matrix and test gates: PRD §17.69 and architecture §16.8.69. This does not authorize LIVE ingestion, a production worker/database, report or SLO.
 
-## 70. JSON snapshot lineage: implementation staged, host tests pending (2026-11-19)
+## 70. JSON snapshot lineage: implementation and pinned-host acceptance (2026-11-19 / 2026-11-20)
 
 New `json_snapshot_storage.py` verifies read-only LIVE catalogue rows and their original gzip payloads, then writes one `snapshot_object_facts` parent plus RFC 6901 / zero-based-index child occurrences into `snapshot_json_occurrences`. It preserves all v1 arrays recursively, nested open-shaped event values, exact Decimal tokens and five forming-bar singleton pointers. Parent and child persistence is caller-transaction-owned; the adapter is not routed through the CSV dispatcher.
 
-Twenty-four focused synthetic tests cover the object/archive contract, pointer lineage, nested arrays, replay/conflict and rollback. The writer checks `txid_current()` to refuse autocommit and require one explicit caller transaction. **Pinned-host validation remains pending**: run the focused module and complete warning-visible suite. No LIVE rows were normalized, no production worker/database was used, and no exporter/collector source or archive was changed. Full contract: PRD §17.69–§17.70 and architecture §§16.8.69–16.8.70.
+Twenty-five focused synthetic tests cover the object/archive contract, pointer lineage, nested arrays, replay/conflict, finite-float serialization and rollback. The writer checks `txid_current()` to refuse autocommit and require one explicit caller transaction. **Pinned-host synthetic acceptance PASS:** 25/25 focused tests and 517/517 complete research tests passed; exact timing and scope are recorded in Section 72. No LIVE rows were normalized, no production worker/database was used, and no exporter/collector source or archive was changed. Full contract: PRD §17.69–§17.70 and architecture §§16.8.69–16.8.70.
 
 
 ## 71. JSON snapshot extractor float compatibility fix (2026-11-20)
