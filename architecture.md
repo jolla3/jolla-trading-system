@@ -3434,9 +3434,9 @@ The implementation should reuse the strict logical CSV reader, exact source cont
 No clock route, production worker, production database, HFM LIVE ingestion or report is approved by this design. See PRD §17.58.
 
 
-### 16.8.58 Ordered collector-manifest adapter: implementation staged, host validation pending (2026-11-19)
+### 16.8.58 Ordered collector-manifest adapter: pinned-host validation PASS (2026-11-19)
 
-Code is committed on `work/xauusd-snapshot-exporter-20261116` through code head `d24705e90f03df6663a780325cc91e40b45b7b4a`. The previous pinned-host result 419/419 predates this adapter. No host acceptance is claimed.
+Code is committed through `d24705e90f03df6663a780325cc91e40b45b7b4a`. The operator pulled branch HEAD `d0c8e2e0fa69a02dbc096bb7ebeaaa693e4393e4`; pinned-host acceptance passed: 24/24 manifest tests (1.666 s), 6/6 dispatcher tests (0.713 s), and 443/443 complete research tests (23.809 s). The earlier 419/419 suite predates this adapter and is not its acceptance evidence.
 
 #### Implemented
 
@@ -3448,6 +3448,11 @@ Code is committed on `work/xauusd-snapshot-exporter-20261116` through code head 
 
 #### Validation still required
 
-The new `test_manifest_history_adapter.py` contains 24 focused synthetic tests, including append promotion from PENDING to VERIFIED_XAUUSD, repeat-key semantics, configured-symbol edge cases, transition/final-state integrity, raw DEGRADED evidence, current-checkpoint gating and CRC rollback. The dispatcher test now covers five routes and manifest schema initialization. These tests have **not yet run on the pinned host**. Run them together with the complete warning-visible suite; do not infer acceptance from the earlier 419/419 result.
+The new `test_manifest_history_adapter.py` contains 24 focused synthetic tests, including append promotion from PENDING to VERIFIED_XAUUSD, repeat-key semantics, configured-symbol edge cases, transition/final-state integrity, raw DEGRADED evidence, current-checkpoint gating and CRC rollback. The dispatcher test covers five routes and manifest schema initialization. **Pinned-host validation PASS:** 24/24 focused manifest tests, 6/6 dispatcher tests and 443/443 complete research tests. Commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The malformed-UTF-8 dry-run diagnostic is expected negative-path fixture output.
 
 Clock samples remain unregistered. No bar/forming-bar/session/specification adapters, production worker, production database, HFM LIVE ingestion/report or SLO are included in this implementation.
+
+
+### 16.8.59 Manifest-history adapter: pinned-host acceptance boundary
+
+The 443/443 complete suite and the focused 24/24 + 6/6 results accept the manifest adapter's synthetic software behavior only. Clock samples remain unregistered and no live clock records have been ingested. The next adapter must call the manifest scope helper inside the same caller-owned source-admission transaction before any clock fact is committed. This preserves manifest-to-clock scope against a prior or current quarantine/checkpoint change. No production worker/database, HFM LIVE ingestion or SLO is accepted.
