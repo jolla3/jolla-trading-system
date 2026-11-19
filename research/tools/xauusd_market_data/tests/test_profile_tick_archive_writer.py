@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import sqlite3
 import sys
@@ -27,7 +28,7 @@ class TickArchiveProfileTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def _add_head(self, relative_path: str) -> None:
-        with sqlite3.connect(self.catalogue) as db:
+        with contextlib.closing(sqlite3.connect(self.catalogue)) as db, db:
             db.execute(
                 """
                 INSERT INTO source_path_heads
