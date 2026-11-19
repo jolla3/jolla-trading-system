@@ -3267,11 +3267,11 @@ The next bounded slice may implement dispatch only for these two allow-listed au
 
 ### 16.8.53 Source-family writer dispatch: design review and challenge (2026-11-19)
 
-**Status: design frozen before implementation.** This is a callback selector over the existing source-admission interface, not a production ingestion worker.
+**Status: implementation committed; pinned-host validation pending.** The callback selector and six integration tests are committed in `source_family_dispatch.py` and `tests/test_source_family_dispatch.py`. This is not a production ingestion worker.
 
 #### Contract and routing
 
-Add `source_family_dispatch.py` with an explicit mapping from:
+`source_family_dispatch.py` implements an explicit mapping from:
 - `hfm-mt5-ticks-v1` → the unchanged `tick_archive_writer.write_tick_archive_facts`;
 - `hfm-mt5-poll-metrics-v1` → `tick_poll_metrics_storage.write_tick_poll_metrics_archive_facts`;
 - `hfm-mt5-collector-events-v1` → `collector_events_storage.write_collector_events_archive_facts`.
@@ -3294,12 +3294,10 @@ The tick route must retain the exact existing writer function and public behavio
 - **Overkill:** plugin/entry-point registries, dynamic imports, class factories, event bus, a generic table abstraction, multiple writers or a second checkpoint service. An explicit three-entry mapping and a single callback are sufficient.
 - **Missing but deliberately out of scope:** no production caller currently loops over SQLite catalogue paths, loads the accepted checkpoint, builds a verified snapshot and applies it under a serialized writer lifecycle. `ingest.py` remains the raw archive/catalogue ingestor. This callback selector does not create that orchestration or establish that files are being consumed.
 
-#### Implementation and acceptance sequence
+#### Implemented code and pending acceptance sequence
 
-1. Implement the exact three-route resolver, callback and ordered idempotent schema initializer.
-2. Test exact function identity for the legacy tick route, poll/event route selection, unknown namespace rejection and repeated schema initialization.
-3. Exercise each auxiliary route through actual `apply_snapshot` baseline and append. Verify persisted occurrence/fact ordinals and checkpoint counts.
-4. Inject a writer/archive failure after admission state is staged and prove the entire baseline transaction rolls back.
-5. Run focused dispatch tests, existing adapter/catalogue/tick-writer/source-admission regressions, then the full warning-visible research suite.
+The code now implements the exact three-route resolver, `FactWriter` callback and ordered idempotent schema initializer. Six tests cover exact route identity, unsupported namespaces, repeated initialization, poll/events baseline+append through actual `apply_snapshot`, checkpoint/ordinal persistence, and a gzip CRC failure after a 4,096-row flush proving full transaction rollback.
+
+Run the focused `test_source_family_dispatch.py` module, then the complete warning-visible `test_*.py` suite in the pinned research venv. Both are pending host execution; do not mark dispatch accepted before they pass without ResourceWarnings.
 
 This accepts only family callback dispatch. It does not authorize a normalized production database, worker, HFM LIVE run, descriptive report, throughput/freshness SLO or any other collector family. JSON snapshots remain a separate object-lineage adapter.
