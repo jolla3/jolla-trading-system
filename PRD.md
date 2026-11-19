@@ -3031,3 +3031,65 @@ PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
 Pinned-host operator validation passed on 2026-11-19: `test_source_family_dispatch.py` passed **6/6 in 0.848 seconds**, and the complete warning-visible research suite passed **405/405 in 23.275 seconds**. Both runs used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The printed malformed-UTF-8 `ERROR run=...broken-live-run` line is expected negative-path output from the dry-run invalid-input test; the suite completed with `OK`. This is synthetic software regression evidence, not CI and not market-data acceptance. It does not authorize a production worker or HFM LIVE ingestion.
 
 No quote, clock, completed/forming bar, session, symbol specification, manifest or JSON snapshot family is added to this dispatcher. No active collector, MT5 terminal, Common Files, raw archive, production research database, formulas or market-analysis outputs are changed by this implementation.
+
+
+## 17.56 Quote-snapshot adapter: design decision and acceptance boundary (2026-11-19)
+
+**Decision: implement the quote-snapshot CSV family as the next bounded adapter. Defer clock-sample ingestion until ordered manifest history has been validated.** This is a design decision, not an implementation or data-ingestion acceptance claim.
+
+### Exact source contract
+
+The source is the v1.06 collector's run-local `quote_snapshots.csv`, namespace `hfm-mt5-quote-snapshots-v1`, with exactly these 20 ordered columns:
+
+```text
+poll_sequence
+symbol
+capture_server_time_calculated
+last_quote_server_time
+capture_gmt_time
+capture_local_time
+calculated_server_minus_gmt_seconds
+last_quote_lag_ms
+clock_quality
+tick_time_server
+tick_time_msc_server
+quote_age_calculated_ms
+bid
+ask
+spread_price
+last
+volume
+volume_real
+tick_flags
+status
+```
+
+The in-row `symbol` must be exactly `XAUUSD`. This family has no in-row `run_id`; source-run identity is bound by the verified `SourcePathKey`, SQLite catalogue run row, safe run-relative path, immutable source object and source-path epoch. The adapter must not fabricate a CSV run_id column or weaken run identity for existing families. Make the contract's absent row-level run-id explicit and make the catalogue parser enforce row identity only where the family contract declares an in-row field.
+
+The namespace, exact filename, ordered header, LIVE / HFMarketsKE-Live2 run metadata, XAUUSD row symbol, object hash/size/CRC, logical record count, header fingerprint and accepted raw-byte prefix must all agree. The path or filename alone is not authorization.
+
+### Quote and clock semantics
+
+The collector samples `SymbolInfoTick` and records four distinct naive wall clocks: calculated server time (`TimeTradeServer`), last-quote server time (`TimeCurrent`), GMT and local time. Preserve their original strings and explicit names. The calculated server-minus-GMT value is an observed estimate, not proof that server time is UTC; do not relabel or convert any of these values to UTC.
+
+For `status=missing`, accept only the collector's exact no-tick sentinel: empty tick time and price fields, zero tick-time milliseconds, age -1, zero integer volume/flags, and empty real volume. Normalize unavailable tick fields to SQL NULL, not fabricated zero prices or a zero spread. A `missing` status with contradictory populated/invalid tick fields is REJECTED.
+
+For `status=quote_observed` or `status=future_tick`, require a complete typed quote. Parse price/volume decimals without float conversion or rounding; require positive bid, ask not below bid, spread equal to ask minus bid, non-negative last/volume/flags and internally consistent timestamp/age fields. `quote_observed` requires non-negative calculated quote age. `future_tick` preserves the observed future timestamp and is DEGRADED, never silently clamped to zero or dropped. Unknown status or impossible/incomplete quote payload is REJECTED. Known clock-quality/lag contradictions are retained as DEGRADED with issue codes, not rewritten.
+
+Occurrence identity is `(source_epoch_id, data_record_ordinal)` plus source object/hash provenance. `poll_sequence` and symbol are domain fields, not deduplication keys. Repeated or equal-looking quote observations remain separate source occurrences.
+
+### Reuse, transaction and test boundary
+
+Reuse `csv_records.py`, the generic verified CSV source writer, `source_admission.py` and the exact namespace dispatcher. Add a dedicated typed quote fact table and quote occurrence-quality table. Do not add a generic mega-table or new writer framework. The writer must stream one immutable object, convert one logical record at a time, retain no more than 4,096 pending occurrences, flush sequential Appenders and return a `FactWriteResult` to the existing caller-owned transaction. It must never commit, change checkpoints or update the SQLite catalogue. Full gzip EOF/CRC, SHA-256/size, exact header and old-prefix verification and persisted occurrence/fact lineage checks remain mandatory. Any parse, source-identity, converter, Appender or persisted-range failure must roll back quote facts, quality rows and admission/checkpoint state together.
+
+Focused tests must cover exact ordered header parity with the v1.06 MQL5 writer, namespace/path/run scope, no in-row run-id handling, exact XAUUSD row identity, quote-observed, exact missing sentinel to NULL, future-tick degradation, clock-label contradictions, invalid/mixed missing payload rejection, baseline/no-op/append ordinals, duplicate poll-sequence preservation, prefix mismatch, malformed UTF-8/CSV and gzip CRC rollback including a failure after an Appender flush. The existing tick, poll and event writer behavior and tests must remain unchanged.
+
+### Why clock samples are deferred
+
+The v1.06 `clock_samples.csv` has ten columns but neither `symbol` nor `run_id`. Its scope is inherited from the collector run's `manifest.csv`, specifically the ordered `configured_symbols` value. Current catalogue run metadata verifies LIVE mode and server but does not independently expose or validate the configured symbol list. Accepting clock rows before manifest history is parsed and verified could attach a multi-symbol run's unscoped clock observations to XAUUSD by assumption.
+
+Therefore do not register or ingest `clock_samples.csv` in this slice. First implement ordered manifest-history verification, including exact run identity, collector version, LIVE account mode, exact server and an unambiguous configured-symbol list containing only `XAUUSD`. Then the clock adapter may consume that verified run-level scope. This is a correctness dependency, not an arbitrary sequencing preference.
+
+### Explicit non-acceptance
+
+This design does not authorize edits to the active MT5 collector, a running terminal, Common Files, the raw archive or production research database. Synthetic adapter tests are software evidence only. No production ingestion worker, LIVE ingestion, normalized production store, descriptive LIVE report, throughput/freshness SLO, strategy research or broker execution is accepted by this slice.
