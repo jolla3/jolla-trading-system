@@ -541,7 +541,7 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
 
     def test_tick_stream_transition_sequence_gap_blocks_scope_projection(self) -> None:
         rows = manifest_rows(extra=(
-            ("tick_stream_state_XAUUSD_2", "ACTIVE"),
+            ("tick_stream_state_XAUUSD_3", "ACTIVE"),
         ))
         self.admit_baseline(rows)
         scope = self.scope_row()
