@@ -449,8 +449,9 @@ def read_source_path_inventory_page(
         params: list[Any] = [EXPECTED_MODE, EXPECTED_SERVER, len(prefix), prefix]
         if after is not None:
             query += """
-                WHERE r.run_id > ?
-                   OR (
+                AND (
+                    r.run_id > ?
+                    OR (
                        r.run_id = ?
                        AND (
                            sort_priority > ?
@@ -460,6 +461,7 @@ def read_source_path_inventory_page(
                            )
                        )
                    )
+                )
             """
             params.extend((
                 after.run_id,
