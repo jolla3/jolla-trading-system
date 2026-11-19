@@ -521,6 +521,16 @@ class JsonSnapshotStorageTests(unittest.TestCase):
             self.db.execute("ROLLBACK")
         self.assertEqual(self.counts(), (1, len(projection.children)))
 
+    def test_writer_refuses_autocommit_mode(self) -> None:
+        row = self.register(self.payload())
+        projection = self.build(row)
+        with self.assertRaisesRegex(
+            storage.SnapshotLineageError,
+            "explicit caller-owned DuckDB transaction",
+        ):
+            storage.write_snapshot_projection(self.db, projection)
+        self.assertEqual(self.counts(), (0, 0))
+
     def test_writer_does_not_commit_callers_transaction(self) -> None:
         row = self.register(self.payload())
         projection = self.build(row)
