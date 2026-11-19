@@ -902,7 +902,7 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
 
     def test_short_and_surplus_width_rows_abort_and_roll_back(self) -> None:
         for suffix, epoch in (
-            (b"too,few,fields\\n", "event-short-row-epoch"),
+            (b"too,few,fields\n", "event-short-row-epoch"),
             (b"too,many,fields,for,the,contract\\n", "event-surplus-row-epoch"),
         ):
             with self.subTest(epoch=epoch):
