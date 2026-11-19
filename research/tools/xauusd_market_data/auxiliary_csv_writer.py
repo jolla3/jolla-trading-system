@@ -27,6 +27,7 @@ from collector_csv_common import (
 )
 from collector_csv_contracts import (
     COLLECTOR_EVENTS_SOURCE_CONTRACT,
+    MANIFEST_HISTORY_SOURCE_CONTRACT,
     POLL_METRICS_SOURCE_CONTRACT,
     QUOTE_SNAPSHOT_SOURCE_CONTRACT,
     CsvSourceContract,
@@ -41,6 +42,7 @@ _ALLOWED_CONTRACTS = {
     POLL_METRICS_SOURCE_CONTRACT.source_namespace: POLL_METRICS_SOURCE_CONTRACT,
     COLLECTOR_EVENTS_SOURCE_CONTRACT.source_namespace: COLLECTOR_EVENTS_SOURCE_CONTRACT,
     QUOTE_SNAPSHOT_SOURCE_CONTRACT.source_namespace: QUOTE_SNAPSHOT_SOURCE_CONTRACT,
+    MANIFEST_HISTORY_SOURCE_CONTRACT.source_namespace: MANIFEST_HISTORY_SOURCE_CONTRACT,
 }
 
 
@@ -107,7 +109,7 @@ def _validate_context(
     expected_contract = _ALLOWED_CONTRACTS.get(contract.source_namespace)
     if expected_contract != contract:
         raise CollectorCsvWriteError(
-            "CSV source writer accepts only the explicit poll-metrics, collector-events and quote-snapshot contracts"
+            "CSV source writer accepts only explicitly registered auxiliary collector contracts"
         )
     try:
         expected_run_id, verified_contract = validate_source_key(context.key)
