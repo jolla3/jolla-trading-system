@@ -208,7 +208,12 @@ def convert_manifest_history_row(
     data_record_ordinal: int,
     expected_run_id: str,
 ) -> CollectorRowConversion:
-    """Convert one ordered field/value occurrence without flattening its key."""
+    """Convert one ordered field/value occurrence without flattening its key.
+
+    Complete field/value pairs remain in the fact table even when a known
+    optional value is malformed. Their quality row carries the issue code.
+    Only a row with no usable field/value pair is REJECTED and has no fact.
+    """
     if (
         not isinstance(data_record_ordinal, int)
         or isinstance(data_record_ordinal, bool)
@@ -227,7 +232,11 @@ def convert_manifest_history_row(
         return _rejected(str(exc))
 
     if field != field.strip():
-        return _rejected("MANIFEST_FIELD_HAS_SURROUNDING_WHITESPACE")
+        return conversion(
+            "DEGRADED",
+            {"MANIFEST_FIELD_HAS_SURROUNDING_WHITESPACE"},
+            (field, value),
+        )
 
     # These values must independently agree with the path/catalogue scope.
     expected_identity = {
@@ -244,17 +253,17 @@ def convert_manifest_history_row(
 
     if field in _BOOLEAN_FIELDS:
         if value not in {"true", "false"}:
-            return _rejected(f"INVALID_BOOLEAN:{field}")
+            return conversion("DEGRADED", {f"INVALID_BOOLEAN:{field}"}, (field, value))
     elif field in _INTEGER_FIELDS:
         try:
             strict_int(value, field, minimum=0)
         except ValueError as exc:
-            return _rejected(str(exc))
+            return conversion("DEGRADED", {str(exc)}, (field, value))
     elif field in _TIMESTAMP_FIELDS:
         try:
             strict_timestamp(value, field)
         except ValueError as exc:
-            return _rejected(str(exc))
+            return conversion("DEGRADED", {str(exc)}, (field, value))
     elif field in {
         "collector_name",
         "collector_version",
@@ -267,7 +276,11 @@ def convert_manifest_history_row(
         "configured_symbols",
     }:
         if not value:
-            return _rejected(f"EMPTY_MANIFEST_VALUE:{field}")
+            return conversion(
+                "DEGRADED",
+                {f"EMPTY_MANIFEST_VALUE:{field}"},
+                (field, value),
+            )
     elif field == "run_status":
         if value not in _RUN_STATUS_VALUES:
             return conversion("DEGRADED", {"UNKNOWN_RUN_STATUS"}, (field, value))
@@ -277,10 +290,18 @@ def convert_manifest_history_row(
         final_stalled_match = _FINAL_STALLED_KEY.fullmatch(field)
         if state_match is not None or final_status_match is not None:
             if value not in _TICK_STREAM_STATUS_VALUES:
-                return conversion("DEGRADED", {"UNKNOWN_TICK_STREAM_STATUS"}, (field, value))
+                return conversion(
+                    "DEGRADED",
+                    {"UNKNOWN_TICK_STREAM_STATUS"},
+                    (field, value),
+                )
         elif final_stalled_match is not None:
             if value not in {"true", "false"}:
-                return _rejected("INVALID_BOOLEAN:tick_stream_final_cursor_stalled")
+                return conversion(
+                    "DEGRADED",
+                    {"INVALID_BOOLEAN:tick_stream_final_cursor_stalled"},
+                    (field, value),
+                )
         elif field.startswith("tick_stream_state_"):
             return conversion(
                 "DEGRADED",
@@ -290,12 +311,11 @@ def convert_manifest_history_row(
         else:
             return conversion(
                 "DEGRADED" if not _known_manifest_field(field) else "ACCEPTED",
-                {"UNKNOWN_MANIFEST_FIELD"} if not _known_manifest_field(field) else (),
+                {"UNKNOWN_MANIFEST_FIELD"} if not _known_manifest_field(field) else set(),
                 (field, value),
             )
 
-    return conversion("ACCEPTED", (), (field, value))
-
+    return conversion("ACCEPTED", set(), (field, value))
 
 def _parse_configured_symbols(raw: str | None) -> tuple[list[str] | None, str | None]:
     if not isinstance(raw, str) or not raw:
@@ -393,6 +413,9 @@ def _project_manifest_history(
     for slug, status in final_status.items():
         if status not in _TICK_STREAM_STATUS_VALUES:
             issue_codes.add("UNKNOWN_TICK_STREAM_STATUS")
+    for value in final_stalled.values():
+        if value not in {"true", "false"}:
+            issue_codes.add("INVALID_FINAL_TICK_STREAM_CURSOR")
     for slug in set(final_status) | set(final_stalled):
         if slug not in final_status or slug not in final_stalled:
             issue_codes.add("INCOMPLETE_FINAL_TICK_STREAM_FIELDS")
@@ -449,6 +472,7 @@ def _project_manifest_history(
         "INCOMPLETE_FINAL_TICK_STREAM_FIELDS",
         "FINAL_TICK_STREAM_STATUS_MISMATCH",
         "FINAL_TICK_STREAM_FIELDS_BEFORE_STOPPED",
+        "INVALID_FINAL_TICK_STREAM_CURSOR",
         "MANIFEST_OCCURRENCE_COUNT_MISMATCH",
         "MANIFEST_FACT_QUALITY_COUNT_MISMATCH",
         "REJECTED_MANIFEST_OCCURRENCES",
