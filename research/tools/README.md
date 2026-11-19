@@ -812,7 +812,7 @@ The design adds DuckDB `snapshot_object_facts` and `snapshot_json_occurrences`. 
 
 The exporter and collector are unchanged. Implementation has not started. The full source-identity, archive-verification, transaction, failure and synthetic-test contract is in PRD §17.69 and architecture §16.8.69.
 
-### JSON snapshot lineage adapter — implementation staged; pinned-host validation pending
+### JSON snapshot lineage adapter — implementation and pinned-host synthetic acceptance
 
 `json_snapshot_storage.py` reads only registered `snapshot_objects` rows through read-only SQLite, validates exact HFM LIVE / XAUUSD / `xauusd.market-state.v1` scope and the null exporter `run_id`, then verifies the content-addressed gzip bytes through EOF/CRC and decompressed SHA-256/size. It runs the existing publisher decoder, schema and semantic checks before a second `Decimal` parse of the same bytes. Every JSON array element and each forming-bar singleton is recorded by parent object ID/hash and RFC 6901 pointer/index. The writer uses caller-owned DuckDB transactions; JSON facts remain outside the CSV source-family dispatcher.
 
@@ -850,7 +850,7 @@ echo "=== BOTH JSON LINEAGE TEST GATES PASSED ==="
 
 The lower-level extractor accepts finite Python floats from already-decoded JSON mappings, serializes them as compact JSON numbers and rejects non-finite floats. The verified production projection still reparses source bytes with `Decimal` for exact numeric preservation. This regression was added after the first pinned-host run returned 23/24 focused tests with one forming-bar serializer error; the shell did not proceed to the full suite.
 
-**Pinned-host synthetic acceptance PASS (2026-11-20):** 25/25 focused JSON lineage tests (5.480 s) and 517/517 complete research tests (36.127 s). Both used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The expected malformed-UTF-8 negative-path diagnostic was printed. Exit code 0. This is not LIVE ingestion or production-worker acceptance. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.71 and architecture §16.8.71.
+**Pinned-host synthetic acceptance PASS (2026-11-20):** 25/25 focused JSON lineage tests (5.480 s) and 517/517 complete research tests (36.127 s). Both used `-B -W always::ResourceWarning`; no ResourceWarning appeared. The expected malformed-UTF-8 negative-path diagnostic was printed. Exit code 0. This is not LIVE ingestion or production-worker acceptance. No LIVE snapshots have been normalized, the active exporter/collector and MT5 Common Files are untouched, and no production DuckDB or worker is authorized. See PRD §17.72 and architecture §16.8.72.
 
 
 ### JSON snapshot lineage adapter — finite-float serializer fix (2026-11-20)
