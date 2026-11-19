@@ -3432,3 +3432,22 @@ A future clock writer must query the run-scope projection and prove that it belo
 The implementation should reuse the strict logical CSV reader, exact source contract, bounded auxiliary writer and source-admission callback. One writer, one transaction, sequential Appenders and the existing 4,096-occurrence ceiling remain. Synthetic tests must cover header/path identity, repeated-key semantics, configured-symbol parsing, lifecycle transitions, partial prefixes, append/CRC rollback and active-epoch clock-scope refusal.
 
 No clock route, production worker, production database, HFM LIVE ingestion or report is approved by this design. See PRD §17.58.
+
+
+### 16.8.58 Ordered collector-manifest adapter: implementation staged, host validation pending (2026-11-19)
+
+Code is committed on `work/xauusd-snapshot-exporter-20261116` through code head `d24705e90f03df6663a780325cc91e40b45b7b4a`. The previous pinned-host result 419/419 predates this adapter. No host acceptance is claimed.
+
+#### Implemented
+
+- `hfm-mt5-manifest-history-v1`, exact `field,value` header and exact MQL5 path `JollaResearch/HFM/LIVE/HFMarketsKE-Live2/<source_run_id>/manifest.csv`. `validate_source_key()` binds the run-folder component to the source-key suffix; the `run_id` manifest occurrence must also match.
+- Registered fifth exact writer through `source_family_dispatch.py`; existing auxiliary writer remains allowlisted and is the single bounded parser/Appender path.
+- Raw parseable ordered occurrences in `collector_manifest_entries`, occurrence quality in `collector_manifest_occurrence_quality`, and epoch-linked derived scope in `collector_manifest_run_scope`. Repeated `run_status` and numbered tick-stream transition keys are preserved by ordinal; other singleton keys cannot repeat.
+- The projection verifies exact collector/version, run ID, LIVE account mode, server, and the one-item configured-symbol list XAUUSD, plus a valid lifecycle that reached RUNNING. Partial STARTING and failed runs remain PENDING; multi-symbol/other-symbol configurations are OUT_OF_SCOPE; identity, lifecycle, transition or occurrence contradictions are unusable. Unknown future keys and readable malformed optional values remain DEGRADED raw evidence.
+- The cross-family helper checks exactly one root-level manifest path; current `source_path_control` state ACTIVE and no quarantine; and equality of active epoch, object ID, SHA-256 and logical record count with the current checkpoint. Stale or quarantined epochs cannot authorize a future clock adapter.
+
+#### Validation still required
+
+The new `test_manifest_history_adapter.py` contains 24 focused synthetic tests, including append promotion from PENDING to VERIFIED_XAUUSD, repeat-key semantics, configured-symbol edge cases, transition/final-state integrity, raw DEGRADED evidence, current-checkpoint gating and CRC rollback. The dispatcher test now covers five routes and manifest schema initialization. These tests have **not yet run on the pinned host**. Run them together with the complete warning-visible suite; do not infer acceptance from the earlier 419/419 result.
+
+Clock samples remain unregistered. No bar/forming-bar/session/specification adapters, production worker, production database, HFM LIVE ingestion/report or SLO are included in this implementation.
