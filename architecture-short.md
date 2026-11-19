@@ -849,3 +849,14 @@ The narrow callback selector and six integration tests are committed; pinned-hos
 The schema initializer calls `initialize_state(db)` before the three fact-schema initializers. It opens no database and creates no worker. Six tests cover exact route identity, unsupported namespace, idempotent setup, poll/event baseline+append through `apply_snapshot`, and total rollback after a gzip CRC failure following an Appender flush. The tests were run on the pinned host and passed.
 
 Challenge: filename/payload dispatch, duplicated family converter/table configuration, swallowed errors, separate transactions, or a second checkpoint manager can corrupt provenance or atomicity. Plugin frameworks and multiple writers are overkill. Still missing: a serialized orchestration worker that connects catalogue scans, accepted checkpoints, verified snapshots and `apply_snapshot`; `ingest.py` remains raw archive/catalogue ingestion and is not modified in this slice. See PRD §17.55 and architecture §16.8.53.
+
+
+## 56. Quote snapshots: next bounded adapter (2026-11-19)
+
+**Next: quote_snapshots.csv only.** The exact v1.06 source is the 20-column `WriteQuoteSnapshot` output, namespace `hfm-mt5-quote-snapshots-v1`. Each row must carry `symbol=XAUUSD`. The file has no in-row `run_id`; its run identity remains mandatory through the verified LIVE / HFMarketsKE-Live2 source path, catalogue run metadata, immutable object and source epoch. The contract/parser must express this explicitly without weakening tick, poll or event row-identity checks.
+
+Use logical CSV ordinal plus source epoch/object/hash as occurrence identity, not poll_sequence. Add a dedicated typed quote table and quality ledger, strict Decimal fields, exact missing-sentinel handling (unavailable tick fields become NULL, never zero prices), preserved future-tick observations as DEGRADED, and raw naive clock strings. Reuse the existing bounded auxiliary writer, source-admission transaction and exact namespace dispatcher; retain the 4,096-row cap, sequential Appenders, prefix/hash/CRC checks and rollback semantics.
+
+**Clock samples are deliberately deferred.** Their ten-column rows have no symbol or run_id. The current catalogue run record does not prove the collector's `configured_symbols`. First validate ordered manifest history and prove the exact run is configured for XAUUSD only; then admit clock samples. Do not infer scope from filenames or directory names.
+
+This is design-only until the quote adapter code and tests land. Synthetic test acceptance will not establish LIVE ingestion, production-worker operation, normalized production data, a descriptive LIVE report or an SLO. See PRD §17.56 and architecture §16.8.54.
