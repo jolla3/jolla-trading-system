@@ -800,3 +800,11 @@ Bounded ingestion means one object stream, one row conversion at a time, no whol
 The code review also identified redundant preflight I/O: catalogue_snapshot._verify_object() hashes and parses in separate gzip passes before the transactional writer's independent verification pass. Future shared scanning may combine preflight hash and parse while preserving the separate transaction-time TOCTOU/integrity recheck.
 
 Full family contracts, failure matrix, challenge and implementation order are in PRD.md §17.50 and architecture.md §16.8.48. The volatility/bar-integrity allocation changes in §49 remain pending pinned-host parity tests; no performance win is accepted yet.
+
+## 51. Analysis formula audit: preserve v1; add complementary measures deliberately (2026-11-19)
+
+The seven v1 metrics remain unchanged. Tick rate is accepted tick events per verified covered second; spread is ask-minus-bid on valid quote updates with nearest-rank quantiles; quote gaps are inter-arrival times inside verified intervals; sessions use supplied windows and covered time; bar integrity compares completed observations to independently generated expected slots; clock v1 reports raw naive offsets and an endpoint drift estimate.
+
+Realized volatility v1 is (r_i=ln(P_i/P_{i-1})), (RV=sum r_i^2), (sigma=sqrt{RV}). It is unannualized event-time volatility on eligible updates (midquote by default), not a fixed-horizon or annualized estimate. Preserve formula ID `realized-log-volatility-v1`. High-frequency quote noise means this estimate should be compared with a separately versioned fixed-grid midquote RV and, if warranted by data quality, a realized-kernel benchmark. Candidate grid sensitivity: 1 s, 5 s, 15 s and 60 s; stale-quote age must be an explicit parameter and gaps must break the return chain. See PRD.md §17.51.
+
+Clock v1's endpoint drift is only a descriptive estimate; a robust slope such as Theil-Sen is a future candidate, not a silent replacement. No formula or formula-version change is approved until an admitted HFM LIVE sample supports it. Literature: Andersen et al. (2001), DOI 10.1016/S0304-405X(01)00055-1; Barndorff-Nielsen et al. (2008), DOI 10.3982/ECTA6495.
