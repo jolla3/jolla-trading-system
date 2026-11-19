@@ -3523,7 +3523,7 @@ Test the exact catalogue object-ID formula and canonical archive path; null run 
 
 The existing publisher and archive-reconciliation tests remain mandatory regression coverage. This design changes neither `JollaXauusdSnapshotExporter.mq5` nor `JollaGoldReadOnlyCollector.mq5`; it does not read or mutate MT5 Common Files, the published LIVE directory, the raw archive or a production database.
 
-## 17.70 JSON snapshot lineage adapter: implementation staged, pinned-host validation pending (2026-11-19)
+## 17.70 JSON snapshot lineage adapter: implementation and pinned-host acceptance (2026-11-19 / 2026-11-20)
 
 The separate JSON adapter is implemented in `research/tools/xauusd_market_data/json_snapshot_storage.py`; it is not registered in `source_family_dispatch.py` and does not create a CSV source epoch or ordinal.
 
@@ -3540,7 +3540,7 @@ The new `tests/test_json_snapshot_storage.py` contains **25 focused synthetic te
 **Status: pinned-host synthetic acceptance PASS; see §17.72 for exact test counts and limits.** The tests were operator-run on the pinned host, not in the remote repository editor. No snapshot rows were normalized; no LIVE archive/catalogue, published directory, Common Files, MT5 terminal, exporter/collector source or production DuckDB was touched. This is synthetic adapter implementation only, not a production ingestion worker, LIVE descriptive report, restore/rebuild acceptance or SLO. See design/challenge §17.69.
 
 
-## 17.71 JSON snapshot occurrence serializer boundary fix: pinned-host validation pending (2026-11-20)
+## 17.71 JSON snapshot occurrence serializer boundary fix: pinned-host acceptance recorded (2026-11-20)
 
 The operator's first pinned-host run at base code head `4aec963d18bef0452e6416ca44d564b7d41d9a84` reached the focused module but exposed one error: **23/24 passed, one errored** in `test_forming_bar_is_singleton_pointer_without_array_index`. The complete research suite did not run because the focused command failed under `set -e`.
 
