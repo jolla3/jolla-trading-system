@@ -747,7 +747,7 @@ After fast-forwarding to verified remote HEAD `ca770ef156f918937060119962dce6d45
 
 The visible malformed-UTF-8 `ERROR run=...` line is expected output from the negative-path ingestion test. It asserts that invalid manifest bytes produce a nonzero dry-run result and no archive; unittest reports the overall suite as OK.
 
-This accepts the research unit tests and SQLite fixture lifecycle at this tested scope. It does not accept million-record performance, source adapters/row lineage, production DuckDB or worker integration, a LIVE report or any SLO. The 10k/100k synthetic profile is recorded in §45; inspect current available memory before selected 1m profiles. The active HFM LIVE collector remains outside the test scope.
+This accepts the research unit tests and SQLite fixture lifecycle at this tested scope. It does not accept production source-ingestion scale, source adapters/row lineage, production DuckDB or worker integration, a LIVE report or any SLO. The 10k/100k synthetic profile is recorded in §45; all seven pure functions have since completed sequential three-repeat 1m synthetic profiles (§48). The active HFM LIVE collector remains outside the test scope.
 
 
 ## 47. First 1m synthetic profile: bar integrity (2026-11-19)
@@ -755,3 +755,10 @@ This accepts the research unit tests and SQLite fixture lifecycle at this tested
 Bar integrity completed three fresh-process runs at one million expected M1 slots. Each run processed 998,002 synthetic bar DTO rows; the fixture deliberately mixes missing expected slots with duplicate/conflicting/invalid bars, so the 1,998 row-count difference is not itself the number of missing bars. Median runtime was **3.496088 s**, maximum process peak RSS **1,320,540 KiB (~1.26 GiB)**, and maximum peak increment **372,968 KiB (~364 MiB)**. All three result digests matched: `faa86fc78bc635353aa064e66659077f5a2331b47b326be6d6c568f3a4f1c0d9`.
 
 The operator's pre-run memory check showed 7.6 GiB available and 1 MiB swap used; all three sequential child processes completed. Proceed with the other six functions at 1m sequentially, after another available-memory check. Do not parallelize. This accepts only the bar-integrity synthetic case, not all-seven 1m scale, HFM data ingestion, production integration or an SLO.
+
+
+## 48. Seven-function 1m synthetic profile completed (2026-11-19)
+
+All seven in-memory analysis functions completed three fresh-process 1m profiles (21/21 worker runs) with stable per-function result digests. Median runtimes were 0.905 s tick frequency, 1.901 s spread, 2.484 s quote gaps, 11.675 s volatility, 2.099 s sessions, 3.496 s bar integrity and 6.965 s clock consistency. Highest process peak was 1,320,540 KiB for bar integrity; highest analysis increment was 375,204 KiB for volatility. Peak RSS includes prepared inputs. Bar integrity used 998,002 DTO rows against 1m expected slots because its synthetic fixture injects missing, duplicate, conflicting and invalid cases.
+
+This accepts the existing pure API's reproducible synthetic 1m profile only. It does not measure source parsing/archive/database ingestion or production streaming. Exact source-row lineage, bounded adapters, production integration, accepted HFM LIVE reporting and SLOs remain open. The 1m workloads ran sequentially; do not infer that concurrent execution is safe.
