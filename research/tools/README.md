@@ -434,7 +434,19 @@ The initial pure calculation library is now committed at `research/tools/xauusd_
 
 Each result records formula version, source-set SHA-256, collector run ID, time basis, input/eligible/excluded counts and separate degraded/rejected counts. Calls reject mixed collector runs. Tick/quote calculations use explicit verified time intervals and do not bridge unverified gaps. Clock calculations retain naive source clocks and do not assign UTC. Session windows and expected bar slots must be supplied by a caller with verified schedule/time semantics. Synthetic results are software-test output, never market observations. LIVE reporting remains restricted to admitted HFM LIVE XAUUSD observations that satisfy each metric's quality and coverage contract.
 
-The current v1 calculation API materializes each call's observations to validate source ordering and compute exact sample distributions. Million-record memory/throughput acceptance is therefore still open; do not claim the implementation is already production-scalable. The next step is run focused and full tests on the pinned host, then measure/profile memory and runtime before optimizing or integrating it.
+The current v1 calculation API materializes each call's observations to validate source ordering and compute exact sample distributions. Million-record memory/throughput acceptance is therefore still open; do not claim the implementation is already production-scalable. Result metadata currently carries the source-set fingerprint and run ID but does not yet emit the complete contributing source-object/logical-record occurrence references. The future normalized adapter/report layer must bind each result to exact admitted occurrence provenance before it can be treated as reproducible research output.
+
+Run the new focused tests on the pinned interpreter from the repository root:
+
+~~~bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+"$PY" -B -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_market_analysis.py' -v
+~~~
+
+Then run the complete suite using the full-suite command in the test section below. These commands are instructions only; no result is claimed until the operator executes them. The next step is profile memory/runtime before optimizing or integrating the library.
 
 The raw archive remains immutable. SQLite `index.sqlite3` is the raw-source catalogue. DuckDB `research.duckdb` is the intended normalized analytical store but must not be created until typed source-family contracts, provenance, transactional replay/recovery, multi-run and restore/rebuild gates are accepted. The raw archiver is operator-invoked; it is not a scheduler. Collection, archive freshness and normalized-writer recovery capacity are separate operational concerns.
 
