@@ -458,17 +458,21 @@ def read_verified_snapshot_payload(
     return payload
 
 
-def _assert_finite_standard_numbers(value: Any, path: str = "$") -> None:
-    """Reject numeric tokens that overflow Python float during publisher validation."""
+def _assert_finite_standard_numbers(
+    value: Any, path: str = "$", depth: int = 0
+) -> None:
+    """Reject float overflow and hostile nesting before schema traversal."""
+    if depth > MAX_JSON_DEPTH:
+        raise SnapshotLineageError("snapshot JSON nesting exceeds the 128-level safety limit")
     if isinstance(value, float):
         if not math.isfinite(value):
             raise SnapshotLineageError(f"JSON number is outside finite publisher range at {path}")
     elif isinstance(value, dict):
         for key, child in value.items():
-            _assert_finite_standard_numbers(child, f"{path}/{key}")
+            _assert_finite_standard_numbers(child, f"{path}/{key}", depth + 1)
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            _assert_finite_standard_numbers(child, f"{path}/{index}")
+            _assert_finite_standard_numbers(child, f"{path}/{index}", depth + 1)
 
 
 def _parse_decimal_json(payload: bytes) -> Any:
@@ -672,12 +676,15 @@ def build_snapshot_projection(
     identity = validate_catalogue_row(row)
     payload = read_verified_snapshot_payload(archive_root, identity)
     validate_schema = validate_schema or publisher.load_schema_validator(publisher.DEFAULT_SCHEMA_PATH)
-    standard_packet = publisher._decode_json(payload, f"snapshot {identity.snapshot_id}")
-    _assert_finite_standard_numbers(standard_packet)
-    publisher.validate_published_snapshot_contract(
-        standard_packet, validate_schema, expected_environment="LIVE"
-    )
-    decimal_packet = _parse_decimal_json(payload)
+    try:
+        standard_packet = publisher._decode_json(payload, f"snapshot {identity.snapshot_id}")
+        _assert_finite_standard_numbers(standard_packet)
+        publisher.validate_published_snapshot_contract(
+            standard_packet, validate_schema, expected_environment="LIVE"
+        )
+        decimal_packet = _parse_decimal_json(payload)
+    except RecursionError as exc:
+        raise SnapshotLineageError("snapshot JSON exceeds parser nesting capacity") from exc
     if not isinstance(decimal_packet, dict):
         raise SnapshotLineageError("validated snapshot root must be a JSON object")
     instrument = decimal_packet.get("instrument")
@@ -764,6 +771,13 @@ def write_snapshot_projection(
     accepted only when the existing parent and child set are byte-for-byte equal.
     """
     parent = projection.parent
+    if (
+        not isinstance(parent.snapshot_id, str)
+        or SNAPSHOT_ID_RE.fullmatch(parent.snapshot_id) is None
+        or not isinstance(parent.snapshot_sha256, str)
+        or SHA256_RE.fullmatch(parent.snapshot_sha256) is None
+    ):
+        raise SnapshotLineageError("projection parent snapshot ID/hash is malformed")
     if parent.snapshot_object_id != expected_snapshot_object_id(
         parent.snapshot_id, parent.snapshot_sha256
     ):
@@ -783,11 +797,21 @@ def write_snapshot_projection(
         or parent.symbol != EXPECTED_SYMBOL
         or parent.schema_version != EXPECTED_SCHEMA_VERSION
         or not isinstance(parent.captured_at_server, str)
+        or not parent.captured_at_server
         or not isinstance(parent.decision_scope_kind, str)
+        or not parent.decision_scope_kind
+        or (
+            parent.decision_scope_horizon is not None
+            and not isinstance(parent.decision_scope_horizon, str)
+        )
         or parent.data_quality_status not in {"valid", "degraded", "invalid", "unknown"}
         or not isinstance(parent.catalogue_published_utc, str)
+        or not parent.catalogue_published_utc
         or not isinstance(parent.contract_fingerprint, str)
         or re.fullmatch(r"[0-9A-Fa-f]{64}", parent.contract_fingerprint) is None
+        or not isinstance(parent.child_count, int)
+        or isinstance(parent.child_count, bool)
+        or parent.child_count < 0
     ):
         raise SnapshotLineageError("projection parent metadata differs from exact LIVE snapshot contract")
     if len(projection.children) != parent.child_count:
@@ -803,11 +827,19 @@ def write_snapshot_projection(
             or child.value_kind not in {"OBJECT", "ARRAY", "STRING", "NUMBER", "INTEGER", "BOOLEAN", "NULL"}
         ):
             raise SnapshotLineageError("projection child identity or family differs from parent contract")
+        if not isinstance(child.json_pointer, str) or not child.json_pointer.startswith("/"):
+            raise SnapshotLineageError("child JSON Pointer must be a non-empty RFC 6901 pointer")
         if child.child_family == "forming_bar":
-            if child.collection_pointer is not None or child.array_index is not None:
-                raise SnapshotLineageError("forming-bar singleton must not have an array index")
+            if (
+                child.collection_pointer is not None
+                or child.array_index is not None
+                or re.fullmatch(r"/bars/(?:M1|M5|M15|H1|H4)/forming_bar", child.json_pointer) is None
+                or child.value_kind != "OBJECT"
+            ):
+                raise SnapshotLineageError("forming-bar singleton pointer/index contract is invalid")
         elif (
-            child.collection_pointer is None
+            not isinstance(child.collection_pointer, str)
+            or not child.collection_pointer.startswith("/")
             or not isinstance(child.array_index, int)
             or isinstance(child.array_index, bool)
             or child.array_index < 0
