@@ -3119,3 +3119,45 @@ All commands used `-B -W always::ResourceWarning`. No ResourceWarning was emitte
 **Not accepted:** HFM LIVE quote ingestion, production source scanning/orchestration, a production DuckDB database, live quote coverage, the clock-sample family, other remaining source families, a descriptive LIVE report, or any throughput/freshness SLO. This is operator-run software regression evidence, not CI. The active collector, MT5 terminal, Common Files, raw archive and production research database were not modified.
 
 Clock samples remain blocked until ordered manifest history proves the exact configured symbol set for each source run. The manifest parser/projection and its repeat-key/history rules must be designed and validated before the clock namespace is registered.
+
+
+## 17.58 Ordered collector-manifest adapter: design decision and failure review (2026-11-19)
+
+**Next implementation slice: preserve and validate the v1.06 run-local `manifest.csv` history.** This is the prerequisite for clock-sample admission because clock rows contain neither symbol nor run_id. The active collector's `AppendManifest` writes an exact two-column `field,value` header and appends each occurrence. It is not a conventional mutable key/value document.
+
+### Exact source and occurrence contract
+
+- Namespace: `hfm-mt5-manifest-history-v1`; exact path: the run-local `manifest.csv`; exact ordered header: `field,value`.
+- Neither column is a row-level run ID or symbol. Bind the source to the existing `LIVE|HFMarketsKE-Live2|<run_id>` source key and verify the manifest's single `run_id` value against that path identity.
+- Preserve every logical data-record occurrence using `(source_epoch_id, data_record_ordinal)`, exact source object/hash and source path. Do not collapse rows into a last-write-wins dictionary.
+- Use the existing strict CSV ordinal authority, verified immutable-object and prefix checks, bounded 4,096-row Appenders, one connection and the caller-owned source-admission transaction. The adapter must not commit or move checkpoints.
+- Store exact raw `field,value` entries and an occurrence-quality ledger. Derive a separate run-scope projection only after the full accepted ordered history has been checked; the projection must retain its source epoch so downstream readers can prove it belongs to the currently active manifest epoch.
+
+### v1.06 history semantics
+
+The committed collector writes these startup identity/configuration values once: `collector_name`, `collector_version`, `run_id`, `account_mode`, `broker_company`, `server`, account/terminal observations, `configured_symbols`, polling/bar settings and the initial `run_status=STARTING`. The relevant collector implementation is `AppendManifest`, `OnInit` and `OnDeinit` in `JollaGoldReadOnlyCollector.mq5`.
+
+- Critical identity fields must agree with the source path/catalogue and collector contract: collector name `JollaGoldReadOnlyCollector`, version `1.06`, run ID, account mode `LIVE` and server `HFMarketsKE-Live2`. An absent run ID, a mismatching run ID, or a contradictory account/server identity must never prove scope.
+- Parse `configured_symbols` as a comma-separated list, trim surrounding whitespace, reject empty/duplicate tokens, and prove the exact configured set is only `XAUUSD`. The raw original value remains stored. A multi-symbol or other-symbol configuration is OUT_OF_SCOPE, not a partial XAUUSD proof.
+- `run_status` is an ordered lifecycle, not a singleton: valid prefixes are `STARTING`, `STARTING → RUNNING`, and `STARTING → RUNNING → STOPPED`; initialization failures may end as `STARTING → FAILED_NO_SYMBOLS` or `STARTING → FAILED_TIMER`. Invalid order, unknown status or repeated transition is contradictory history. Clock scope requires that `RUNNING` was observed; a `STARTING`-only snapshot remains pending.
+- Tick-stream transitions use unique keys `tick_stream_state_<SafeName(symbol)>_<positive transition>`; preserve every row, validate the transition numbering and known v1.06 status labels, and never treat the value as a market tick. Final status and cursor-stalled fields are paired per symbol and are only expected after a stopped run.
+- Start/stop clock strings are raw naive collector strings. Preserve them exactly; do not convert to UTC. Account/terminal trade-allowed fields are observations only and grant no trade authority.
+- Preserve unknown future manifest keys as DEGRADED raw occurrences. Never use unknown fields to establish run identity or symbol scope. A duplicate/contradictory critical field makes the projection unverified; it must not be resolved by choosing the last row.
+
+The run-scope projection needs explicit states such as PENDING (required fields or RUNNING lifecycle not yet observed), VERIFIED_XAUUSD (all identity/configuration checks pass and RUNNING is present), OUT_OF_SCOPE (configured symbols are not exactly XAUUSD), and CONTRADICTORY (identity or lifecycle history conflicts). Raw manifest occurrences remain auditable independently of this derived status.
+
+### Cross-family gate for future clock samples
+
+A clock writer must prove that the same run has an accepted manifest projection for exact XAUUSD scope and that the projection's `source_epoch_id` is still the `active_source_epoch_id` for the manifest path with `source_path_control.state='ACTIVE'`. If the manifest path is quarantined, the gate fails closed even if an older projection row remains. A new reconciled epoch must rebuild the projection from its newly verified complete history. Do not infer scope from the directory, current operator inputs or another CSV.
+
+### Plan challenge
+
+- **What breaks:** last-write-wins flattening; accepting a duplicate `configured_symbols`; trusting the path without checking the manifest's run_id; accepting a DEMO or other-server manifest; admitting clocks before `RUNNING`; treating `TimeTradeServer` or other naive fields as UTC; losing repeated tick-state transitions; allowing a quarantined manifest's stale projection to authorize clocks.
+- **What is overkill:** a generic event-sourcing framework, a registry/plugin layer, a second checkpoint manager, an event bus, multiple DuckDB writers or a new archive service. The existing source epoch, admission transaction and bounded auxiliary writer remain the owners.
+- **What was missed:** manifest rows are append-only state transitions; the run-level XAUUSD proof must be persisted separately from raw entries and linked to the currently active manifest source epoch. A family-level path check alone cannot authorize another path's symbol-less records.
+
+### Required synthetic gates before implementation acceptance
+
+Test exact MQL5 header parity; path-bound run ID; critical identity mismatch; configured-symbol parsing (XAUUSD, whitespace, empty, duplicate and multi-symbol cases); valid and invalid run-status prefixes; repeated and out-of-order tick-stream transition keys; final-field pairing; unknown-key preservation as DEGRADED; partial manifest snapshots; baseline/no-op/append ordinal preservation; source prefix/hash/CRC failure rollback; and the clock-scope helper's refusal when the manifest epoch is absent, stale or quarantined. Tests remain synthetic-only. No collector, Common Files, raw archive or production database access is part of this slice.
+
+Do not register `clock_samples.csv` until these contracts and cross-family scope gate pass on the pinned host. No production worker, `research.duckdb`, HFM LIVE ingestion/report or SLO is authorized by this design.
