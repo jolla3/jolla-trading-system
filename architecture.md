@@ -3367,3 +3367,12 @@ Do not add `clock_samples.csv` to `SOURCE_CONTRACTS`, the dispatcher or normaliz
 - **Still missing after quote acceptance:** clock samples (blocked on manifest), completed/forming bars, sessions, symbol specifications, ordered manifest projection, JSON snapshot lineage, the serialized production worker, LIVE ingestion/coverage and separate production-store/report/SLO gates.
 
 The only authorized real-data scope remains HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD. Synthetic tests do not create market evidence. This implementation does not touch the live collector, terminal, Common Files, raw archive or production research database.
+
+
+### 16.8.55 Quote adapter implementation staging (2026-11-19)
+
+The quote-snapshot contract, optional row-level run-id contract seam, conditional catalogue parser enforcement, dedicated typed storage, bounded auxiliary-writer wrapper, exact dispatcher route and focused tests are committed at `8015aed75ebe8f76bf63361fbda4beac8cbf06a4`.
+
+The fact projection has exactly the 20 ordered CSV fields. It does not duplicate a run_id absent from the source row; its `source_epoch_id` foreign key resolves to `source_path_epochs`, which retains the complete validated namespace/run/path identity. The generic writer's one-value-per-source-column invariant remains intact.
+
+**Validation status: pending pinned-host execution.** The previously reported 405/405 suite predates this code and is not quote-adapter evidence. Run the new focused module, dispatcher tests and the entire warning-visible research suite on the pinned host. No production or HFM LIVE ingestion is claimed. Clock samples remain unregistered until manifest history proves exact XAUUSD-only scope.

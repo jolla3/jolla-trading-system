@@ -3093,3 +3093,10 @@ Therefore do not register or ingest `clock_samples.csv` in this slice. First imp
 ### Explicit non-acceptance
 
 This design does not authorize edits to the active MT5 collector, a running terminal, Common Files, the raw archive or production research database. Synthetic adapter tests are software evidence only. No production ingestion worker, LIVE ingestion, normalized production store, descriptive LIVE report, throughput/freshness SLO, strategy research or broker execution is accepted by this slice.
+
+
+### Quote adapter implementation staging (2026-11-19)
+
+The v1.06 quote contract, path-bound run-id handling, catalogue preflight support, typed fact/quality schema, bounded writer wrapper, exact namespace route and focused regression tests are committed at `8015aed75ebe8f76bf63361fbda4beac8cbf06a4`. The fact table remains an exact 20-column projection of the CSV; run identity is retained by its source-epoch foreign key to the complete source-path key, not by inventing a 21st CSV-derived value.
+
+**Operator acceptance is pending.** The existing 405/405 result predates this quote adapter and must not be reused as evidence for it. Run the quote-focused, dispatcher-focused and complete warning-visible suites on the pinned Ubuntu research host. Until that happens, this is committed implementation awaiting test evidence, not accepted software behavior. It remains synthetic test work and does not establish ingestion of HFM LIVE quote snapshots.

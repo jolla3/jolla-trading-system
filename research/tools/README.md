@@ -685,3 +685,29 @@ Occurrence identity remains source-path epoch plus logical CSV data-record ordin
 Clock samples are not part of this next slice. Their rows contain neither symbol nor run_id, so they cannot safely inherit XAUUSD scope until ordered manifest history verifies the run's exact `configured_symbols`. Implement/validate that manifest dependency before registering the clock family.
 
 After implementation, run the focused quote-adapter tests, dispatcher tests and the complete warning-visible research suite from the pinned venv. Passing synthetic tests only accepts software behavior; it does not prove live ingestion or authorize a production database/worker/report/SLO.
+
+
+### Quote-snapshot implementation staged; pinned-host validation pending
+
+Implementation commit: `8015aed75ebe8f76bf63361fbda4beac8cbf06a4`.
+
+The quote source contract, path-bound run-id support, typed fact/quality tables, bounded writer wrapper, dispatcher route and regression module are now present. The normalized quote row has exactly the source's 20 fields; the verified source epoch carries the full run/path identity. The earlier 405-test result is from before this implementation and does not validate it.
+
+After pulling the branch, run:
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_quote_snapshot_adapter.py' -v &&
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_source_family_dispatch.py' -v &&
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s research/tools/xauusd_market_data/tests \
+  -p 'test_*.py' -q
+```
+
+Do not treat these gates as passed until their terminal output is reviewed. No collector, terminal, Common Files, raw archive or production research database is modified by this code.

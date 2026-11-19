@@ -860,3 +860,8 @@ Use logical CSV ordinal plus source epoch/object/hash as occurrence identity, no
 **Clock samples are deliberately deferred.** Their ten-column rows have no symbol or run_id. The current catalogue run record does not prove the collector's `configured_symbols`. First validate ordered manifest history and prove the exact run is configured for XAUUSD only; then admit clock samples. Do not infer scope from filenames or directory names.
 
 This is design-only until the quote adapter code and tests land. Synthetic test acceptance will not establish LIVE ingestion, production-worker operation, normalized production data, a descriptive LIVE report or an SLO. See PRD §17.56 and architecture §16.8.54.
+
+
+### Quote adapter implementation status
+
+The v1.06 quote adapter and focused tests are committed at `8015aed75ebe8f76bf63361fbda4beac8cbf06a4`. The fact table maps exactly the 20 source columns; run identity resolves through the source-epoch foreign key to the verified source path, not a fabricated CSV field. The earlier 405/405 result predates this implementation. Quote-focused, dispatcher and full warning-visible host tests are **pending**. This is not LIVE-ingestion acceptance.
