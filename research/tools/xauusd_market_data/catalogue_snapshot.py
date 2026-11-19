@@ -756,9 +756,13 @@ def _parse_tick_csv(
                         if contract.symbol_field is not None
                         else None
                     )
-                    present_run_id = row.get(contract.run_id_field)
+                    present_run_id = (
+                        row.get(contract.run_id_field)
+                        if contract.run_id_field is not None
+                        else None
+                    )
                     missing_identity = (
-                        present_run_id is None
+                        (contract.run_id_field is not None and present_run_id is None)
                         or (
                             contract.symbol_field is not None
                             and present_symbol is None
@@ -791,7 +795,10 @@ def _parse_tick_csv(
                             )
                         break
 
-                    if row.get(contract.run_id_field) != source_run_id:
+                    if (
+                        contract.run_id_field is not None
+                        and row.get(contract.run_id_field) != source_run_id
+                    ):
                         raise CatalogueIntegrityError(
                             "CSV_RUN_ID_MISMATCH",
                             f"CSV record {row_number} run_id does not match catalogue source run",

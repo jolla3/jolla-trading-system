@@ -21,6 +21,7 @@ EXPECTED_SYMBOL = "XAUUSD"
 TICK_SOURCE_NAMESPACE = "hfm-mt5-ticks-v1"
 POLL_METRICS_SOURCE_NAMESPACE = "hfm-mt5-poll-metrics-v1"
 COLLECTOR_EVENTS_SOURCE_NAMESPACE = "hfm-mt5-collector-events-v1"
+QUOTE_SNAPSHOT_SOURCE_NAMESPACE = "hfm-mt5-quote-snapshots-v1"
 
 TICK_REQUIRED_HEADERS = frozenset({
     "symbol",
@@ -62,6 +63,29 @@ POLL_METRICS_V1_HEADERS = (
     "outcome",
 )
 
+QUOTE_SNAPSHOT_V1_HEADERS = (
+    "poll_sequence",
+    "symbol",
+    "capture_server_time_calculated",
+    "last_quote_server_time",
+    "capture_gmt_time",
+    "capture_local_time",
+    "calculated_server_minus_gmt_seconds",
+    "last_quote_lag_ms",
+    "clock_quality",
+    "tick_time_server",
+    "tick_time_msc_server",
+    "quote_age_calculated_ms",
+    "bid",
+    "ask",
+    "spread_price",
+    "last",
+    "volume",
+    "volume_real",
+    "tick_flags",
+    "status",
+)
+
 COLLECTOR_EVENTS_V1_HEADERS = (
     "capture_server_time_calculated",
     "last_quote_server_time",
@@ -91,7 +115,7 @@ class CsvSourceContract:
     relative_path_pattern: str
     ordered_headers: tuple[str, ...] | None
     required_headers: frozenset[str]
-    run_id_field: str
+    run_id_field: str | None
     symbol_field: str | None = None
     required_symbol: str | None = None
 
@@ -116,6 +140,17 @@ POLL_METRICS_SOURCE_CONTRACT = CsvSourceContract(
     required_symbol=EXPECTED_SYMBOL,
 )
 
+QUOTE_SNAPSHOT_SOURCE_CONTRACT = CsvSourceContract(
+    source_namespace=QUOTE_SNAPSHOT_SOURCE_NAMESPACE,
+    relative_path_pattern=r"(?:.*/)?quote_snapshots\\.csv",
+    ordered_headers=QUOTE_SNAPSHOT_V1_HEADERS,
+    required_headers=frozenset(QUOTE_SNAPSHOT_V1_HEADERS),
+    # Run identity is bound by SourcePathKey and the verified catalogue row.
+    run_id_field=None,
+    symbol_field="symbol",
+    required_symbol=EXPECTED_SYMBOL,
+)
+
 COLLECTOR_EVENTS_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
     relative_path_pattern=r"(?:.*/)?events\.csv",
@@ -133,6 +168,7 @@ SOURCE_CONTRACTS = {
         TICK_SOURCE_CONTRACT,
         POLL_METRICS_SOURCE_CONTRACT,
         COLLECTOR_EVENTS_SOURCE_CONTRACT,
+        QUOTE_SNAPSHOT_SOURCE_CONTRACT,
     )
 }
 

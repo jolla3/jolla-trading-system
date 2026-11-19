@@ -1,7 +1,7 @@
 """Bounded writer for the explicitly supported poll-metrics and event CSV families.
 
-This is not a plugin framework. Callers must pass one of the two named
-collector contracts and their dedicated quality/fact tables.
+This is not a plugin framework. Callers must pass one of the explicitly
+allow-listed collector contracts and their dedicated quality/fact tables.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from collector_csv_common import (
 from collector_csv_contracts import (
     COLLECTOR_EVENTS_SOURCE_CONTRACT,
     POLL_METRICS_SOURCE_CONTRACT,
+    QUOTE_SNAPSHOT_SOURCE_CONTRACT,
     CsvSourceContract,
     validate_source_key,
 )
@@ -39,6 +40,7 @@ HASH_BLOCK_SIZE = 1024 * 1024
 _ALLOWED_CONTRACTS = {
     POLL_METRICS_SOURCE_CONTRACT.source_namespace: POLL_METRICS_SOURCE_CONTRACT,
     COLLECTOR_EVENTS_SOURCE_CONTRACT.source_namespace: COLLECTOR_EVENTS_SOURCE_CONTRACT,
+    QUOTE_SNAPSHOT_SOURCE_CONTRACT.source_namespace: QUOTE_SNAPSHOT_SOURCE_CONTRACT,
 }
 
 
@@ -105,7 +107,7 @@ def _validate_context(
     expected_contract = _ALLOWED_CONTRACTS.get(contract.source_namespace)
     if expected_contract != contract:
         raise CollectorCsvWriteError(
-            "auxiliary writer accepts only the explicit poll-metrics and collector-events contracts"
+            "CSV source writer accepts only the explicit poll-metrics, collector-events and quote-snapshot contracts"
         )
     try:
         expected_run_id, verified_contract = validate_source_key(context.key)

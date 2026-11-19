@@ -18,6 +18,10 @@ from collector_events_storage import (
     initialize_collector_events_schema,
     write_collector_events_archive_facts,
 )
+from quote_snapshots_storage import (
+    initialize_quote_snapshots_schema,
+    write_quote_snapshots_archive_facts,
+)
 from source_admission import (
     FactWriteContext,
     FactWriteResult,
@@ -40,6 +44,7 @@ _FACT_WRITERS: dict[str, FactWriter] = {
     TICK_SOURCE_NAMESPACE: write_tick_archive_facts,
     POLL_METRICS_SOURCE_NAMESPACE: write_tick_poll_metrics_archive_facts,
     COLLECTOR_EVENTS_SOURCE_NAMESPACE: write_collector_events_archive_facts,
+    QUOTE_SNAPSHOT_SOURCE_NAMESPACE: write_quote_snapshots_archive_facts,
 }
 
 if frozenset(_FACT_WRITERS) != frozenset(SOURCE_CONTRACTS):
@@ -72,7 +77,7 @@ def write_source_family_facts(
 
 
 def initialize_source_family_storage(db: duckdb.DuckDBPyConnection) -> None:
-    """Idempotently initialize admission state before its three fact families.
+    """Idempotently initialize admission state before its four fact families.
 
     Call once during database setup, outside an ingestion transaction. This
     function uses the caller's connection and never opens, commits or closes it.
@@ -81,3 +86,4 @@ def initialize_source_family_storage(db: duckdb.DuckDBPyConnection) -> None:
     initialize_tick_fact_schema(db)
     initialize_tick_poll_metrics_schema(db)
     initialize_collector_events_schema(db)
+    initialize_quote_snapshots_schema(db)

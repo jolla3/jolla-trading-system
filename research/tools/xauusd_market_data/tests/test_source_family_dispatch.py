@@ -22,12 +22,18 @@ from collector_csv_contracts import (
     COLLECTOR_EVENTS_V1_HEADERS,
     POLL_METRICS_SOURCE_NAMESPACE,
     POLL_METRICS_V1_HEADERS,
+    QUOTE_SNAPSHOT_SOURCE_NAMESPACE,
     TICK_SOURCE_NAMESPACE,
 )
 from collector_events_storage import (
     EVENT_FACT_TABLE,
     EVENT_QUALITY_TABLE,
     write_collector_events_archive_facts,
+)
+from quote_snapshots_storage import (
+    QUOTE_FACT_TABLE,
+    QUOTE_QUALITY_TABLE,
+    write_quote_snapshots_archive_facts,
 )
 from source_admission import (
     AdmissionAction,
@@ -337,6 +343,10 @@ class SourceFamilyDispatchTests(unittest.TestCase):
             resolve_source_fact_writer(COLLECTOR_EVENTS_SOURCE_NAMESPACE),
             write_collector_events_archive_facts,
         )
+        self.assertIs(
+            resolve_source_fact_writer(QUOTE_SNAPSHOT_SOURCE_NAMESPACE),
+            write_quote_snapshots_archive_facts,
+        )
 
     def test_unknown_namespace_fails_closed_without_tick_fallback(self) -> None:
         with self.assertRaises(UnsupportedSourceFamilyError):
@@ -359,6 +369,8 @@ class SourceFamilyDispatchTests(unittest.TestCase):
                 POLL_FACT_TABLE,
                 EVENT_QUALITY_TABLE,
                 EVENT_FACT_TABLE,
+                QUOTE_QUALITY_TABLE,
+                QUOTE_FACT_TABLE,
             }.issubset(tables)
         )
 
