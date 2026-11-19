@@ -1,0 +1,590 @@
+from __future__ import annotations
+
+import csv
+import gzip
+import hashlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL_DIR = Path(__file__).resolve().parents[1]
+if str(TOOL_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOL_DIR))
+
+import duckdb
+
+from archive_catalogue import header_fingerprint, source_object_id
+from collector_csv_common import CollectorRowStructuralError
+from collector_csv_contracts import (
+    COLLECTOR_EVENTS_SOURCE_CONTRACT,
+    COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+    COLLECTOR_EVENTS_V1_HEADERS,
+    POLL_METRICS_SOURCE_CONTRACT,
+    POLL_METRICS_SOURCE_NAMESPACE,
+    POLL_METRICS_V1_HEADERS,
+    SourceContractError,
+    validate_source_key,
+)
+from collector_events_storage import (
+    EVENT_FACT_TABLE,
+    EVENT_QUALITY_TABLE,
+    convert_collector_event_row,
+    initialize_collector_events_schema,
+    write_collector_events_archive_facts,
+)
+from source_admission import (
+    FactWriteContext,
+    SourcePathKey,
+    VerifiedTickSource,
+    initialize_state,
+)
+from tick_poll_metrics_storage import (
+    POLL_FACT_TABLE,
+    POLL_QUALITY_TABLE,
+    convert_tick_poll_metric_row,
+    initialize_tick_poll_metrics_schema,
+    write_tick_poll_metrics_archive_facts,
+)
+
+RUN_ID = "LIVE|HFMarketsKE-Live2|run-aux-test"
+SOURCE_RUN_ID = "run-aux-test"
+STAMP = "2026.11.17 10:00:00"
+
+
+def poll_row(**overrides: object) -> dict[str, str]:
+    values = {
+        "run_id": SOURCE_RUN_ID,
+        "poll_sequence": "1",
+        "symbol": "XAUUSD",
+        "batch_sequence": "0",
+        "requested_from_msc": "1794909600000",
+        "requested_count": "20000",
+        "cursor_initialized_before": "false",
+        "cursor_msc_before": "0",
+        "cursor_occurrences_before": "0",
+        "call_started_server_time_calculated": STAMP,
+        "call_finished_server_time_calculated": STAMP,
+        "call_started_gmt_time": STAMP,
+        "call_finished_gmt_time": STAMP,
+        "started_monotonic_us": "100",
+        "finished_monotonic_us": "110",
+        "duration_us": "10",
+        "returned_count": "0",
+        "copy_error": "0",
+        "api_status": "EMPTY",
+        "boundary_status": "NOT_APPLICABLE",
+        "batch_capped": "false",
+        "cursor_msc_after": "0",
+        "cursor_occurrences_after": "0",
+        "rows_persisted": "0",
+        "outcome": "NO_NEW_TICKS",
+    }
+    values.update({key: str(value) for key, value in overrides.items()})
+    return values
+
+
+def event_row(**overrides: object) -> dict[str, str]:
+    values = {
+        "capture_server_time_calculated": STAMP,
+        "last_quote_server_time": STAMP,
+        "capture_gmt_time": STAMP,
+        "capture_local_time": STAMP,
+        "calculated_server_minus_gmt_seconds": "10800",
+        "last_quote_lag_ms": "10",
+        "clock_quality": "fresh_quote_crosscheck",
+        "poll_sequence": "0",
+        "code": "COLLECTOR_STARTED",
+        "symbol": "",
+        "detail": "",
+        "run_id": SOURCE_RUN_ID,
+        "batch_sequence": "0",
+        "interval_start_msc": "0",
+        "interval_end_msc": "0",
+    }
+    values.update({key: str(value) for key, value in overrides.items()})
+    return values
+
+
+def csv_bytes(headers: tuple[str, ...], rows: list[dict[str, str]]) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow([row[name] for name in headers])
+    return buffer.getvalue().encode("utf-8")
+
+
+def csv_row_bytes(headers: tuple[str, ...], row: dict[str, str]) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow([row[name] for name in headers])
+    return buffer.getvalue().encode("utf-8")
+
+
+class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="xauusd-aux-csv-")
+        self.root = Path(self.temp.name)
+        self.archive_root = self.root / "archive"
+        self.archive_root.mkdir()
+        self.db = duckdb.connect(str(self.root / "aux-test.duckdb"))
+        initialize_state(self.db)
+        initialize_tick_poll_metrics_schema(self.db)
+        initialize_collector_events_schema(self.db)
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self.temp.cleanup()
+
+    def add_epoch(self, namespace: str, relative_path: str, epoch_id: str) -> None:
+        self.db.execute(
+            """
+            INSERT INTO source_path_epochs (
+                source_epoch_id, source_namespace, run_id, source_relative_path,
+                state, opening_decision_id, opened_at
+            )
+            VALUES (?, ?, ?, ?, 'ACTIVE', ?, current_timestamp)
+            """,
+            (epoch_id, namespace, RUN_ID, relative_path, f"open-{epoch_id}"),
+        )
+
+    def make_source(
+        self,
+        *,
+        namespace: str,
+        relative_path: str,
+        raw: bytes,
+        complete_records: int,
+        observed_records: int | None = None,
+        ends_with_line_terminator: bool | None = None,
+    ) -> VerifiedTickSource:
+        digest = hashlib.sha256(raw).hexdigest()
+        object_id = source_object_id(RUN_ID, relative_path, digest)
+        archive_relative = f"objects/{object_id}.csv.gz"
+        archive_path = self.archive_root / archive_relative
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        archive_path.write_bytes(gzip.compress(raw, mtime=0))
+        headers = (
+            POLL_METRICS_V1_HEADERS
+            if namespace == POLL_METRICS_SOURCE_NAMESPACE
+            else COLLECTOR_EVENTS_V1_HEADERS
+        )
+        if observed_records is None:
+            observed_records = complete_records
+        if ends_with_line_terminator is None:
+            ends_with_line_terminator = raw.endswith((b"\n", b"\r"))
+        return VerifiedTickSource(
+            archive_root=str(self.archive_root.resolve()),
+            archive_relative_path=archive_relative,
+            source_object_id=object_id,
+            sha256=digest,
+            original_size=len(raw),
+            complete_record_count=complete_records,
+            observed_record_count=observed_records,
+            header_fingerprint=header_fingerprint(headers),
+            ends_with_line_terminator=ends_with_line_terminator,
+        )
+
+    def context(
+        self,
+        *,
+        namespace: str,
+        relative_path: str,
+        epoch_id: str,
+        source: VerifiedTickSource,
+        previous_records: int,
+        previous_size: int,
+        previous_hash: str | None,
+        expected_start: int,
+        expected_end: int,
+    ) -> FactWriteContext:
+        return FactWriteContext(
+            action="BASELINE" if previous_records == 0 else "APPEND",
+            key=SourcePathKey(namespace, RUN_ID, relative_path),
+            source_epoch_id=epoch_id,
+            verified_source=source,
+            previous_accepted_record_count=previous_records,
+            previous_accepted_original_size=previous_size,
+            previous_accepted_prefix_sha256=previous_hash,
+            expected_ordinal_start=expected_start,
+            expected_ordinal_end=expected_end,
+        )
+
+    def run_in_transaction(self, callback, context):
+        self.db.execute("BEGIN TRANSACTION")
+        try:
+            result = callback(self.db, context)
+            self.db.execute("COMMIT")
+            return result
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def test_explicit_source_contracts_reject_wrong_scope_and_path(self) -> None:
+        run_id, contract = validate_source_key(
+            SourcePathKey(
+                POLL_METRICS_SOURCE_NAMESPACE,
+                RUN_ID,
+                "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/tick_poll_metrics.csv",
+            )
+        )
+        self.assertEqual(run_id, SOURCE_RUN_ID)
+        self.assertEqual(contract, POLL_METRICS_SOURCE_CONTRACT)
+        with self.assertRaises(SourceContractError):
+            validate_source_key(
+                SourcePathKey(
+                    COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+                    "DEMO|HFMarketsKE-Live2|run-aux-test",
+                    "events.csv",
+                )
+            )
+        with self.assertRaises(SourceContractError):
+            validate_source_key(
+                SourcePathKey(
+                    COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+                    RUN_ID,
+                    "ticks_XAUUSD_20261117_1000.csv",
+                )
+            )
+
+    def test_poll_converter_retains_empty_and_error_poll_outcomes(self) -> None:
+        empty = convert_tick_poll_metric_row(
+            poll_row(),
+            data_record_ordinal=1,
+            expected_run_id=SOURCE_RUN_ID,
+        )
+        self.assertEqual(empty.quality_status, "ACCEPTED")
+        self.assertEqual(empty.fact_values[16], 0)
+        self.assertEqual(empty.fact_values[18], "EMPTY")
+        self.assertEqual(empty.fact_values[24], "NO_NEW_TICKS")
+
+        failed = convert_tick_poll_metric_row(
+            poll_row(
+                poll_sequence="2",
+                started_monotonic_us="120",
+                finished_monotonic_us="128",
+                duration_us="8",
+                returned_count="-1",
+                copy_error="4401",
+                api_status="ERROR",
+                outcome="API_ERROR",
+            ),
+            data_record_ordinal=2,
+            expected_run_id=SOURCE_RUN_ID,
+        )
+        self.assertEqual(failed.quality_status, "DEGRADED")
+        self.assertIn("API_ERROR", failed.issue_codes)
+        self.assertEqual(failed.fact_values[16], -1)
+
+    def test_poll_converter_rejects_contradictory_or_malformed_complete_rows(self) -> None:
+        bad_duration = convert_tick_poll_metric_row(
+            poll_row(duration_us="11"),
+            data_record_ordinal=1,
+            expected_run_id=SOURCE_RUN_ID,
+        )
+        self.assertEqual(bad_duration.quality_status, "REJECTED")
+        self.assertIsNone(bad_duration.fact_values)
+        self.assertIn("DURATION_DIFFERS_FROM_MONOTONIC_INTERVAL", bad_duration.issue_codes)
+
+        mismatch = convert_tick_poll_metric_row(
+            poll_row(api_status="OK"),
+            data_record_ordinal=1,
+            expected_run_id=SOURCE_RUN_ID,
+        )
+        self.assertEqual(mismatch.quality_status, "REJECTED")
+        with self.assertRaises(CollectorRowStructuralError):
+            convert_tick_poll_metric_row(
+                poll_row(run_id="another-run"),
+                data_record_ordinal=1,
+                expected_run_id=SOURCE_RUN_ID,
+            )
+
+    def test_event_converter_preserves_empty_payload_and_new_codes(self) -> None:
+        ordinary = convert_collector_event_row(
+            event_row(),
+            data_record_ordinal=1,
+            expected_run_id=SOURCE_RUN_ID,
+        )
+        self.assertEqual(ordinary.quality_status, "ACCEPTED")
+        self.assertEqual(ordinary.fact_values[8], "COLLECTOR_STARTED")
+        self.assertEqual(ordinary.fact_values[9], "")
+        self.assertEqual(ordinary.fact_values[10], "")
+
+        future = convert_collector_event_row(
+            event_row(
+                code="A_NEW_EVENT_CODE",
+                symbol="XAUUSD_M1",
+                detail="new collector event detail",
+                clock_quality="future_clock_mode",
+                last_quote_lag_ms="7000",
+            ),
+            data_record_ordinal=2,
+            expected_run_id=SOURCE_RUN_ID,
+        )
+        self.assertEqual(future.quality_status, "DEGRADED")
+        self.assertIn("UNKNOWN_CLOCK_QUALITY", future.issue_codes)
+        self.assertEqual(future.fact_values[8], "A_NEW_EVENT_CODE")
+        self.assertEqual(future.fact_values[9], "XAUUSD_M1")
+
+    def test_poll_writer_keeps_distinct_source_rows_and_quality(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/tick_poll_metrics.csv"
+        epoch = "poll-epoch"
+        self.add_epoch(POLL_METRICS_SOURCE_NAMESPACE, relative, epoch)
+        rows = [
+            poll_row(),
+            poll_row(
+                poll_sequence="2",
+                started_monotonic_us="120",
+                finished_monotonic_us="128",
+                duration_us="8",
+                returned_count="-1",
+                copy_error="4401",
+                api_status="ERROR",
+                outcome="API_ERROR",
+            ),
+        ]
+        raw = csv_bytes(POLL_METRICS_V1_HEADERS, rows)
+        source = self.make_source(
+            namespace=POLL_METRICS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=2,
+        )
+        context = self.context(
+            namespace=POLL_METRICS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=2,
+        )
+
+        result = self.run_in_transaction(write_tick_poll_metrics_archive_facts, context)
+
+        self.assertEqual(
+            (result.occurrence_count, result.accepted_count, result.degraded_count, result.rejected_count, result.fact_count),
+            (2, 1, 1, 0, 2),
+        )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT data_record_ordinal, quality_status FROM {POLL_QUALITY_TABLE} ORDER BY 1"
+            ).fetchall(),
+            [(1, "ACCEPTED"), (2, "DEGRADED")],
+        )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT data_record_ordinal, poll_sequence, outcome FROM {POLL_FACT_TABLE} ORDER BY 1"
+            ).fetchall(),
+            [(1, 1, "NO_NEW_TICKS"), (2, 2, "API_ERROR")],
+        )
+
+    def test_event_writer_keeps_identical_domain_rows_as_two_occurrences(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        duplicate = event_row()
+        raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [duplicate, duplicate])
+        source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=2,
+        )
+        context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=2,
+        )
+
+        result = self.run_in_transaction(write_collector_events_archive_facts, context)
+
+        self.assertEqual(result.occurrence_count, 2)
+        self.assertEqual(result.fact_count, 2)
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT data_record_ordinal, code, poll_sequence FROM {EVENT_FACT_TABLE} ORDER BY 1"
+            ).fetchall(),
+            [(1, "COLLECTOR_STARTED", 0), (2, "COLLECTOR_STARTED", 0)],
+        )
+
+    def test_event_writer_appends_only_new_ordinals_after_exact_raw_prefix(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-append-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        first_row = event_row()
+        first_raw = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [first_row])
+        first_source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=first_raw,
+            complete_records=1,
+        )
+        first_context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=first_source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=1,
+        )
+        self.run_in_transaction(write_collector_events_archive_facts, first_context)
+
+        second_row = event_row(code="TIMER_LAG", detail="timer delayed")
+        appended_raw = first_raw + csv_row_bytes(COLLECTOR_EVENTS_V1_HEADERS, second_row)
+        appended_source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=appended_raw,
+            complete_records=2,
+        )
+        appended_context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=appended_source,
+            previous_records=1,
+            previous_size=len(first_raw),
+            previous_hash=hashlib.sha256(first_raw).hexdigest(),
+            expected_start=2,
+            expected_end=2,
+        )
+
+        result = self.run_in_transaction(write_collector_events_archive_facts, appended_context)
+
+        self.assertEqual(result.occurrence_count, 1)
+        self.assertEqual(result.committed_ordinal_start, 2)
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT data_record_ordinal, code FROM {EVENT_FACT_TABLE} ORDER BY 1"
+            ).fetchall(),
+            [(1, "COLLECTOR_STARTED"), (2, "TIMER_LAG")],
+        )
+
+    def test_incomplete_terminal_event_tail_is_deferred_not_promoted(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-tail-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        complete_row = event_row(code="COLLECTOR_STARTED")
+        raw_complete = csv_bytes(COLLECTOR_EVENTS_V1_HEADERS, [complete_row])
+        raw = raw_complete + b"2026.11.17 10:00:01,2026.11.17"
+        source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=1,
+            observed_records=2,
+            ends_with_line_terminator=False,
+        )
+        context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=1,
+        )
+
+        result = self.run_in_transaction(write_collector_events_archive_facts, context)
+
+        self.assertEqual(result.occurrence_count, 1)
+        self.assertEqual(result.complete_record_count, 1)
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE}").fetchone()[0],
+            1,
+        )
+
+    def test_wrong_run_identity_aborts_writer_without_inserting_facts(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/events.csv"
+        epoch = "event-identity-epoch"
+        self.add_epoch(COLLECTOR_EVENTS_SOURCE_NAMESPACE, relative, epoch)
+        raw = csv_bytes(
+            COLLECTOR_EVENTS_V1_HEADERS,
+            [event_row(run_id="other-run")],
+        )
+        source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=1,
+        )
+        context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=1,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "source identity failure"):
+            self.run_in_transaction(write_collector_events_archive_facts, context)
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE}").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE}").fetchone()[0],
+            0,
+        )
+
+    def test_rejected_complete_poll_row_is_kept_only_in_quality_ledger(self) -> None:
+        relative = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-aux-test/tick_poll_metrics.csv"
+        epoch = "poll-rejected-epoch"
+        self.add_epoch(POLL_METRICS_SOURCE_NAMESPACE, relative, epoch)
+        raw = csv_bytes(POLL_METRICS_V1_HEADERS, [poll_row(duration_us="99")])
+        source = self.make_source(
+            namespace=POLL_METRICS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=1,
+        )
+        context = self.context(
+            namespace=POLL_METRICS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=1,
+        )
+
+        result = self.run_in_transaction(write_tick_poll_metrics_archive_facts, context)
+
+        self.assertEqual(result.rejected_count, 1)
+        self.assertEqual(result.fact_count, 0)
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT quality_status FROM {POLL_QUALITY_TABLE}"
+            ).fetchone()[0],
+            "REJECTED",
+        )
+        self.assertEqual(
+            self.db.execute(f"SELECT COUNT(*) FROM {POLL_FACT_TABLE}").fetchone()[0],
+            0,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
