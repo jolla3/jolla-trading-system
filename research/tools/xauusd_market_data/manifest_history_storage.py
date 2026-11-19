@@ -96,7 +96,6 @@ _REQUIRED_SCOPE_FIELDS = {
     "server",
     "configured_symbols",
 }
-_CRITICAL_SINGLETON_FIELDS = _REQUIRED_SCOPE_FIELDS
 _SINGLETON_FIELDS = {
     *_REQUIRED_SCOPE_FIELDS,
     "broker_company",
@@ -477,7 +476,7 @@ def _project_manifest_history(
         "MANIFEST_FACT_QUALITY_COUNT_MISMATCH",
         "REJECTED_MANIFEST_OCCURRENCES",
     }
-    if duplicate_fields.intersection(_CRITICAL_SINGLETON_FIELDS):
+    if duplicate_fields:
         scope_status = "CONTRADICTORY"
     elif issue_codes.intersection(critical_history_issues):
         scope_status = "CONTRADICTORY"
