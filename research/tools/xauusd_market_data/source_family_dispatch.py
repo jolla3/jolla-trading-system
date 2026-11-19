@@ -10,6 +10,8 @@ import duckdb
 
 from collector_csv_contracts import (
     CLOCK_SAMPLE_SOURCE_NAMESPACE,
+    COMPLETED_BAR_SOURCE_NAMESPACE,
+    FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
     COLLECTOR_EVENTS_SOURCE_NAMESPACE,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
     POLL_METRICS_SOURCE_NAMESPACE,
@@ -32,6 +34,14 @@ from manifest_history_storage import (
 from clock_samples_storage import (
     initialize_clock_samples_schema,
     write_clock_samples_archive_facts,
+)
+from completed_bars_storage import (
+    initialize_completed_bars_schema,
+    write_completed_bars_archive_facts,
+)
+from forming_bar_samples_storage import (
+    initialize_forming_bar_samples_schema,
+    write_forming_bar_samples_archive_facts,
 )
 from source_admission import (
     FactWriteContext,
@@ -58,6 +68,8 @@ _FACT_WRITERS: dict[str, FactWriter] = {
     QUOTE_SNAPSHOT_SOURCE_NAMESPACE: write_quote_snapshots_archive_facts,
     MANIFEST_HISTORY_SOURCE_NAMESPACE: write_manifest_history_archive_facts,
     CLOCK_SAMPLE_SOURCE_NAMESPACE: write_clock_samples_archive_facts,
+    COMPLETED_BAR_SOURCE_NAMESPACE: write_completed_bars_archive_facts,
+    FORMING_BAR_SAMPLE_SOURCE_NAMESPACE: write_forming_bar_samples_archive_facts,
 }
 
 if frozenset(_FACT_WRITERS) != frozenset(SOURCE_CONTRACTS):
@@ -90,7 +102,7 @@ def write_source_family_facts(
 
 
 def initialize_source_family_storage(db: duckdb.DuckDBPyConnection) -> None:
-    """Idempotently initialize admission state before its six fact families.
+    """Idempotently initialize admission state before its eight fact families.
 
     Call once during database setup, outside an ingestion transaction. This
     function uses the caller's connection and never opens, commits or closes it.
@@ -102,3 +114,5 @@ def initialize_source_family_storage(db: duckdb.DuckDBPyConnection) -> None:
     initialize_quote_snapshots_schema(db)
     initialize_manifest_history_schema(db)
     initialize_clock_samples_schema(db)
+    initialize_completed_bars_schema(db)
+    initialize_forming_bar_samples_schema(db)
