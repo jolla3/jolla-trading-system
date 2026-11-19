@@ -1,7 +1,7 @@
 """Explicit collector CSV source-family contracts.
 
-The tick contract remains the legacy default. The two auxiliary contracts are
-bound to the exact v1.06 collector header order and run-local filenames.
+The tick contract remains the legacy default. Auxiliary contracts are bound
+to the exact v1.06 collector headers and run-local filenames.
 """
 
 from __future__ import annotations
@@ -226,4 +226,17 @@ def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
         raise SourceContractError(
             f"source path does not match the {contract.source_namespace!r} filename contract"
         )
+    if contract.source_namespace == MANIFEST_HISTORY_SOURCE_NAMESPACE:
+        expected_manifest_path = (
+            "JollaResearch",
+            "HFM",
+            EXPECTED_MODE,
+            EXPECTED_SERVER,
+            source_run_id,
+            "manifest.csv",
+        )
+        if path.parts != expected_manifest_path:
+            raise SourceContractError(
+                "manifest path must be the exact run-local path for the source run ID"
+            )
     return source_run_id, contract
