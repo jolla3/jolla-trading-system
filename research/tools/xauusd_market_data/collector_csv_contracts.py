@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
-from source_admission import SourcePathKey
+if TYPE_CHECKING:
+    from source_admission import SourcePathKey
 
 EXPECTED_MODE = "LIVE"
 EXPECTED_SERVER = "HFMarketsKE-Live2"
