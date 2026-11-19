@@ -2155,16 +2155,26 @@ The operator's pre-run memory checks before the two 1m batches each showed 7.6 G
 **Accepted:** the current in-memory pure-analysis API has reproducible synthetic 1m workload profiles for all seven functions on the pinned host. **Not accepted:** production-scale ingestion, streaming/bounded-memory behavior, parsing/archive/DuckDB throughput, exact source-object/logical-record lineage, a descriptive HFM LIVE report, or throughput/freshness SLOs. This profile does not read or describe actual broker market data.
 
  
-### 11.46 Volatility and bar-integrity allocation review; host validation pending (2026-11-19)
- 
-The 1m profile showed volatility as the slowest analysis call and highest per-function increment (375,204 KiB), while bar integrity had the highest overall process peak (1,320,540 KiB), including its larger prepared input population. Code inspection identified the following avoidable retained state:
- 
-- Volatility kept a list of selected prices per verified interval and then two additional lists containing every squared and absolute log return. The implementation now accumulates the squared sum, absolute sum, maximum and count in the same order/context, eliminating the two return lists. Price grouping and input materialization remain.
-- Bar integrity kept both a set of every completed key and a dictionary of valid-bar lists, and temporarily materialized a list of expected keys to check uniqueness. It now uses a single completed-key state map and maintains duplicate/conflict totals incrementally. It retains only the first valid payload, count and conflict state per key.
- 
-Commits: implementation `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`; regression tests `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`. Tests specifically cover mean/max volatility results, a conflict discovered after earlier identical sightings, and completed keys represented only by degraded or invalid observations. The public result shapes and formula versions are unchanged.
- 
-These are code-inspection-driven allocation reductions, not yet measured wins. On the pinned host, run the focused analysis module and complete research suite, then repeat all seven 1m profiles with three fresh processes per function. Require the original per-function digests to match exactly before accepting results. Capture elapsed time, input RSS, peak RSS and peak increment. Keep the prior §11.45 numbers as the accepted reference until this validation passes. The active collector and actual market data remain untouched.
+### 11.46 Volatility and bar-integrity allocation review: pinned-host PASS (2026-11-19)
+
+The operator ran the focused analysis module (**24/24 passed**), the complete research suite (**382/382 passed in 22.759 seconds**) and all seven 1m profiles with three sequential fresh processes per function. Both test commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The malformed-UTF-8 ERROR line is deliberate output from the negative-path dry-run test.
+
+All seven per-function result digests exactly matched the pre-optimization baseline. New measurements:
+
+| Function | Rows | Median | Max input RSS | Max peak RSS | Max peak increment |
+|---|---:|---:|---:|---:|---:|
+| tick frequency | 1,000,000 | 0.917141 s | 631,096 KiB | 654,452 KiB | 23,368 KiB |
+| spread distribution | 1,000,000 | 1.990663 s | 631,056 KiB | 774,920 KiB | 143,868 KiB |
+| quote gaps | 1,000,000 | 2.609296 s | 631,060 KiB | 790,792 KiB | 159,760 KiB |
+| volatility | 1,000,000 | 11.674689 s | 631,128 KiB | 762,520 KiB | 131,392 KiB |
+| sessions | 1,000,000 | 2.300134 s | 631,108 KiB | 707,436 KiB | 76,336 KiB |
+| bar integrity | 998,002 DTO / 1,000,000 expected slots | 2.804172 s | 947,544 KiB | 1,162,604 KiB | 215,080 KiB |
+| clock consistency | 1,000,000 | 6.330848 s | 394,640 KiB | 631,252 KiB | 236,612 KiB |
+
+The volatility peak increment fell by **65.0%** (375,204 → 131,392 KiB), while its median time was effectively unchanged. Bar-integrity peak increment fell by **42.3%** (372,968 → 215,080 KiB); process peak fell from 1,320,540 to 1,162,604 KiB, and median time improved by **19.8%** (3.496088 → 2.804172 s).
+
+Implementation commit: `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`; regression tests: `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`. These results accept the code changes at the pure in-memory synthetic 1m scope. They do not establish bounded source ingestion, CSV/gzip/DuckDB throughput, production streaming or an SLO. All inputs remain materialized DTOs; workers ran sequentially.
+
 
 ### 11.47 Family-specific bounded source-adapter design review (2026-11-19)
 
