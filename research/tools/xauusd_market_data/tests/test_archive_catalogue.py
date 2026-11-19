@@ -844,14 +844,18 @@ class PublisherArchiveIntegrationTests(unittest.TestCase):
 
     def test_interrupted_publication_before_rename(self) -> None:
         payload = self._make_valid_payload()
-        with self.assertRaises(ac.CatalogueCrash):
-            ac.archive_published_snapshot(
-                ac.connect_catalogue(self.archive / "index.sqlite3"),
-                self.archive,
-                snapshot_id="crash_test",
-                payload=payload,
-                crash_point="before_rename",
-            )
+        db = ac.connect_catalogue(self.archive / "index.sqlite3")
+        try:
+            with self.assertRaises(ac.CatalogueCrash):
+                ac.archive_published_snapshot(
+                    db,
+                    self.archive,
+                    snapshot_id="crash_test",
+                    payload=payload,
+                    crash_point="before_rename",
+                )
+        finally:
+            db.close()
         temps = list(self.archive.rglob("*.tmp"))
         self.assertTrue(temps)
         # No catalogue row should exist for incomplete publish when crash before rename
