@@ -635,6 +635,15 @@ def get_verified_xauusd_manifest_scope(
         LEFT JOIN source_path_checkpoints AS cp
           ON cp.source_epoch_id=c.active_source_epoch_id
         WHERE c.source_namespace=? AND c.run_id=?
+          AND EXISTS (
+              SELECT 1
+              FROM source_path_epochs AS e
+              WHERE e.source_epoch_id=c.active_source_epoch_id
+                AND e.source_namespace=c.source_namespace
+                AND e.run_id=c.run_id
+                AND e.source_relative_path=c.source_relative_path
+                AND e.state='ACTIVE'
+          )
         """,
         (MANIFEST_HISTORY_SOURCE_NAMESPACE, run_id),
     ).fetchall()
