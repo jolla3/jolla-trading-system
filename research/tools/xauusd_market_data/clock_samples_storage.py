@@ -212,14 +212,19 @@ def _bind_manifest_epoch(
             "clock samples require the current ACTIVE, non-quarantined VERIFIED_XAUUSD manifest scope"
         )
 
-    existing = db.execute(
+    existing_rows = db.execute(
         f"""
         SELECT run_id, manifest_source_epoch_id, manifest_source_relative_path
         FROM {CLOCK_MANIFEST_BINDING_TABLE}
         WHERE clock_source_epoch_id=?
         """,
         (context.source_epoch_id,),
-    ).fetchone()
+    ).fetchall()
+    if len(existing_rows) > 1:
+        raise ClockManifestScopeError(
+            "clock source epoch has multiple manifest bindings; reconcile before writing"
+        )
+    existing = existing_rows[0] if existing_rows else None
 
     if existing is None:
         if context.action not in {"BASELINE", "RECONCILIATION"}:
@@ -280,7 +285,7 @@ def _verify_monotonic_poll_sequence(
         )
         """,
         (source_epoch_id,),
-    ).fetchone()[0]
+    ).fetchall()[0][0]
     if has_regression:
         raise ClockSampleSequenceError(
             "clock poll_sequence must strictly increase in logical source-record order"
