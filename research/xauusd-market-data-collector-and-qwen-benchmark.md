@@ -2153,3 +2153,15 @@ Across all seven functions, bar integrity had the highest process peak (1,320,54
 The operator's pre-run memory checks before the two 1m batches each showed 7.6 GiB available RAM and 1 MiB used swap out of 4 GiB. All sequential workers completed without an OOM or timeout. No post-run free-memory snapshot was supplied, so these measurements do not claim a post-run host headroom figure.
 
 **Accepted:** the current in-memory pure-analysis API has reproducible synthetic 1m workload profiles for all seven functions on the pinned host. **Not accepted:** production-scale ingestion, streaming/bounded-memory behavior, parsing/archive/DuckDB throughput, exact source-object/logical-record lineage, a descriptive HFM LIVE report, or throughput/freshness SLOs. This profile does not read or describe actual broker market data.
+
+ 
+### 11.46 Volatility and bar-integrity allocation review; host validation pending (2026-11-19)
+ 
+The 1m profile showed volatility as the slowest analysis call and highest per-function increment (375,204 KiB), while bar integrity had the highest overall process peak (1,320,540 KiB), including its larger prepared input population. Code inspection identified the following avoidable retained state:
+ 
+- Volatility kept a list of selected prices per verified interval and then two additional lists containing every squared and absolute log return. The implementation now accumulates the squared sum, absolute sum, maximum and count in the same order/context, eliminating the two return lists. Price grouping and input materialization remain.
+- Bar integrity kept both a set of every completed key and a dictionary of valid-bar lists, and temporarily materialized a list of expected keys to check uniqueness. It now uses a single completed-key state map and maintains duplicate/conflict totals incrementally. It retains only the first valid payload, count and conflict state per key.
+ 
+Commits: implementation `8c5e3364f63ddd4d7a2d57e141351b8801ffc4f7`; regression tests `bc1a50931c14192fcf228c70ecaf233c5ae7fb0e`. Tests specifically cover mean/max volatility results, a conflict discovered after earlier identical sightings, and completed keys represented only by degraded or invalid observations. The public result shapes and formula versions are unchanged.
+ 
+These are code-inspection-driven allocation reductions, not yet measured wins. On the pinned host, run the focused analysis module and complete research suite, then repeat all seven 1m profiles with three fresh processes per function. Require the original per-function digests to match exactly before accepting results. Capture elapsed time, input RSS, peak RSS and peak increment. Keep the prior §11.45 numbers as the accepted reference until this validation passes. The active collector and actual market data remain untouched.
