@@ -3938,3 +3938,39 @@ The verifier is correct: those catalogue fields describe observed logical rows (
 4. **Cadence-derived SLO and review:** derive target freshness/throughput from actual collector cadence and verified source volume; run a separate confirmatory profile. Only then conduct a separate LIVE-ingestion authorization review.
 
 **Self-challenge for the next stage:** do not count a worker replay/no-op test as independent rebuild; do not rebuild from facts already written by the worker; do not compare only aggregate counts; do not let test restore overwrite the source archive/catalogue; and do not infer production capacity from small synthetic fixtures. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized by the worker test PASS.
+
+
+### 16.8.79 M11.4 combined schema-v2 recovery and rebuild-equivalence design (2026-11-20)
+
+M11.3 worker synthetic acceptance is complete (§16.8.78). The next engineering gate is complete-store recovery/equivalence, not LIVE ingestion or profiling against production paths.
+
+#### Existing code audit: the P1 harness is tick-only
+
+`profile_tick_archive_writer.py` is useful precedent, but it is not a whole-store harness:
+- `_read_catalogue_heads()` filters to `ticks_XAUUSD_*.csv` and constructs only the tick namespace.
+- `_ingest_database()` initializes admission state plus tick fact schema and invokes only `write_tick_archive_facts()`.
+- `STABLE_TABLE_QUERIES` compares tick quality/facts and shared admission state; it omits the nine other CSV families and JSON parent/child tables.
+- `_export_import_and_rebuild()` does DuckDB EXPORT/IMPORT plus a source rebuild, but only for that tick-only population.
+
+Schema v2 instead contains all ten CSV families and JSON snapshot parent/child lineage. The one-shot worker routes all ten CSV writers and then JSON. Do not extend old P1 PASS claims to the combined worker without new complete-table assertions.
+
+#### M11.4 acceptance sequence
+
+1. **Schema and identity inventory:** enumerate all schema-v2 tables, ordered columns/types/constraints, keys, generated identifiers and volatile timestamps. Specify canonical comparison projections table by table. Map generated CSV epoch/decision IDs through source-path and event semantics; compare semantic event identity and all nonvolatile fields. Preserve exact JSON object IDs/hashes, RFC 6901 pointers, array indices, child values and parent lineage.
+2. **Synthetic source fixture:** create disposable catalogue/archive/JSON inputs for all ten CSV families and JSON parent/children. Enforce exact LIVE / HFMarketsKE-Live2 / XAUUSD scope, manifest-before-clock and varied family values/nullability/Decimals. No real HFM data is used in this software fixture.
+3. **Source-built DB:** explicitly initialize empty schema v2 and run the finite worker. Require all streams complete and record per-table canonical digests/counts.
+4. **Export/import restore:** close DB, EXPORT DATABASE to disposable SQL/Parquet, IMPORT into a different empty DB, close and reopen in another process. Require schema preflight, exact column/constraint checks and canonical row equivalence. Corrupt/incomplete exports must fail closed.
+5. **Clean-source rebuild:** initialize a third empty schema-v2 DB and rebuild from the immutable catalogue/archive/JSON inputs, without copying original DuckDB state. Compare full CSV facts and quality, admission/event semantics, manifest/clock binding, JSON parents/children and source provenance. This is source reproducibility from immutable evidence, not proof of an independent parser implementation.
+6. **Restart/replay:** separate-process reopen/read-only verification, writer lock reacquisition, schema preflight and a second worker run. Require exact NOOP and no duplicate facts, quality, events, JSON children or checkpoint movement.
+7. **Failure/cleanup:** cover export/import interruption and worker commit boundaries using only disposable files. Do not accept partially restored stores. Delete all scratch DB, Parquet, export, import and spill artifacts; report to terminal only.
+
+#### Plan challenge
+
+- Do not mistake tick-only `profile_tick_archive_writer.py` coverage for combined schema-v2 evidence.
+- Do not equate row counts with equivalence; compare exact ordered values/provenance/ordinals/quality/JSON lineage and schema constraints.
+- A source rebuild using the same worker demonstrates recoverability from immutable sources and independence from the prior DuckDB file, but not independent parser correctness. Keep that claim precise.
+- Random epoch/decision identifiers and timestamps require explicit per-table canonicalization; never blanket-drop volatile columns or compare generated IDs literally across fresh builds.
+- DuckDB import success does not prove constraints/fingerprint survived; run schema-v2 preflight and constraint comparison after reopening.
+- Avoid a generic backup framework, scheduler, background service, queue or second production writer.
+
+**No code is authorized by this design entry.** First complete/review the per-table identity projection matrix and synthetic test protocol; then implement the dedicated test-only acceptance harness. After synthetic recovery/equivalence passes, review real-source profile selection separately. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized.
