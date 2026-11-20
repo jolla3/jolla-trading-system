@@ -3960,7 +3960,7 @@ All fixtures remain disposable synthetic software inputs. No 247-labelled data, 
 
 ## 17.78 M11.3 worker coverage implementation staged (2026-11-20)
 
-The expanded worker acceptance tests are committed at code head `7852506d32be13a7fc172dbeb51dd5d98c724990`. The worker-specific module now has **26 tests**, up from 14. The new tests are committed but **have not yet been run on the pinned host**.
+The expanded worker acceptance tests contain **26 worker-specific tests**, up from 14. The test-only partial-tail fixture correction is commit `0eeeaf97deaa556511b9f1583032f38129a0a020`. Pinned-host synthetic acceptance **PASSED** at branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa` on 2026-11-20 using DuckDB 2.0.0; detailed operator results are recorded below.
 
 New real-fixture coverage includes:
 - all ten exact CSV families through the worker in one disposable SQLite/gzip/DuckDB run, with canonical adapter headers/row builders, ten BASELINE admissions, per-family fact tables, controls/checkpoints, and an actual VERIFIED_XAUUSD manifest scope plus clock-to-manifest binding;
@@ -3975,7 +3975,7 @@ The tests still use synthetic software fixtures only. The exact production valid
 
 At code/document head fbd6620623714d99284f172e14c1c2780bf177d3, DuckDB 2.0.0 was verified and the 26-test worker module ran: **25 passed, 1 failed**. The only failure was the real partial-tail test. The candidate archive contains the previously complete tick row plus one unterminated incomplete final row, so the strict catalogue verifier derives **2 observed logical rows** and **1 complete fact row**. The test helper incorrectly registered both source_objects.record_count and chunks.row_count as 1. The verifier correctly rejected the metadata mismatch (derived observed count 2 versus stored count 1) as integrity before the worker could reach the DEFER decision. This is a fixture metadata defect; it is not evidence of a worker/admission failure.
 
-**Test-only correction committed:** commit 0eeeaf97deaa556511b9f1583032f38129a0a020 changes the appended synthetic observation's source_objects.record_count and chunks.row_count to 2, retains the single complete tick fact, and asserts both observed metadata values. The actual worker DEFER/checkpoint assertions remain in the test. No production verifier, worker or admission code was changed. This correction has not yet been rerun on the pinned host. The first attempt stopped under set -e, so dispatcher and full-suite validation remain outstanding and no expanded acceptance is claimed.
+**Test-only correction committed and subsequently validated:** commit `0eeeaf97deaa556511b9f1583032f38129a0a020` sets the appended synthetic observation's source_objects.record_count and chunks.row_count to 2, retains the single complete tick fact, and asserts both observed metadata values. The actual worker DEFER/checkpoint assertions remain in the test. No production verifier, worker or admission code was changed. The corrected isolated regression and all requested pinned-host gates passed, as recorded below.
 
 ### Plan challenge
 
@@ -3983,8 +3983,21 @@ At code/document head fbd6620623714d99284f172e14c1c2780bf177d3, DuckDB 2.0.0 was
 - **What the corrected fixture must prove:** two observed logical rows, one complete row, an actual worker DEFER/exit 2, unchanged accepted checkpoint ID/count/hash, unchanged ACTIVE state and exactly one persisted tick fact.
 - **Scope boundary:** only the deterministic synthetic test fixture is changed. No LIVE catalogue/archive or production database is an input.
 
-### Next pinned-host acceptance
+### Pinned-host synthetic acceptance — PASS (2026-11-20)
 
-Run the 26-test worker module, the ten-family dispatcher suite and the complete warning-visible research suite with the pinned DuckDB 2.0.0 interpreter. Record the exact code head and results. Any failure must be fixed and rerun before accepting the expanded worker coverage. Do not point tests at LIVE catalogues/archives or a production database.
+The operator pulled branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa`, verified DuckDB **2.0.0**, and ran these commands with `-B -W always::ResourceWarning`:
+
+| Gate | Result | Elapsed |
+|---|---:|---:|
+| Isolated real partial-tail DEFER regression | **1/1 PASS** | 0.370 s |
+| Expanded worker module | **26/26 PASS** | 14.633 s |
+| Ten-family source dispatcher | **6/6 PASS** | 1.154 s |
+| Complete research suite | **565/565 PASS** | 64.599 s |
+
+The complete suite ended `OK` and the command exited successfully. No ResourceWarning appeared. The malformed-UTF-8 and worker negative-path messages are expected diagnostics from tests that intentionally exercise error handling; they are not failures. The focused worker and dispatcher counts are included in the 565-test complete suite; the isolated DEFER regression was also run separately before the module.
+
+The corrected DEFER case emits the typed retryable `APPEND_SUFFIX_NOT_COMPLETE_YET` decision and preserves accepted observation ID/count/source hash, ACTIVE control state and the single complete tick fact. The ten-family worker integration verifies all ten family fact tables, admissions/checkpoints, manifest scope and clock binding. SIGKILL-before/after-COMMIT CSV and JSON cases, replay/no-op, persistent quarantine, non-quarantine transient handling, page isolation and fatal-stop behavior all passed at this synthetic fixture scope.
+
+This is **operator-run pinned-host synthetic software acceptance**, not GitHub CI or LIVE ingestion. It does not authorize a production normalized database, MT5/Common Files access, scheduled ingestion, reporting or trading. Do not use real LIVE catalogue/archive inputs for these tests.
 
 **Still later:** independent rebuild equivalence, restore/reopen verification and representative resource/runtime profiling remain required before a separate LIVE-ingestion review. No LIVE ingestion, production normalized database, scheduling, reporting or trading is authorized.
