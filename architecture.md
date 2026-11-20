@@ -3823,6 +3823,8 @@ Schema v2 pins that runtime and fingerprint, requires the exact table set, and v
 
 DuckDB 2.0's [constraint metadata function](https://duckdb.org/docs/2.0/sql/meta/duckdb_table_functions) exposes the definitions and constrained columns; its [constraint semantics](https://duckdb.org/docs/2.0/sql/constraints) explain why these constraints are part of the writer contract.
 
+**Pinned-host acceptance PASS (operator-run, 2026-11-20):** at branch head `95bbf158db37800e071c6839d91e395f613a0454`, DuckDB runtime assertion passed at 2.0.0; M11 prerequisites **15/15** (0.935 s), JSON snapshot storage **32/32** (7.728 s), complete warning-visible research suite **539/539** (40.595 s). All suites ended `OK` and exit code was 0. No ResourceWarning appeared. The malformed-UTF-8 diagnostic was expected negative-path output. Focused counts are subsets of the full suite. This validates the schema-v2 and typed JSON error prerequisites only; it does not validate or authorize a worker, LIVE ingestion or production database.
+
 #### Worker flow
 
 **Startup:** validate explicit existing paths; call `require_existing_database_file()` before any DuckDB open; require exact pinned DuckDB 2.0.0; enter `locked_duckdb_connection()` so the non-blocking flock is acquired before the sole RW connection; run constraint-aware `preflight_normalized_store()` while holding the lock. No fallback initialization or migration. On exit, close the connection before release; never unlink the sidecar.
