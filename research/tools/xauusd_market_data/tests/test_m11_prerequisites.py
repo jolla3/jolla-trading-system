@@ -342,7 +342,7 @@ class NormalizedStoreSchemaTests(unittest.TestCase):
         self.assertEqual(first.schema_version, store_schema.SCHEMA_VERSION)
         self.assertEqual(second, first)
         self.assertEqual(checked, first)
-        self.assertGreaterEqual(first.table_count, len(store_schema.REQUIRED_TABLES) + 1)
+        self.assertEqual(first.table_count, len(store_schema.REQUIRED_TABLES) + 1)
 
     def test_preflight_rejects_missing_projection_table(self) -> None:
         store_schema.initialize_normalized_store(self.db)
@@ -356,6 +356,59 @@ class NormalizedStoreSchemaTests(unittest.TestCase):
     def test_preflight_rejects_changed_required_table_columns(self) -> None:
         store_schema.initialize_normalized_store(self.db)
         self.db.execute("ALTER TABLE clock_samples DROP COLUMN terminal_connected")
+        with self.assertRaisesRegex(
+            store_schema.NormalizedStoreSchemaError,
+            "fingerprint",
+        ):
+            store_schema.preflight_normalized_store(self.db)
+
+    def test_preflight_rejects_removed_primary_key_with_identical_columns(self) -> None:
+        store_schema.initialize_normalized_store(self.db)
+        before = self.db.execute(
+            """
+            SELECT table_name, column_name, data_type, ordinal_position, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema='main' AND table_name='normalized_store_schema'
+            ORDER BY ordinal_position
+            """
+        ).fetchall()
+        marker = self.db.execute(
+            """
+            SELECT schema_name, schema_version, schema_fingerprint, initialized_at
+            FROM normalized_store_schema
+            """
+        ).fetchone()
+
+        # Rebuild only the independent marker table with identical columns and
+        # nullability but without its primary key.
+        self.db.execute("DROP TABLE normalized_store_schema")
+        self.db.execute(
+            """
+            CREATE TABLE normalized_store_schema (
+                schema_name VARCHAR NOT NULL,
+                schema_version INTEGER NOT NULL,
+                schema_fingerprint VARCHAR NOT NULL,
+                initialized_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+        self.db.execute(
+            """
+            INSERT INTO normalized_store_schema
+                (schema_name, schema_version, schema_fingerprint, initialized_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            marker,
+        )
+        after = self.db.execute(
+            """
+            SELECT table_name, column_name, data_type, ordinal_position, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema='main' AND table_name='normalized_store_schema'
+            ORDER BY ordinal_position
+            """
+        ).fetchall()
+        self.assertEqual(after, before)
         with self.assertRaisesRegex(
             store_schema.NormalizedStoreSchemaError,
             "fingerprint",

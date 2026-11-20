@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
 
 import duckdb
+import errno
 
 import archive_catalogue as catalogue
 import publish_snapshots as publisher
@@ -115,6 +116,76 @@ CREATE TABLE IF NOT EXISTS {CHILD_TABLE} (
 
 class SnapshotLineageError(RuntimeError):
     """A catalogue snapshot object or extracted lineage failed validation."""
+
+
+class SnapshotCatalogueUnavailableError(SnapshotLineageError):
+    """A known transient SQLite catalogue read failure."""
+
+
+class SnapshotArchiveUnavailableError(SnapshotLineageError):
+    """A known transient filesystem/archive read failure."""
+
+
+_TRANSIENT_SQLITE_CODES = frozenset(
+    getattr(sqlite3, name)
+    for name in ("SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_IOERR", "SQLITE_CANTOPEN", "SQLITE_PROTOCOL")
+    if hasattr(sqlite3, name)
+)
+_TRANSIENT_FILESYSTEM_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in (
+        "EACCES", "EPERM", "EBUSY", "EAGAIN", "EWOULDBLOCK", "EINTR",
+        "EIO", "ETIMEDOUT", "ESTALE", "ENFILE", "EMFILE",
+    )
+    if hasattr(errno, name)
+)
+
+
+def _sqlite_primary_error_code(exc: sqlite3.Error) -> int | None:
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code & 0xFF if isinstance(code, int) else None
+
+
+def _raise_catalogue_sqlite_error(exc: sqlite3.Error, context: str) -> None:
+    error_type = (
+        SnapshotCatalogueUnavailableError
+        if _sqlite_primary_error_code(exc) in _TRANSIENT_SQLITE_CODES
+        else SnapshotLineageError
+    )
+    raise error_type(f"{context}: {exc}") from exc
+
+
+def _raise_catalogue_os_error(exc: OSError, context: str) -> None:
+    error_type = (
+        SnapshotCatalogueUnavailableError
+        if exc.errno in _TRANSIENT_FILESYSTEM_ERRNOS
+        else SnapshotLineageError
+    )
+    raise error_type(f"{context}: {exc}") from exc
+
+
+def _raise_archive_os_error(exc: OSError, context: str) -> None:
+    error_type = (
+        SnapshotArchiveUnavailableError
+        if exc.errno in _TRANSIENT_FILESYSTEM_ERRNOS
+        else SnapshotLineageError
+    )
+    raise error_type(f"{context}: {exc}") from exc
+
+
+def _require_catalogue_file(path: Path) -> None:
+    try:
+        details = path.lstat()
+    except FileNotFoundError as exc:
+        raise SnapshotLineageError(
+            f"existing regular read-only catalogue is required: {path}"
+        ) from exc
+    except OSError as exc:
+        _raise_catalogue_os_error(exc, "cannot inspect read-only snapshot catalogue")
+    if stat.S_ISLNK(details.st_mode) or not stat.S_ISREG(details.st_mode):
+        raise SnapshotLineageError(
+            f"existing regular non-symlink read-only catalogue is required: {path}"
+        )
 
 
 @dataclass(frozen=True)
@@ -302,10 +373,7 @@ def read_catalogued_snapshot_page(
             raise ValueError("after cursor must be a valid (snapshot_id, snapshot_object_id) pair")
 
     path = Path(catalogue_path).expanduser()
-    if path.is_symlink() or not path.is_file():
-        raise SnapshotLineageError(
-            f"existing regular read-only catalogue is required: {path}"
-        )
+    _require_catalogue_file(path)
     connection: sqlite3.Connection | None = None
     try:
         connection = sqlite3.connect(
@@ -399,15 +467,15 @@ def read_catalogued_snapshot_page(
     except sqlite3.Error as exc:
         if connection is not None and connection.in_transaction:
             connection.execute("ROLLBACK")
-        raise SnapshotLineageError(
-            f"cannot read bounded snapshot catalogue page: {exc}"
-        ) from exc
+        _raise_catalogue_sqlite_error(
+            exc, "cannot read bounded snapshot catalogue page"
+        )
     except OSError as exc:
         if connection is not None and connection.in_transaction:
             connection.execute("ROLLBACK")
-        raise SnapshotLineageError(
-            f"cannot open snapshot catalogue for read-only paging: {exc}"
-        ) from exc
+        _raise_catalogue_os_error(
+            exc, "cannot open snapshot catalogue for read-only paging"
+        )
     finally:
         if connection is not None:
             connection.close()
@@ -420,9 +488,8 @@ def read_catalogued_snapshot_rows(
     limit: int = 500_000,
 ) -> tuple[SnapshotCatalogueRow, ...]:
     """Read registered snapshot metadata from SQLite without changing it."""
-    path = Path(catalogue_path)
-    if path.is_symlink() or not path.is_file():
-        raise SnapshotLineageError(f"existing regular read-only catalogue is required: {path}")
+    path = Path(catalogue_path).expanduser()
+    _require_catalogue_file(path)
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise ValueError("limit must be a positive integer")
     connection: sqlite3.Connection | None = None
@@ -509,7 +576,9 @@ def read_catalogued_snapshot_rows(
     except sqlite3.Error as exc:
         if connection is not None and connection.in_transaction:
             connection.execute("ROLLBACK")
-        raise SnapshotLineageError(f"cannot read consistent snapshot catalogue view: {exc}") from exc
+        _raise_catalogue_sqlite_error(
+            exc, "cannot read consistent snapshot catalogue view"
+        )
     finally:
         if connection is not None:
             connection.close()
@@ -517,7 +586,15 @@ def read_catalogued_snapshot_rows(
 
 def _safe_archive_path(archive_root: Path, relative: str) -> Path:
     root = Path(archive_root)
-    if root.is_symlink() or not root.is_dir():
+    try:
+        root_details = root.lstat()
+    except FileNotFoundError as exc:
+        raise SnapshotLineageError(
+            "archive root must be an existing non-symlink directory"
+        ) from exc
+    except OSError as exc:
+        _raise_archive_os_error(exc, "cannot inspect snapshot archive root")
+    if stat.S_ISLNK(root_details.st_mode) or not stat.S_ISDIR(root_details.st_mode):
         raise SnapshotLineageError("archive root must be an existing non-symlink directory")
     pure = PurePosixPath(relative)
     if (
@@ -525,21 +602,32 @@ def _safe_archive_path(archive_root: Path, relative: str) -> Path:
         or "\\" in relative or pure.as_posix() != relative
     ):
         raise SnapshotLineageError("unsafe snapshot archive relative path")
-    current = root.resolve(strict=True)
+    try:
+        current = root.resolve(strict=True)
+    except OSError as exc:
+        _raise_archive_os_error(exc, "cannot resolve snapshot archive root")
     for part in pure.parts:
         current = current / part
         try:
             details = current.lstat()
+        except FileNotFoundError as exc:
+            raise SnapshotLineageError(
+                f"catalogued snapshot archive path is missing: {current}"
+            ) from exc
         except OSError as exc:
-            raise SnapshotLineageError(f"snapshot archive path is unavailable: {exc}") from exc
+            _raise_archive_os_error(exc, "cannot inspect catalogued snapshot archive path")
         if stat.S_ISLNK(details.st_mode):
             raise SnapshotLineageError("snapshot archive path contains a symlink")
     if not current.is_file():
         raise SnapshotLineageError("snapshot archive is not a regular file")
     try:
         current.resolve(strict=True).relative_to(root.resolve(strict=True))
-    except (OSError, ValueError) as exc:
-        raise SnapshotLineageError("snapshot archive resolves outside configured archive root") from exc
+    except OSError as exc:
+        _raise_archive_os_error(exc, "cannot resolve catalogued snapshot archive path")
+    except ValueError as exc:
+        raise SnapshotLineageError(
+            "snapshot archive resolves outside configured archive root"
+        ) from exc
     return current
 
 
@@ -585,8 +673,12 @@ def read_verified_snapshot_payload(
                             raise SnapshotLineageError("decompressed snapshot exceeds 2,000,000 bytes")
                         digest.update(block)
                         chunks.append(block)
-            except (gzip.BadGzipFile, EOFError, zlib.error, OSError) as exc:
-                raise SnapshotLineageError(f"snapshot gzip EOF/CRC verification failed: {exc}") from exc
+            except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+                raise SnapshotLineageError(
+                    f"snapshot gzip EOF/CRC verification failed: {exc}"
+                ) from exc
+            except OSError as exc:
+                _raise_archive_os_error(exc, "cannot read snapshot gzip payload")
             after_fd = os.fstat(raw.fileno())
             after_path = path.stat(follow_symlinks=False)
             finished_fd = (
@@ -603,7 +695,7 @@ def read_verified_snapshot_payload(
     except SnapshotLineageError:
         raise
     except OSError as exc:
-        raise SnapshotLineageError(f"cannot safely read snapshot gzip: {exc}") from exc
+        _raise_archive_os_error(exc, "cannot safely read snapshot gzip")
     finally:
         if fd is not None:
             os.close(fd)

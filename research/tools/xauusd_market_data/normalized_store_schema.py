@@ -8,6 +8,7 @@ preflight_normalized_store(); it must never call the initializer as a fallback.
 from __future__ import annotations
 
 import hashlib
+import json
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,8 +20,24 @@ from source_family_dispatch import initialize_source_family_storage
 
 
 SCHEMA_NAME = "xauusd-normalized-research-store"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA_TABLE = "normalized_store_schema"
+SUPPORTED_DUCKDB_VERSION = "2.0.0"
+EXPECTED_SCHEMA_FINGERPRINT = "094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208"
+
+_SCHEMA_CONSTRAINT_FIELDS = (
+    "schema_name",
+    "table_name",
+    "constraint_index",
+    "constraint_type",
+    "constraint_text",
+    "expression",
+    "constraint_column_indexes",
+    "constraint_column_names",
+    "constraint_name",
+    "referenced_table",
+    "referenced_column_names",
+)
 
 REQUIRED_TABLES = frozenset({
     "source_path_epochs",
@@ -116,39 +133,99 @@ def _main_tables(db: duckdb.DuckDBPyConnection) -> frozenset[str]:
 
 
 
+def _require_supported_duckdb_runtime() -> None:
+    version = getattr(duckdb, "__version__", None)
+    if version != SUPPORTED_DUCKDB_VERSION:
+        raise NormalizedStoreSchemaError(
+            "normalized store requires DuckDB "
+            f"{SUPPORTED_DUCKDB_VERSION}; found {version!r}"
+        )
+
+
 def _required_schema_fingerprint(
     db: duckdb.DuckDBPyConnection,
 ) -> str:
-    rows = db.execute(
-        """
-        SELECT table_name, column_name, data_type, ordinal_position, is_nullable
-        FROM information_schema.columns
-        WHERE table_schema='main'
-        """
-    ).fetchall()
-    selected = sorted(
-        tuple(row)
-        for row in rows
-        if row[0] in REQUIRED_TABLES
-    )
-    present = {row[0] for row in selected}
-    if present != REQUIRED_TABLES:
-        missing = REQUIRED_TABLES - present
+    """Fingerprint exact v2 columns and actual DuckDB constraint metadata."""
+    expected_tables = REQUIRED_TABLES | {SCHEMA_TABLE}
+    actual_tables = _main_tables(db)
+    if actual_tables != expected_tables:
+        missing = expected_tables - actual_tables
+        unexpected = actual_tables - expected_tables
+        details = []
+        if missing:
+            details.append("missing: " + ", ".join(sorted(missing)))
+        if unexpected:
+            details.append("unexpected: " + ", ".join(sorted(unexpected)))
         raise NormalizedStoreSchemaError(
-            "normalized store required table columns are missing: "
-            + ", ".join(sorted(missing))
+            "normalized store main-table set differs from the versioned contract ("
+            + "; ".join(details)
+            + ")"
         )
-    canonical = "\n".join(
-        "\t".join(str(value) for value in row)
-        for row in selected
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+    table_names = sorted(expected_tables)
+    placeholders = ",".join("?" for _ in table_names)
+    columns = db.execute(
+        f"""
+        SELECT table_name, column_name, data_type,
+               ordinal_position, is_nullable
+        FROM information_schema.columns
+        WHERE table_schema = 'main'
+          AND table_name IN ({placeholders})
+        ORDER BY table_name, ordinal_position
+        """,
+        table_names,
+    ).fetchall()
+    if {row[0] for row in columns} != expected_tables:
+        raise NormalizedStoreSchemaError(
+            "normalized store is missing required table columns"
+        )
+
+    metadata = db.execute(
+        "SELECT * FROM duckdb_constraints() LIMIT 0"
+    )
+    available_fields = {item[0] for item in metadata.description}
+    constraint_fields = list(_SCHEMA_CONSTRAINT_FIELDS)
+    # Some DuckDB builds expose this field and some do not. Include it when
+    # present; the checked-in fingerprint then fails closed on metadata drift.
+    if "is_deferred" in available_fields:
+        constraint_fields.append("is_deferred")
+    missing_fields = sorted(set(constraint_fields) - available_fields)
+    if missing_fields:
+        raise NormalizedStoreSchemaError(
+            "DuckDB constraint metadata is incomplete: "
+            + ", ".join(missing_fields)
+        )
+
+    selected_fields = ", ".join(constraint_fields)
+    constraints = db.execute(
+        f"""
+        SELECT {selected_fields}
+        FROM duckdb_constraints()
+        WHERE schema_name = 'main'
+          AND table_name IN ({placeholders})
+        ORDER BY schema_name, table_name, constraint_index
+        """,
+        table_names,
+    ).fetchall()
+
+    payload = {
+        "columns": [list(row) for row in columns],
+        "constraint_fields": constraint_fields,
+        "constraints": [list(row) for row in constraints],
+    }
+    canonical = json.dumps(
+        payload,
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 def preflight_normalized_store(
     db: duckdb.DuckDBPyConnection,
 ) -> NormalizedStoreSchemaInfo:
-    """Verify schema marker and every required fact/control table; never mutate."""
+    """Verify the exact pinned v2 schema and marker; never mutate."""
+    _require_supported_duckdb_runtime()
     tables = _main_tables(db)
     if SCHEMA_TABLE not in tables:
         raise NormalizedStoreSchemaError(
@@ -184,17 +261,29 @@ def preflight_normalized_store(
             f"found {schema_name!r} version {schema_version!r}"
         )
 
-    missing = REQUIRED_TABLES - tables
-    if missing:
+    expected_tables = REQUIRED_TABLES | {SCHEMA_TABLE}
+    if tables != expected_tables:
+        missing = expected_tables - tables
+        unexpected = tables - expected_tables
+        details = []
+        if missing:
+            details.append("missing: " + ", ".join(sorted(missing)))
+        if unexpected:
+            details.append("unexpected: " + ", ".join(sorted(unexpected)))
         raise NormalizedStoreSchemaError(
-            "normalized store is missing required tables: "
-            + ", ".join(sorted(missing))
+            "normalized store main-table set differs from the versioned contract ("
+            + "; ".join(details)
+            + ")"
         )
 
     actual_fingerprint = _required_schema_fingerprint(db)
-    if stored_fingerprint != actual_fingerprint:
+    if stored_fingerprint != EXPECTED_SCHEMA_FINGERPRINT:
         raise NormalizedStoreSchemaError(
-            "normalized store table/column schema fingerprint differs from its initialized version"
+            "normalized store marker fingerprint differs from the checked-in schema v2 fingerprint"
+        )
+    if actual_fingerprint != EXPECTED_SCHEMA_FINGERPRINT:
+        raise NormalizedStoreSchemaError(
+            "normalized store live column/constraint fingerprint differs from the checked-in schema v2 fingerprint"
         )
 
     return NormalizedStoreSchemaInfo(
@@ -213,6 +302,7 @@ def initialize_normalized_store(
     Existing initialized stores are validated and returned unchanged. Existing
     user tables without the version marker are not silently adopted or repaired.
     """
+    _require_supported_duckdb_runtime()
     existing = _main_tables(db)
     if SCHEMA_TABLE in existing:
         return preflight_normalized_store(db)
@@ -226,7 +316,6 @@ def initialize_normalized_store(
     try:
         initialize_source_family_storage(db)
         initialize_json_snapshot_schema(db)
-        schema_fingerprint = _required_schema_fingerprint(db)
         db.execute(
             f"""
             CREATE TABLE {SCHEMA_TABLE} (
@@ -237,6 +326,12 @@ def initialize_normalized_store(
             )
             """
         )
+        schema_fingerprint = _required_schema_fingerprint(db)
+        if schema_fingerprint != EXPECTED_SCHEMA_FINGERPRINT:
+            raise NormalizedStoreSchemaError(
+                "initializer DDL does not match the independently pinned schema v2 fingerprint: "
+                f"{schema_fingerprint}"
+            )
         db.execute(
             f"""
             INSERT INTO {SCHEMA_TABLE}

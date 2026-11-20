@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 
@@ -519,11 +522,75 @@ class JsonSnapshotStorageTests(unittest.TestCase):
             storage.read_verified_snapshot_payload(self.archive_root, row)
         self.assertTrue(external.is_file())
 
+    def test_sqlite_busy_catalogue_read_is_typed_retryable(self) -> None:
+        error = sqlite3.OperationalError("synthetic busy catalogue")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        connection = mock.Mock()
+        connection.in_transaction = True
+
+        def execute(sql, *args, **kwargs):
+            if sql == "PRAGMA query_only=ON":
+                raise error
+            return None
+
+        connection.execute.side_effect = execute
+        with mock.patch.object(
+            storage.sqlite3, "connect", return_value=connection
+        ):
+            with self.assertRaises(storage.SnapshotCatalogueUnavailableError) as caught:
+                storage.read_catalogued_snapshot_page(self.catalogue_path, limit=1)
+        self.assertIsInstance(caught.exception, storage.SnapshotLineageError)
+        connection.close.assert_called_once()
+
+    def test_sqlite_corruption_remains_a_lineage_failure(self) -> None:
+        error = sqlite3.DatabaseError("synthetic corrupt catalogue")
+        error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        connection = mock.Mock()
+        connection.in_transaction = True
+
+        def execute(sql, *args, **kwargs):
+            if sql == "PRAGMA query_only=ON":
+                raise error
+            return None
+
+        connection.execute.side_effect = execute
+        with mock.patch.object(
+            storage.sqlite3, "connect", return_value=connection
+        ):
+            with self.assertRaises(storage.SnapshotLineageError) as caught:
+                storage.read_catalogued_snapshot_page(self.catalogue_path, limit=1)
+        self.assertNotIsInstance(
+            caught.exception, storage.SnapshotCatalogueUnavailableError
+        )
+        connection.close.assert_called_once()
+
+    def test_archive_permission_error_is_typed_retryable(self) -> None:
+        row = self.register(self.payload())
+        with mock.patch.object(
+            storage.os, "open",
+            side_effect=PermissionError(errno.EACCES, "synthetic archive permission denial"),
+        ):
+            with self.assertRaises(storage.SnapshotArchiveUnavailableError) as caught:
+                storage.read_verified_snapshot_payload(self.archive_root, row)
+        self.assertIsInstance(caught.exception, storage.SnapshotLineageError)
+
+    def test_archive_read_eio_is_typed_retryable(self) -> None:
+        row = self.register(self.payload())
+        with mock.patch.object(
+            storage.gzip.GzipFile, "read",
+            side_effect=OSError(errno.EIO, "synthetic archive I/O failure"),
+        ):
+            with self.assertRaises(storage.SnapshotArchiveUnavailableError):
+                storage.read_verified_snapshot_payload(self.archive_root, row)
+
     def test_missing_archive_is_rejected_not_repaired(self) -> None:
         row = self.register(self.payload())
         (self.archive_root / row["archive_path"]).unlink()
-        with self.assertRaises(storage.SnapshotLineageError):
+        with self.assertRaises(storage.SnapshotLineageError) as caught:
             storage.read_verified_snapshot_payload(self.archive_root, row)
+        self.assertNotIsInstance(
+            caught.exception, storage.SnapshotArchiveUnavailableError
+        )
 
     def test_duplicate_json_keys_are_rejected_by_the_snapshot_adapter(self) -> None:
         duplicate = (
