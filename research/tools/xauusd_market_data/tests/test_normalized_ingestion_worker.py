@@ -963,7 +963,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 10,
             )
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM source_admission_events WHERE event_type='BASELINE'").fetchone()[0],
+                db.execute("SELECT COUNT(*) FROM source_admission_events WHERE event_type='BASELINE_ACCEPTED'").fetchone()[0],
                 10,
             )
             for table in (
