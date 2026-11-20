@@ -4061,3 +4061,14 @@ Corrective implementation contract:
 This reference-template comparison avoids pinning a new hash before the focused host run and remains backward-compatible with already initialized v2 stores. No migration, auto-repair, or weakening of NOT NULL/CHECK/PK/UNIQUE/FK constraints is part of this fix.
 
 **Status:** design recorded; implementation and pinned-host verification pending. The existing failed M11.4 attempt remains failed until the whole recovery and warning-visible suite gates pass.
+
+
+#### M11.4 semantic constraint fingerprint correction implemented (2026-11-20)
+
+Implementation commit: `cc13ae047b0803140122d4cf3cc95a80014721fb`. Diagnostic follow-up: `aea3645dd421e5c4ed61e5244477833f4eedca0f`.
+
+The schema validator now builds a cached pristine in-memory reference from the checked-in ten-family/JSON initializers and marker table. It first requires the raw reference DDL metadata to reproduce the original pinned v2 fingerprint. It then compares live columns exactly and constraint rows as a multiset excluding only `constraint_index`. All other available constraint metadata remains exact. The existing schema-v2 marker and pinned fingerprint are unchanged.
+
+The recovery comparator now compares semantic constraints using the same helper. Its error diagnostic exposes raw catalog-position changes separately from semantic changes, even when semantic preflight fails. The new unit test verifies that changing only position is accepted, while changes to type, text, expression, affected columns, name, referenced table/columns or deferred status remain unequal; duplicate records remain significant.
+
+**Host validation pending:** this code has not yet been run on the pinned DuckDB 2.0.0 host. M11.4 remains unaccepted until the complete recovery gate and full warning-visible research suite pass.

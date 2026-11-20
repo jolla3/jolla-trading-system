@@ -1094,3 +1094,12 @@ The fix keeps the existing pinned v2 DDL hash and all constraint guarantees: bui
 Add positive and negative tests for position-only changes versus semantic constraint drift. Keep the missing `tick_facts.bid NOT NULL` probe rejecting the altered DB. Do not update the fingerprint, marker or schema version. No auto-repair or production migration is authorized.
 
 **Status:** corrective design recorded; implementation and pinned-host rerun pending. M11.4 remains failed until the full focused recovery test and complete warning-visible research suite pass.
+
+
+## 84. M11.4 semantic constraint correction implemented (2026-11-20)
+
+Implementation: `cc13ae047b0803140122d4cf3cc95a80014721fb`; diagnostic follow-up: `aea3645dd421e5c4ed61e5244477833f4eedca0f`.
+
+Preflight now builds a cached in-memory reference from the checked-in ten-family, JSON and marker DDL. The reference must still reproduce the original pinned v2 fingerprint. Live columns remain exact; constraint multisets ignore only positional `constraint_index`, retaining every other available semantic field. The recovery comparator uses the same representation, and failure diagnostics distinguish raw-position deltas from actual semantic differences. Direct unit coverage exercises position-only equality and semantic-field drift. The v2 version, marker and fingerprint were not changed.
+
+**Pinned-host validation is pending.** Run the focused recovery module and complete warning-visible suite on DuckDB 2.0.0. This is not yet an M11.4 PASS.

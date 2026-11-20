@@ -4166,3 +4166,14 @@ The pinned-host diagnostic at code head `9a898c3e10f6241f30856c61336b58d89de50c4
 Add direct negative tests proving that changing only a constraint position preserves semantic equality while changing a constraint definition, name, affected column or FK target does not. Keep the deliberate `tick_facts.bid NOT NULL` removal probe fail-closed. No schema version or marker rewrite is authorized by this metadata correction.
 
 M11.4 remains **failed / corrective implementation and pinned-host revalidation pending** until the focused recovery test reaches exact row comparison, DB3 rebuild, negative probes, process handoff, replay and resource report, and the full warning-visible research suite passes. This is synthetic-only validation; it does not authorize LIVE ingestion or a production normalized database.
+
+
+### M11.4 semantic constraint fingerprint correction — implementation staged (2026-11-20)
+
+Corrective code is committed at `cc13ae047b0803140122d4cf3cc95a80014721fb`, with the raw-diagnostic follow-up at `aea3645dd421e5c4ed61e5244477833f4eedca0f`.
+
+`normalized_store_schema.py` now constructs a cached pristine in-memory reference using the same checked-in ten-family and JSON schema initializers plus the v2 marker table. The reference's original, order-sensitive DDL fingerprint must still equal the existing pinned value `094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`. Live columns/nullability are compared exactly; constraint metadata is compared as a multiset excluding only `constraint_index`. Type, SQL text, CHECK expression, affected column indexes/names, constraint name, FK target and deferred status where available remain checked. No schema version, stored marker or pinned fingerprint was changed.
+
+The M11.4 recovery comparator now uses the same semantic constraint representation. Its failure diagnostic reports raw positional differences and semantic differences separately, including when preflight rejects the restored database. A direct test proves position-only changes compare equal while mutation of every other constraint field and duplicate multiplicity remain visible. The deliberate `tick_facts.bid NOT NULL` drift probe remains part of the full recovery harness.
+
+**Validation is pending:** no pinned-host result is claimed for these commits. Run the focused M11.4 recovery module and complete warning-visible research suite under DuckDB 2.0.0. Do not treat the implementation commit as M11.4 acceptance. Synthetic-only; no LIVE ingestion or production DB authorization.

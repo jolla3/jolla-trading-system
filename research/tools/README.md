@@ -979,3 +979,14 @@ The operator's DuckDB 2.0.0 diagnostic at branch head `9a898c3e10f6241f30856c613
 The corrective implementation will construct an in-memory reference schema from the checked-in ten-family and JSON DDL, verify that this pristine schema still hashes to the existing pinned schema-v2 fingerprint, compare live columns/nullability exactly, and compare constraints as a multiset excluding only `constraint_index`. Type, SQL text, CHECK expression, affected column indexes/names, constraint name, referenced table/columns and deferred status remain required. The test comparator will use the same semantic representation. Direct positive/negative tests will distinguish a position-only change from actual constraint drift; the existing removal of `tick_facts.bid NOT NULL` must continue to fail closed.
 
 No fingerprint, marker or schema-version change is planned. No automatic repair or production migration is allowed. The fix is not accepted until the full focused M11.4 recovery test and complete warning-visible research suite pass on the pinned DuckDB 2.0.0 host.
+
+
+### M11.4 semantic schema correction — code committed, host validation pending (2026-11-20)
+
+Code commit `cc13ae047b0803140122d4cf3cc95a80014721fb` plus diagnostic follow-up `aea3645dd421e5c4ed61e5244477833f4eedca0f`.
+
+The validator now builds a cached in-memory reference schema from the checked-in ten-family and JSON DDL. Its raw DDL fingerprint must equal the existing pinned schema-v2 hash. Live columns remain exact. Constraint comparison excludes only positional `constraint_index`, retaining every other available semantic field. The restore comparator follows the same contract; failure diagnostics now distinguish raw catalog-order changes from semantic differences. Unit coverage proves that changing any non-positional field remains detectable and duplicate constraints remain significant.
+
+The existing schema version, marker value and pinned fingerprint are unchanged. No migration, auto-repair or production operation was added.
+
+**Host validation is pending.** The focused recovery module and complete warning-visible research suite must both pass under DuckDB 2.0.0 before M11.4 is accepted.
