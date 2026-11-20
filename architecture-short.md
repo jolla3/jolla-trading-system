@@ -1054,3 +1054,10 @@ At branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa`, DuckDB 2.0.0 verified
 The PASS covers synthetic ten-family worker integration, manifest-to-clock gate, real partial-tail DEFER/checkpoint preservation, typed quarantine, transient non-quarantine, page isolation/fatal stops, replay and CSV/JSON SIGKILL boundaries. It is operator-run software evidence, not CI or LIVE ingestion.
 
 Next: independent clean-room rebuild equivalence (facts, occurrences, quality, provenance, JSON lineage and state), fresh-file restore/reopen, then pinned-host bounded-resource/runtime profiling and a separate cadence-derived confirmatory SLO. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading authorization.
+
+
+## 79. M11.4 combined schema-v2 recovery/equivalence design (2026-11-20)
+
+M11.3 synthetic worker PASS is recorded in §78. The existing `profile_tick_archive_writer.py` is tick-only: its source selector, rebuild writer and exact table comparator omit the other nine CSV families and JSON parent/child lineage. Do not reuse its result as whole-store evidence.
+
+Next design-first gate: inventory every schema-v2 table/key/generated ID/volatile timestamp; build a disposable synthetic catalogue/archive fixture covering all ten CSV families plus JSON; create a source-built DB, DuckDB EXPORT/IMPORT restore and a third clean-source rebuild; compare exact canonical row values, Decimal/provenance/ordinals/quality/JSON lineage and schema constraints; reopen in separate processes and prove replay NOOP/lock reacquisition. A fresh rebuild with the same worker proves source reproducibility, not independent parser correctness. No production code or LIVE source work until the comparison matrix is reviewed. Full challenge: PRD §17.79 and architecture §16.8.79.
