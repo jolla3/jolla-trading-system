@@ -4001,3 +4001,39 @@ The corrected DEFER case emits the typed retryable `APPEND_SUFFIX_NOT_COMPLETE_Y
 This is **operator-run pinned-host synthetic software acceptance**, not GitHub CI or LIVE ingestion. It does not authorize a production normalized database, MT5/Common Files access, scheduled ingestion, reporting or trading. Do not use real LIVE catalogue/archive inputs for these tests.
 
 **Still later:** independent rebuild equivalence, restore/reopen verification and representative resource/runtime profiling remain required before a separate LIVE-ingestion review. No LIVE ingestion, production normalized database, scheduling, reporting or trading is authorized.
+
+
+## 17.79 M11.4 combined normalized-store rebuild and recovery design (2026-11-20)
+
+M11.3 worker orchestration and all-ten-family CSV dispatch are now pinned-host accepted for synthetic fixtures (§17.78). Before adding another runtime feature, the next gate is proof that the **complete schema-v2 store** can be exported/imported, closed/reopened, and rebuilt from immutable source inputs without relying on the original DuckDB database's checkpoints or facts.
+
+### Existing implementation audit
+
+The existing `profile_tick_archive_writer.py` must not be treated as a complete M11.4 harness:
+
+- Its catalogue selector accepts only `ticks_XAUUSD_*.csv` paths and assigns the tick namespace.
+- Its rebuild initializer creates admission state plus tick fact tables and writes only through `write_tick_archive_facts()`.
+- Its exact comparator includes tick quality/facts and shared admission state, but not the other nine family fact/quality tables or JSON parent/child lineage.
+- Its DuckDB EXPORT/IMPORT and source-rebuild flow is useful precedent, but its existing acceptance is tick-scope only.
+
+By contrast, schema v2 requires all ten CSV families plus `snapshot_object_facts` and `snapshot_json_occurrences`; the one-shot normalized worker routes all ten CSV families and the separate JSON stream. Therefore no tick-only P1 profile result may be relabelled as full worker recovery/equivalence evidence.
+
+### Required M11.4 proof sequence
+
+1. **Table/identity inventory before implementation.** Enumerate every schema-v2 table, ordered columns/types/constraints, primary and foreign-key semantics, natural keys, generated IDs and timestamp fields. Define explicit stable projections. Do not blanket-ignore columns or assume UUIDs/timestamps are harmless. For CSV admission state, canonicalize generated epoch/decision identifiers through their source-path and event relationships while comparing all semantic fields. Keep JSON parent object IDs, source hashes, pointers, array indices and child values exact.
+2. **Complete synthetic source fixture.** Use a disposable read-only SQLite catalogue, immutable gzip archives and valid synthetic JSON snapshot objects. Cover all ten registered CSV families and JSON parent/child lineage, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope, manifest-before-clock dependency and representative nullable/Decimal/duplicate-occurrence cases. No real market archive is a software fixture.
+3. **Source-built baseline.** Initialize a fresh schema-v2 database explicitly, run the one-shot worker against that fixture and require a complete result. Capture a canonical digest for each table and family, not just aggregate row totals.
+4. **Export/import restore.** Close the source-built writer, EXPORT DATABASE into disposable Parquet/SQL files, IMPORT DATABASE into a different empty path, close it, then open it in a separate process and run strict schema-v2 preflight. Compare schema columns/constraints and exact canonical table contents. Probe malformed/incomplete export input and ensure it cannot be mistaken for a restored database.
+5. **Clean-source rebuild.** Build a third empty database from the same immutable SQLite/gzip/JSON inputs with no copy of the original DuckDB file, fact tables, admission rows or checkpoints. Require all source objects to be re-admitted from an empty schema-v2 state. Compare it with the source-built and imported stores across all CSV family facts/quality, admission semantics, manifest/clock binding and JSON parent/child occurrences. This proves source reproducibility from the archive, not an independent parser implementation; say so explicitly.
+6. **Restart and replay.** In separate processes, close/reopen the restored and rebuilt stores, rerun schema preflight, run the worker again and prove exact replay/no-op without fact, quality, event or checkpoint duplication. Verify writer lock release/reacquisition and read-only handoff.
+7. **Failure and cleanup.** Inject failure during export/import and before/after worker commits using disposable files. A failed restore must remain unaccepted and must not replace a valid source. All temporary databases, Parquet files and spill directories must be removed. Terminal output only; no persistent result logs unless specifically approved.
+
+### Plan challenge and boundaries
+
+- **False independence:** building a fresh DB with the same worker proves clean-source reproducibility and absence of dependency on old checkpoints; it does not prove a second parser implementation. Do not call it independent implementation validation.
+- **False equality:** equal row counts are insufficient. Compare ordered values, Decimal values, source hash/object provenance, ordinals, quality disposition, JSON pointers/indices, schema constraints and state relationships. Generated identifiers may be normalized only through an explicit stable mapping; all excluded volatile fields must be listed per table.
+- **Restore semantics:** an imported DB may preserve rows while losing or changing constraints/metadata. Validate the schema-v2 fingerprint and actual constraint definitions after import, not merely that IMPORT returned successfully.
+- **Scope creep:** do not add a daemon, scheduler, backup service, second writer, queue, production path or generalized restore framework. Keep the first acceptance harness finite, explicit, disposable and operator-invoked.
+- **Safety boundary:** synthetic acceptance first. Any later real-source profile must be separately reviewed against a fixed HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD source manifest and use scratch space outside the catalogue, immutable archive and Git worktree. No LIVE ingestion, production DB, Common Files access, reporting or trading is authorized by this design.
+
+Implementation starts only after this table/identity matrix and comparison protocol have been reviewed in PRD, architecture and architecture-short. The first code slice should be the synthetic complete-store recovery/equivalence test harness, not a new production worker mode.
