@@ -10,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import stat
+from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import duckdb
@@ -141,10 +143,28 @@ def _require_supported_duckdb_runtime() -> None:
         )
 
 
-def _required_schema_fingerprint(
+def _constraint_metadata_fields(
     db: duckdb.DuckDBPyConnection,
-) -> str:
-    """Fingerprint exact v2 columns and actual DuckDB constraint metadata."""
+) -> tuple[str, ...]:
+    """Return the exact constraint metadata fields supported by this runtime."""
+    metadata = db.execute("SELECT * FROM duckdb_constraints() LIMIT 0")
+    available_fields = {item[0] for item in metadata.description}
+    constraint_fields = list(_SCHEMA_CONSTRAINT_FIELDS)
+    if "is_deferred" in available_fields:
+        constraint_fields.append("is_deferred")
+    missing_fields = sorted(set(constraint_fields) - available_fields)
+    if missing_fields:
+        raise NormalizedStoreSchemaError(
+            "DuckDB constraint metadata is incomplete: "
+            + ", ".join(missing_fields)
+        )
+    return tuple(constraint_fields)
+
+
+def _read_required_schema_components(
+    db: duckdb.DuckDBPyConnection,
+) -> tuple[tuple[tuple[object, ...], ...], tuple[str, ...], tuple[tuple[object, ...], ...]]:
+    """Read exact v2 table columns and raw constraint metadata."""
     expected_tables = REQUIRED_TABLES | {SCHEMA_TABLE}
     actual_tables = _main_tables(db)
     if actual_tables != expected_tables:
@@ -163,53 +183,52 @@ def _required_schema_fingerprint(
 
     table_names = sorted(expected_tables)
     placeholders = ",".join("?" for _ in table_names)
-    columns = db.execute(
-        f"""
-        SELECT table_name, column_name, data_type,
-               ordinal_position, is_nullable
-        FROM information_schema.columns
-        WHERE table_schema = 'main'
-          AND table_name IN ({placeholders})
-        ORDER BY table_name, ordinal_position
-        """,
-        table_names,
-    ).fetchall()
+    columns = tuple(
+        tuple(row)
+        for row in db.execute(
+            f"""
+            SELECT table_name, column_name, data_type,
+                   ordinal_position, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = 'main'
+              AND table_name IN ({placeholders})
+            ORDER BY table_name, ordinal_position
+            """,
+            table_names,
+        ).fetchall()
+    )
     if {row[0] for row in columns} != expected_tables:
         raise NormalizedStoreSchemaError(
             "normalized store is missing required table columns"
         )
 
-    metadata = db.execute(
-        "SELECT * FROM duckdb_constraints() LIMIT 0"
-    )
-    available_fields = {item[0] for item in metadata.description}
-    constraint_fields = list(_SCHEMA_CONSTRAINT_FIELDS)
-    # Some DuckDB builds expose this field and some do not. Include it when
-    # present; the checked-in fingerprint then fails closed on metadata drift.
-    if "is_deferred" in available_fields:
-        constraint_fields.append("is_deferred")
-    missing_fields = sorted(set(constraint_fields) - available_fields)
-    if missing_fields:
-        raise NormalizedStoreSchemaError(
-            "DuckDB constraint metadata is incomplete: "
-            + ", ".join(missing_fields)
-        )
-
+    constraint_fields = _constraint_metadata_fields(db)
     selected_fields = ", ".join(constraint_fields)
-    constraints = db.execute(
-        f"""
-        SELECT {selected_fields}
-        FROM duckdb_constraints()
-        WHERE schema_name = 'main'
-          AND table_name IN ({placeholders})
-        ORDER BY schema_name, table_name, constraint_index
-        """,
-        table_names,
-    ).fetchall()
+    constraints = tuple(
+        tuple(row)
+        for row in db.execute(
+            f"""
+            SELECT {selected_fields}
+            FROM duckdb_constraints()
+            WHERE schema_name = 'main'
+              AND table_name IN ({placeholders})
+            ORDER BY schema_name, table_name, constraint_index
+            """,
+            table_names,
+        ).fetchall()
+    )
+    return columns, constraint_fields, constraints
 
+
+def _raw_schema_fingerprint(
+    columns: tuple[tuple[object, ...], ...],
+    constraint_fields: tuple[str, ...],
+    constraints: tuple[tuple[object, ...], ...],
+) -> str:
+    """Preserve the original pinned fingerprint over pristine DDL ordering."""
     payload = {
         "columns": [list(row) for row in columns],
-        "constraint_fields": constraint_fields,
+        "constraint_fields": list(constraint_fields),
         "constraints": [list(row) for row in constraints],
     }
     canonical = json.dumps(
@@ -219,6 +238,142 @@ def _required_schema_fingerprint(
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+def _semantic_constraint_rows(
+    constraints: tuple[tuple[object, ...], ...] | list[tuple[object, ...]],
+    constraint_fields: tuple[str, ...] | list[str],
+) -> tuple[str, ...]:
+    """Canonical constraint multiset, excluding only positional constraint_index.
+
+    DuckDB documents constraint_index as the constraint's position in its table
+    definition. EXPORT/IMPORT may reconstruct the same constraints at different
+    positions. All semantic fields, including generated names and FK targets,
+    remain part of this signature.
+    """
+    try:
+        positional_index = tuple(constraint_fields).index("constraint_index")
+    except ValueError as exc:
+        raise NormalizedStoreSchemaError(
+            "DuckDB constraint metadata has no constraint_index field"
+        ) from exc
+
+    canonical_rows = []
+    for row in constraints:
+        if len(row) != len(constraint_fields):
+            raise NormalizedStoreSchemaError(
+                "DuckDB constraint metadata row does not match its field declaration"
+            )
+        semantic_values = [
+            value
+            for index, value in enumerate(row)
+            if index != positional_index
+        ]
+        canonical_rows.append(
+            json.dumps(
+                semantic_values,
+                ensure_ascii=True,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    # Keep duplicate constraints significant: this is a multiset, not a set.
+    return tuple(sorted(canonical_rows))
+
+
+@lru_cache(maxsize=1)
+def _reference_schema_contract(
+) -> tuple[
+    tuple[tuple[object, ...], ...],
+    tuple[str, ...],
+    tuple[str, ...],
+    str,
+]:
+    """Build and pin the expected schema contract from the checked-in DDL.
+
+    The reference database is in-memory and never touches a user's database
+    file. Its original positional fingerprint must still match the checked-in
+    v2 constant, so a DDL change cannot silently redefine the contract.
+    """
+    reference_db = duckdb.connect(":memory:")
+    try:
+        initialize_source_family_storage(reference_db)
+        initialize_json_snapshot_schema(reference_db)
+        reference_db.execute(
+            f"""
+            CREATE TABLE {SCHEMA_TABLE} (
+                schema_name VARCHAR PRIMARY KEY,
+                schema_version INTEGER NOT NULL,
+                schema_fingerprint VARCHAR NOT NULL,
+                initialized_at TIMESTAMP NOT NULL
+            )
+            """
+        )
+        columns, constraint_fields, constraints = _read_required_schema_components(
+            reference_db
+        )
+        pinned_fingerprint = _raw_schema_fingerprint(
+            columns,
+            constraint_fields,
+            constraints,
+        )
+        if pinned_fingerprint != EXPECTED_SCHEMA_FINGERPRINT:
+            raise NormalizedStoreSchemaError(
+                "checked-in schema v2 DDL no longer matches its independently pinned fingerprint: "
+                f"{pinned_fingerprint}"
+            )
+        return (
+            columns,
+            constraint_fields,
+            _semantic_constraint_rows(constraints, constraint_fields),
+            pinned_fingerprint,
+        )
+    finally:
+        reference_db.close()
+
+
+def _required_schema_fingerprint(
+    db: duckdb.DuckDBPyConnection,
+) -> str:
+    """Validate exact v2 semantics while tolerating catalog-position changes."""
+    actual_columns, actual_fields, actual_constraints = (
+        _read_required_schema_components(db)
+    )
+    (
+        expected_columns,
+        expected_fields,
+        expected_semantic_constraints,
+        expected_fingerprint,
+    ) = _reference_schema_contract()
+
+    if actual_columns != expected_columns:
+        raise NormalizedStoreSchemaError(
+            "normalized store live column fingerprint differs from the checked-in schema v2 contract"
+        )
+    if actual_fields != expected_fields:
+        raise NormalizedStoreSchemaError(
+            "normalized store DuckDB constraint metadata fields differ from the checked-in schema v2 contract"
+        )
+
+    actual_semantic_constraints = _semantic_constraint_rows(
+        actual_constraints,
+        actual_fields,
+    )
+    expected_counts = Counter(expected_semantic_constraints)
+    actual_counts = Counter(actual_semantic_constraints)
+    if actual_counts != expected_counts:
+        missing = list((expected_counts - actual_counts).elements())
+        unexpected = list((actual_counts - expected_counts).elements())
+        raise NormalizedStoreSchemaError(
+            "normalized store live semantic constraint fingerprint differs from the checked-in schema v2 contract "
+            f"(missing={len(missing)}, unexpected={len(unexpected)}, "
+            f"missing_sample={missing[:3]!r}, unexpected_sample={unexpected[:3]!r})"
+        )
+
+    # Return the original pinned fingerprint. The live constraints have been
+    # matched as a multiset against the exact DDL that independently produces
+    # this value; only their non-semantic catalog positions were normalized.
+    return expected_fingerprint
 
 
 def preflight_normalized_store(

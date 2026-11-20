@@ -428,21 +428,22 @@ def _schema_metadata(db: duckdb.DuckDBPyConnection) -> tuple[Any, ...]:
             f"schema-v2 table set differs: expected={EXPECTED_TABLES!r}, actual={names!r}"
         )
     metadata = []
-    fields = tuple(store_schema._SCHEMA_CONSTRAINT_FIELDS)
+    fields = store_schema._constraint_metadata_fields(db)
     selected = ", ".join(fields)
     for table in EXPECTED_TABLES:
         columns = tuple(db.execute(f"PRAGMA table_info('{table}')").fetchall())
-        constraints = tuple(
-            _freeze_metadata_value(row)
-            for row in db.execute(
-                f"""
-                SELECT {selected}
-                FROM duckdb_constraints()
-                WHERE schema_name='main' AND table_name=?
-                ORDER BY constraint_index
-                """,
-                (table,),
-            ).fetchall()
+        raw_constraints = db.execute(
+            f"""
+            SELECT {selected}
+            FROM duckdb_constraints()
+            WHERE schema_name='main' AND table_name=?
+            ORDER BY constraint_index
+            """,
+            (table,),
+        ).fetchall()
+        constraints = store_schema._semantic_constraint_rows(
+            raw_constraints,
+            fields,
         )
         metadata.append((table, columns, constraints))
     if info.table_count != 29:
@@ -492,11 +493,22 @@ def _schema_fingerprint_snapshot(db: duckdb.DuckDBPyConnection) -> dict[str, Any
     column_fields = (
         "table_name", "column_name", "data_type", "ordinal_position", "is_nullable"
     )
+    semantic_constraints = {
+        table: store_schema._semantic_constraint_rows(
+            [
+                tuple(record[field] for field in fields)
+                for record in records
+            ],
+            fields,
+        )
+        for table, records in by_table.items()
+    }
     return {
         "fingerprint": store_schema._required_schema_fingerprint(db),
         "constraint_fields": tuple(fields),
         "columns": [dict(zip(column_fields, row, strict=True)) for row in columns],
         "constraints": by_table,
+        "semantic_constraints": semantic_constraints,
     }
 
 
@@ -601,6 +613,23 @@ def _schema_fingerprint_difference(
                     "restored_only_sample": restored_only[:3],
                 })
 
+        semantic_constraint_differences = []
+        for table in sorted(source["semantic_constraints"]):
+            source_rows = source["semantic_constraints"][table]
+            restored_rows = restored["semantic_constraints"][table]
+            source_counter = Counter(source_rows)
+            restored_counter = Counter(restored_rows)
+            source_only = list((source_counter - restored_counter).elements())
+            restored_only = list((restored_counter - source_counter).elements())
+            if source_only or restored_only:
+                semantic_constraint_differences.append({
+                    "table": table,
+                    "source_only_count": len(source_only),
+                    "restored_only_count": len(restored_only),
+                    "source_only_sample": source_only[:3],
+                    "restored_only_sample": restored_only[:3],
+                })
+
         return {
             "expected_fingerprint": store_schema.EXPECTED_SCHEMA_FINGERPRINT,
             "source_fingerprint": source["fingerprint"],
@@ -609,6 +638,7 @@ def _schema_fingerprint_difference(
             "constraint_fields_restored": restored["constraint_fields"],
             "column_differences": column_differences,
             "constraint_differences": constraint_differences,
+            "semantic_constraint_differences": semantic_constraint_differences,
         }
     finally:
         restored_db.close()

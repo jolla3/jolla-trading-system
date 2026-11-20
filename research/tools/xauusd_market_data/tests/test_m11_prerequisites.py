@@ -332,6 +332,60 @@ class NormalizedStoreSchemaTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.db.close()
 
+    def test_constraint_signature_ignores_only_duckdb_catalog_position(self) -> None:
+        fields = store_schema._SCHEMA_CONSTRAINT_FIELDS + ("is_deferred",)
+        source = (
+            "main",
+            "child",
+            4,
+            "FOREIGN KEY",
+            "FOREIGN KEY (parent_id) REFERENCES parent(id)",
+            None,
+            [1],
+            ["parent_id"],
+            "child_parent_id_fkey",
+            "parent",
+            ["id"],
+            False,
+        )
+        restored = list(source)
+        restored[fields.index("constraint_index")] = 19
+        self.assertEqual(
+            store_schema._semantic_constraint_rows([source], fields),
+            store_schema._semantic_constraint_rows([tuple(restored)], fields),
+        )
+
+        # Every semantic field remains part of the signature, including
+        # deferred status, names, expressions, affected columns and FK target.
+        mutations = {
+            "schema_name": "other",
+            "table_name": "other_child",
+            "constraint_type": "UNIQUE",
+            "constraint_text": "UNIQUE(parent_id)",
+            "expression": "parent_id IS NOT NULL",
+            "constraint_column_indexes": [2],
+            "constraint_column_names": ["other_parent_id"],
+            "constraint_name": "different_constraint_name",
+            "referenced_table": "other_parent",
+            "referenced_column_names": ["other_id"],
+            "is_deferred": True,
+        }
+        for field, changed_value in mutations.items():
+            with self.subTest(field=field):
+                changed = list(source)
+                changed[fields.index(field)] = changed_value
+                self.assertNotEqual(
+                    store_schema._semantic_constraint_rows([source], fields),
+                    store_schema._semantic_constraint_rows([tuple(changed)], fields),
+                )
+
+        # Duplicate metadata rows remain significant rather than collapsing
+        # into a set.
+        self.assertEqual(
+            len(store_schema._semantic_constraint_rows([source, source], fields)),
+            2,
+        )
+
     def test_preflight_requires_explicit_initialization_and_all_tables(self) -> None:
         with self.assertRaises(store_schema.NormalizedStoreSchemaError):
             store_schema.preflight_normalized_store(self.db)
