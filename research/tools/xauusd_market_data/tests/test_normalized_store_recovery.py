@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from decimal import Decimal
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -449,6 +450,131 @@ def _schema_metadata(db: duckdb.DuckDBPyConnection) -> tuple[Any, ...]:
             f"schema-v2 preflight reported {info.table_count} tables rather than 29"
         )
     return (info.schema_name, info.schema_version, info.schema_fingerprint, tuple(metadata))
+
+
+def _schema_fingerprint_snapshot(db: duckdb.DuckDBPyConnection) -> dict[str, Any]:
+    """Capture the exact raw column/constraint inputs used by the schema fingerprint."""
+    table_names = sorted(store_schema.REQUIRED_TABLES | {store_schema.SCHEMA_TABLE})
+    placeholders = ",".join("?" for _ in table_names)
+    columns = db.execute(
+        f"""
+        SELECT table_name, column_name, data_type, ordinal_position, is_nullable
+        FROM information_schema.columns
+        WHERE table_schema='main' AND table_name IN ({placeholders})
+        ORDER BY table_name, ordinal_position
+        """,
+        table_names,
+    ).fetchall()
+
+    metadata = db.execute("SELECT * FROM duckdb_constraints() LIMIT 0")
+    available_fields = {item[0] for item in metadata.description}
+    fields = list(store_schema._SCHEMA_CONSTRAINT_FIELDS)
+    if "is_deferred" in available_fields:
+        fields.append("is_deferred")
+    if set(fields) - available_fields:
+        raise RecoveryEquivalenceError(
+            "cannot diagnose schema fingerprint: DuckDB constraint metadata fields are missing"
+        )
+    selected = ", ".join(fields)
+    constraints = db.execute(
+        f"""
+        SELECT {selected}
+        FROM duckdb_constraints()
+        WHERE schema_name='main' AND table_name IN ({placeholders})
+        ORDER BY schema_name, table_name, constraint_index
+        """,
+        table_names,
+    ).fetchall()
+    by_table: dict[str, list[dict[str, Any]]] = {name: [] for name in table_names}
+    for row in constraints:
+        record = dict(zip(fields, row, strict=True))
+        by_table[record["table_name"]].append(record)
+    column_fields = (
+        "table_name", "column_name", "data_type", "ordinal_position", "is_nullable"
+    )
+    return {
+        "fingerprint": store_schema._required_schema_fingerprint(db),
+        "constraint_fields": tuple(fields),
+        "columns": [dict(zip(column_fields, row, strict=True)) for row in columns],
+        "constraints": by_table,
+    }
+
+
+def _schema_fingerprint_difference(
+    source_path: Path,
+    restored_path: Path,
+) -> dict[str, Any]:
+    """Explain source-vs-restore fingerprint drift without relaxing preflight."""
+    source_db = duckdb.connect(str(source_path), read_only=True)
+    restored_db = duckdb.connect(str(restored_path), read_only=True)
+    try:
+        source = _schema_fingerprint_snapshot(source_db)
+        restored = _schema_fingerprint_snapshot(restored_db)
+
+        def counter_delta(
+            left_rows: list[dict[str, Any]],
+            right_rows: list[dict[str, Any]],
+        ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+            left_counter = Counter(
+                json.dumps(row, sort_keys=True, default=str, separators=(",", ":"))
+                for row in left_rows
+            )
+            right_counter = Counter(
+                json.dumps(row, sort_keys=True, default=str, separators=(",", ":"))
+                for row in right_rows
+            )
+            left_only = [
+                json.loads(item)
+                for item, count in (left_counter - right_counter).items()
+                for _ in range(count)
+            ]
+            right_only = [
+                json.loads(item)
+                for item, count in (right_counter - left_counter).items()
+                for _ in range(count)
+            ]
+            return left_only, right_only
+
+        source_column_only, restored_column_only = counter_delta(
+            source["columns"], restored["columns"]
+        )
+        column_differences = []
+        if source_column_only or restored_column_only:
+            column_differences.append({
+                "source_only_count": len(source_column_only),
+                "restored_only_count": len(restored_column_only),
+                "source_only_sample": source_column_only[:5],
+                "restored_only_sample": restored_column_only[:5],
+            })
+
+        constraint_differences = []
+        for table in sorted(source["constraints"]):
+            source_rows = source["constraints"][table]
+            restored_rows = restored["constraints"][table]
+            source_only, restored_only = counter_delta(source_rows, restored_rows)
+            if source_only or restored_only:
+                constraint_differences.append({
+                    "table": table,
+                    "source_constraint_count": len(source_rows),
+                    "restored_constraint_count": len(restored_rows),
+                    "source_only_count": len(source_only),
+                    "restored_only_count": len(restored_only),
+                    "source_only_sample": source_only[:3],
+                    "restored_only_sample": restored_only[:3],
+                })
+
+        return {
+            "expected_fingerprint": store_schema.EXPECTED_SCHEMA_FINGERPRINT,
+            "source_fingerprint": source["fingerprint"],
+            "restored_fingerprint": restored["fingerprint"],
+            "constraint_fields_source": source["constraint_fields"],
+            "constraint_fields_restored": restored["constraint_fields"],
+            "column_differences": column_differences,
+            "constraint_differences": constraint_differences,
+        }
+    finally:
+        restored_db.close()
+        source_db.close()
 
 
 def _canonical_identity_maps(
@@ -1130,7 +1256,20 @@ def _process_profile(root: Path) -> dict[str, Any]:
     with locked_duckdb_connection(imported_database) as db:
         db.execute(f"IMPORT DATABASE {_sql_literal(export_directory)}")
     import_elapsed_ns = time.perf_counter_ns() - import_started_ns
-    imported_counts = _assert_complete_store(imported_database)
+    try:
+        imported_counts = _assert_complete_store(imported_database)
+    except store_schema.NormalizedStoreSchemaError as exc:
+        # Keep preflight fail-closed, but expose the exact metadata delta before
+        # the temporary harness cleans up the source and restored databases.
+        diagnostic = _schema_fingerprint_difference(
+            source_database,
+            imported_database,
+        )
+        raise RecoveryEquivalenceError(
+            "restored DB2 failed schema-v2 preflight before row comparison: "
+            f"{exc}; raw source-vs-restored schema fingerprint difference="
+            + json.dumps(diagnostic, sort_keys=True, separators=(",", ":"), default=str)
+        ) from exc
     if imported_counts != source_counts:
         raise RecoveryEquivalenceError("restored import table counts differ from source-built database")
     exact_comparison_started_ns = time.perf_counter_ns()
