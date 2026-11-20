@@ -3973,7 +3973,7 @@ Schema v2 instead contains all ten CSV families and JSON snapshot parent/child l
 - DuckDB import success does not prove constraints/fingerprint survived; run schema-v2 preflight and constraint comparison after reopening.
 - Avoid a generic backup framework, scheduler, background service, queue or second production writer.
 
-**No code is authorized by this design entry.** First complete/review the per-table identity projection matrix and synthetic test protocol; then implement the dedicated test-only acceptance harness. After synthetic recovery/equivalence passes, review real-source profile selection separately. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized.#### M11.4 identity matrix and canonicalization contract
+**Design-first transition:** the per-table identity projection matrix and synthetic acceptance protocol above were written before the first code. A dedicated test-only recovery harness is now staged below. It is not yet host-validated. After synthetic recovery/equivalence passes, review real-source profile selection separately. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized.#### M11.4 identity matrix and canonicalization contract
 
 Schema-v2 contains exactly 29 main tables: four admission tables, twenty CSV fact/quality tables, two cross-family dependency tables, two JSON lineage tables and the schema marker. Use `normalized_store_schema.REQUIRED_TABLES` plus `SCHEMA_TABLE` as the only table allow-list; assert the count is 29.
 
@@ -4013,3 +4013,24 @@ Measure phase time, RSS, database/WAL bytes, export size, import/rebuild and com
 **Challenge:** equal row counts do not prove equivalence; generated epoch/decision IDs cannot be compared literally; duplicated semantic event keys must cause failure; import fidelity and fresh-rebuild logical equivalence are different contracts; a rebuild with the same worker demonstrates source reproducibility, not independent parser correctness. Do not add a generic backup framework, scheduler, service, queue or a second writer.
 
 A real cadence-derived SLO is a separate, later evidence gate. Derive it from a reviewed exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD population: poll intervals and batch/record arrival, completed archive cadence, JSON snapshot cadence, backlog drain and measured end-to-end resource profile. Calculate freshness/drain targets from those observations and confirm against a separately pinned manifest. Do not assign a numeric SLO from a synthetic fixture or infer it from a nominal collector timer. No LIVE ingestion or production DB is authorized.
+
+#### M11.4 complete schema-v2 recovery harness staged (2026-11-20) — host validation pending
+
+New test module: `research/tools/xauusd_market_data/tests/test_normalized_store_recovery.py`. It has one full disposable integration test. **No test result is claimed yet.**
+
+The harness registers the ten canonical CSV families and one rich JSON fixture into one SQLite catalogue plus immutable gzip archive. It explicitly initializes DB1 and populates it via the actual one-shot worker; exports/imports into DB2; explicitly initializes empty DB3 and repopulates it via a second worker run against the same read-only source inputs. No normalized rows, admission history or checkpoints are copied from DB1 to DB3.
+
+Checks include:
+- Exact schema-v2 preflight, all 29 tables, ordered columns/nullability/actual constraints, and non-empty fact/quality, manifest/clock and JSON lineage tables.
+- DB1→DB2 exact ordered row and schema/constraint comparison, with no timestamp/ID normalization.
+- DB1/DB2→DB3 canonical comparison using the table matrix above. Generated epoch IDs map by natural namespace/run/path; decision IDs map by semantic event identity; the mapping includes `active_source_epoch_id`, opening/closing decision IDs and quarantine-event references. Ambiguous event mappings stop the comparison.
+- Exact hashes, ordinals, Decimal values, CSV fact/quality/provenance, manifest scope/binding and JSON parent hashes/pointers/indices/child values remain unchanged. Only six declared system timestamps are normalized during clean-source rebuild comparison.
+- Negative probes for fact, source hash, quality issue JSON and JSON child value drift; malformed export rejection; and removal of `tick_facts.bid` NOT NULL, which must fail schema-v2 preflight.
+- Writer→read-only reader→writer child-process handoff with strict preflight, row counts and per-table row hashes; replay against DB1/DB2/DB3 requires ten CSV NOOPs and one JSON NOOP, with complete exact per-table state unchanged.
+- Source catalogue/archive SHA-256 unchanged and full temporary root cleaned. The terminal report includes phase timings, process RSS, DB/WAL and export sizes.
+
+**Known claim limit:** DB3 is an independent build from immutable source files and an empty normalized database, but it uses the same production worker/adapter implementation as DB1. This proves source reproducibility and removal of dependency on DB1 checkpoints/facts; it does not validate an independent parser implementation.
+
+**Pinned-host status:** pending. Run the recovery module followed by the complete `-B -W always::ResourceWarning` research suite under DuckDB 2.0.0. The new module prints one `M11_4_RECOVERY_PROFILE` JSON line to terminal on success and leaves no result file. A failure must be fixed and all gates rerun. Do not use real HFM LIVE catalogue/archive objects or the production database.
+
+Synthetic profiling is not a cadence SLO. A numeric SLO remains deferred until separately reviewed exact-scope real arrival/cadence and confirmatory performance evidence exists. No LIVE ingestion, production DB, collector/Common Files access, scheduler, reporting or trading is authorized.
