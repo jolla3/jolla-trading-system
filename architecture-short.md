@@ -1034,3 +1034,13 @@ Worker module and 14 dedicated tests are committed at `0181d129475cdc13c866827a3
 
 **Known test coverage gap:** worker-specific end-to-end subprocess tests currently exercise the tick CSV route only. Ten-family dispatcher parity has separate tests; integrated worker routing for the other nine families, worker-level DEFER/quarantine/page-error and exit-precedence cases still need explicit coverage. Do not treat the worker as accepted yet. Pull and run focused worker tests plus the complete warning-visible suite on the pinned host. No LIVE ingestion, production DB, Common Files access, scheduling, reporting or trading is authorized. Independent rebuild, restore and resource-profile gates follow synthetic worker acceptance.
 
+
+## 77. M11.3 worker orchestration acceptance hardening (2026-11-20)
+
+Initial worker synthetic acceptance passed at branch head `90d3a9dab2bc52a3f6617b68dc69dbe52a330e79`: worker tests **14/14**, full research suite **553/553**, DuckDB 2.0.0, no ResourceWarning. This covers tick CSV and JSON insert/replay, manifest gate page/run boundaries, CLI/schema guards and CSV/JSON SIGKILL before/after COMMIT.
+
+Remaining worker-specific gates: one real disposable SQLite/gzip/DuckDB worker run for all ten exact CSV families, including verified manifest before clock; explicit DEFER/no-checkpoint-advance; typed catalogue-integrity quarantine/readback; transient errors never quarantine; CSV/JSON page-failure isolation vs unexpected fatal stop; JSON archive-transient classification; and exit precedence 3 > 1 > 2 > 0. The current dispatcher route map and per-adapter tests do not substitute for worker-level inventory-to-persistence integration.
+
+Use canonical adapter headers/row builders, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope and synthetic fixtures only. A mocked DEFER result proves classification only, not source-admission partial-tail behavior; prefer a real partial-tail append. Page errors have no safe continuation cursor. Never quarantine transient I/O or continue after an unknown transaction outcome.
+
+After implementation, require focused worker, dispatcher and full pinned-host warning-visible suite results before acceptance. Independent rebuild, restore/reopen and resource profiling remain separate later gates. No LIVE admission, production database, scheduling, reporting or trading is authorized. Full design/challenge: PRD §17.77 and architecture §16.8.77.
