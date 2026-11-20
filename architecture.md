@@ -3906,11 +3906,11 @@ After implementation, run focused worker tests, ten-family dispatcher tests and 
 
 
 
-### 16.8.78 M11.3 expanded worker coverage staged (2026-11-20)
+### 16.8.78 M11.3 expanded worker coverage — pinned-host synthetic acceptance (2026-11-20)
 
 Expanded worker coverage contains **26 worker-specific tests**. The partial-tail fixture metadata correction is test-only commit `0eeeaf97deaa556511b9f1583032f38129a0a020`. Pinned-host synthetic acceptance **PASSED** at branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa` on 2026-11-20 with DuckDB 2.0.0. The earlier 14/14 worker and 553/553 full-suite result at `90d3a9d` remains historical evidence for the preceding 14-test implementation only.
 
-The additional real-fixture coverage now attempts to prove:
+The validated real-fixture coverage proves at this synthetic scope:
 - all ten source families through actual inventory, immutable archive verification, admission and family fact writers, including manifest-first and the actual VERIFIED_XAUUSD clock binding;
 - a real partial-tail append returning DEFER/exit 2 without advancing the accepted checkpoint cursor/hash;
 - typed catalogue-integrity quarantine persisted and read back as QUARANTINED;
