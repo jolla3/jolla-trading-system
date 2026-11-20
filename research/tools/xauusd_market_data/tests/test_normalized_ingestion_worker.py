@@ -986,6 +986,54 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
         finally:
             db.close()
 
+
+    def test_typed_csv_page_integrity_stops_only_csv_without_quarantine(self) -> None:
+        error = worker.csv_catalogue.CatalogueIntegrityError(
+            "INVENTORY_CORRUPT",
+            "synthetic unreadable candidate inventory",
+        )
+        with mock.patch.object(
+            worker.csv_catalogue,
+            "read_source_path_inventory_page",
+            side_effect=error,
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_INTEGRITY)
+        self.assertEqual(result.summary["csv"]["stopped_reason"], "CATALOGUE_INTEGRITY")
+        self.assertFalse(result.summary["csv"]["complete"])
+        self.assertTrue(result.summary["json"]["complete"])
+        self.assertEqual(result.summary["quarantined"], 0)
+
+    def test_unknown_csv_admission_failure_is_fatal_and_stops_worker(self) -> None:
+        self._register_tick_source(source_run_id="worker-fatal-admission-run")
+        with mock.patch.object(
+            worker,
+            "apply_snapshot",
+            side_effect=RuntimeError("synthetic unclassified writer failure"),
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_FATAL)
+        self.assertEqual(result.summary["csv"]["stopped_reason"], "ADMISSION_WRITE_FAILURE")
+        self.assertEqual(result.summary["fatal_failures"], 1)
+        self.assertEqual(result.summary["json"]["pages"], 0)
+        self.assertFalse(result.summary["json"]["complete"])
+
+    def test_unexpected_json_page_error_is_fatal_after_csv_completes(self) -> None:
+        with mock.patch.object(
+            worker.json_storage,
+            "read_catalogued_snapshot_page",
+            side_effect=RuntimeError("synthetic unexpected JSON page failure"),
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_FATAL)
+        self.assertTrue(result.summary["csv"]["complete"])
+        self.assertEqual(result.summary["json"]["stopped_reason"], "UNEXPECTED_PAGE_ERROR")
+        self.assertFalse(result.summary["json"]["complete"])
+        self.assertEqual(result.summary["fatal_failures"], 1)
+
     def test_real_partial_tail_append_is_deferred_without_checkpoint_advance(self) -> None:
         run_id, relative_path = self._register_tick_source(source_run_id="worker-defer-run")
         first = worker.run_worker(self._config())
