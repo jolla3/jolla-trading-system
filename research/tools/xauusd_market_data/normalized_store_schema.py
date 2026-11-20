@@ -132,7 +132,6 @@ def _main_tables(db: duckdb.DuckDBPyConnection) -> frozenset[str]:
     return frozenset(row[0] for row in rows)
 
 
-
 def _require_supported_duckdb_runtime() -> None:
     version = getattr(duckdb, "__version__", None)
     if version != SUPPORTED_DUCKDB_VERSION:

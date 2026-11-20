@@ -8,6 +8,7 @@ the CSV source-family dispatcher.
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -23,7 +24,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
 
 import duckdb
-import errno
 
 import archive_catalogue as catalogue
 import publish_snapshots as publisher
@@ -186,6 +186,17 @@ def _require_catalogue_file(path: Path) -> None:
         raise SnapshotLineageError(
             f"existing regular non-symlink read-only catalogue is required: {path}"
         )
+
+
+def _rollback_catalogue_read(connection: sqlite3.Connection | None) -> None:
+    if connection is None or not connection.in_transaction:
+        return
+    try:
+        connection.execute("ROLLBACK")
+    except sqlite3.Error:
+        # Closing the connection in the caller's finally block releases any
+        # remaining read transaction without hiding the original read error.
+        pass
 
 
 @dataclass(frozen=True)
@@ -461,18 +472,15 @@ def read_catalogued_snapshot_page(
         connection.execute("COMMIT")
         return SnapshotCataloguePage(rows, next_cursor, has_more)
     except SnapshotLineageError:
-        if connection is not None and connection.in_transaction:
-            connection.execute("ROLLBACK")
+        _rollback_catalogue_read(connection)
         raise
     except sqlite3.Error as exc:
-        if connection is not None and connection.in_transaction:
-            connection.execute("ROLLBACK")
+        _rollback_catalogue_read(connection)
         _raise_catalogue_sqlite_error(
             exc, "cannot read bounded snapshot catalogue page"
         )
     except OSError as exc:
-        if connection is not None and connection.in_transaction:
-            connection.execute("ROLLBACK")
+        _rollback_catalogue_read(connection)
         _raise_catalogue_os_error(
             exc, "cannot open snapshot catalogue for read-only paging"
         )
@@ -570,14 +578,17 @@ def read_catalogued_snapshot_rows(
         connection.execute("COMMIT")
         return rows
     except SnapshotLineageError:
-        if connection is not None and connection.in_transaction:
-            connection.execute("ROLLBACK")
+        _rollback_catalogue_read(connection)
         raise
     except sqlite3.Error as exc:
-        if connection is not None and connection.in_transaction:
-            connection.execute("ROLLBACK")
+        _rollback_catalogue_read(connection)
         _raise_catalogue_sqlite_error(
             exc, "cannot read consistent snapshot catalogue view"
+        )
+    except OSError as exc:
+        _rollback_catalogue_read(connection)
+        _raise_catalogue_os_error(
+            exc, "cannot open snapshot catalogue for read-only inventory"
         )
     finally:
         if connection is not None:
@@ -618,7 +629,15 @@ def _safe_archive_path(archive_root: Path, relative: str) -> Path:
             _raise_archive_os_error(exc, "cannot inspect catalogued snapshot archive path")
         if stat.S_ISLNK(details.st_mode):
             raise SnapshotLineageError("snapshot archive path contains a symlink")
-    if not current.is_file():
+    try:
+        final_details = current.lstat()
+    except FileNotFoundError as exc:
+        raise SnapshotLineageError(
+            f"catalogued snapshot archive path is missing: {current}"
+        ) from exc
+    except OSError as exc:
+        _raise_archive_os_error(exc, "cannot inspect catalogued snapshot archive file")
+    if not stat.S_ISREG(final_details.st_mode):
         raise SnapshotLineageError("snapshot archive is not a regular file")
     try:
         current.resolve(strict=True).relative_to(root.resolve(strict=True))
