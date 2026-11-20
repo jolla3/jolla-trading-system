@@ -966,6 +966,14 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 db.execute("SELECT COUNT(*) FROM source_admission_events WHERE event_type='BASELINE_ACCEPTED'").fetchone()[0],
                 10,
             )
+            self.assertEqual(
+                db.execute("SELECT scope_status FROM collector_manifest_run_scope").fetchone(),
+                ("VERIFIED_XAUUSD",),
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM clock_source_manifest_bindings").fetchone()[0],
+                1,
+            )
             for table in (
                 "tick_facts",
                 POLL_FACT_TABLE,
@@ -1040,7 +1048,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
         self.assertEqual(first.exit_code, worker.EXIT_COMPLETE)
         self.assertEqual(first.summary["csv"]["actions"]["BASELINE"], 1)
 
-        self._append_tick_partial_tail(run_id=run_id, relative_path=relative_path)
+        deferred_digest = self._append_tick_partial_tail(run_id=run_id, relative_path=relative_path)
         deferred = worker.run_worker(self._config())
 
         self.assertEqual(deferred.exit_code, worker.EXIT_RETRYABLE, deferred.summary)
@@ -1052,12 +1060,13 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
         try:
             checkpoint = db.execute(
                 """
-                SELECT accepted_observation_id, record_count, source_sha256
+                SELECT accepted_observation_id, accepted_observation_count,
+                       record_count, source_sha256
                 FROM source_path_checkpoints
                 """
             ).fetchone()
-            self.assertEqual(checkpoint[0:2], (1, 1))
-            self.assertNotEqual(checkpoint[2], "")
+            self.assertEqual(checkpoint[0:3], (1, 1, 1))
+            self.assertNotEqual(checkpoint[3], deferred_digest)
             state = db.execute(
                 "SELECT state FROM source_path_control WHERE run_id=? AND source_relative_path=?",
                 (run_id, relative_path),
