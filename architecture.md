@@ -3973,4 +3973,43 @@ Schema v2 instead contains all ten CSV families and JSON snapshot parent/child l
 - DuckDB import success does not prove constraints/fingerprint survived; run schema-v2 preflight and constraint comparison after reopening.
 - Avoid a generic backup framework, scheduler, background service, queue or second production writer.
 
-**No code is authorized by this design entry.** First complete/review the per-table identity projection matrix and synthetic test protocol; then implement the dedicated test-only acceptance harness. After synthetic recovery/equivalence passes, review real-source profile selection separately. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized.
+**No code is authorized by this design entry.** First complete/review the per-table identity projection matrix and synthetic test protocol; then implement the dedicated test-only acceptance harness. After synthetic recovery/equivalence passes, review real-source profile selection separately. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized.#### M11.4 identity matrix and canonicalization contract
+
+Schema-v2 contains exactly 29 main tables: four admission tables, twenty CSV fact/quality tables, two cross-family dependency tables, two JSON lineage tables and the schema marker. Use `normalized_store_schema.REQUIRED_TABLES` plus `SCHEMA_TABLE` as the only table allow-list; assert the count is 29.
+
+| Tables | Key | Canonical rebuild fields |
+|---|---|---|
+| `source_path_epochs` | generated `source_epoch_id`; natural key namespace/run/path plus epoch ordinal | map epoch ID by natural path; map opening/closing decision IDs; normalize `opened_at, closed_at` |
+| `source_path_checkpoints` | `source_epoch_id` | map epoch; normalize `updated_at`; all checkpoint provenance/cursor values exact |
+| `source_path_control` | namespace/run/path | map active epoch and quarantine event; normalize `updated_at`; state/cursor exact |
+| `source_admission_events` | generated `decision_id`; semantic key namespace/run/path/event type/observation/object/relationship/reason | map decision and epoch; normalize `occurred_at`; detail/evidence/ruleset exact |
+| Ten CSV quality tables | epoch + data-record ordinal | map epoch only; source object/hash, disposition and issue JSON exact |
+| Ten CSV fact tables | epoch + data-record ordinal | map epoch only; all other fields exact, including Decimal and source clock strings |
+| `collector_manifest_run_scope` | source epoch | map epoch only; verified scope and manifest provenance exact |
+| `clock_source_manifest_bindings` | clock source epoch | map both clock/manifest epochs; normalize `bound_at`; binding provenance exact |
+| `snapshot_object_facts` | immutable snapshot object ID | exact equality |
+| `snapshot_json_occurrences` | parent object ID + JSON pointer | exact equality, including parent hash, collection pointer, array index, family, kind and value JSON |
+| `normalized_store_schema` | schema name | exact version/fingerprint; normalize only `initialized_at` for rebuild |
+
+The ten quality tables are tick, poll metrics, collector events, quote snapshots, manifest entries, clock samples, completed bars, forming-bar samples, sessions and symbol specifications. Their paired fact tables use the corresponding names in schema v2. The two dependency tables are manifest run scope and clock/manifest binding. Each table's primary-key positions, ordered columns/types/nullability and actual DuckDB constraints are introspected. Only the generated identifiers/system timestamps listed above can be canonicalized. Raw source times, CSV facts, object hashes, JSON payload-derived identities and child values are never normalized.
+
+Two modes are distinct: source→IMPORT requires exact values in every column and exact constraint/schema equality; source→fresh rebuild applies only the explicit epoch/event mapping and volatile timestamp normalization above. The acceptance fixture has exactly one baseline epoch per CSV path and one baseline event per path; ambiguous mappings fail closed. No columns are silently dropped.
+
+#### M11.4 implementation, challenge and measurement protocol
+
+Implement the first proof as a test-only disposable integration harness. Register all ten canonical CSV family fixtures and one rich valid JSON snapshot in a single SQLite catalogue + immutable archive. Explicitly initialize a source DB, populate it using the actual worker, EXPORT the closed DB, IMPORT into a different empty DB, and build a third empty DB from the same read-only source inputs. Do not copy facts, checkpoints or admission state from DB1 into DB3.
+
+Require:
+- all 29 tables; populated ten quality/fact pairs, manifest scope, clock binding, JSON parent and child lineage;
+- post-import schema-v2 preflight and exact schema/constraint/ordered-row comparison;
+- complete 29-table comparison to the clean-source rebuild using the matrix;
+- deliberate negative comparator probes for a fact value, provenance/quality value and JSON child value, each rejected;
+- failure for incomplete export and missing/changed constraints;
+- writer→reader→writer child-process reopen/lock handoff, followed by worker replay against all DBs with CSV NOOP x10 and JSON NOOP, with no row/event/child/checkpoint duplication;
+- source catalogue/archive SHA-256 unchanged and automatic cleanup of every database, export, Parquet and spill artifact.
+
+Measure phase time, RSS, database/WAL bytes, export size, import/rebuild and comparison cost. Synthetic numbers are diagnostic only. Existing tick P1 profiler results are not whole-store acceptance.
+
+**Challenge:** equal row counts do not prove equivalence; generated epoch/decision IDs cannot be compared literally; duplicated semantic event keys must cause failure; import fidelity and fresh-rebuild logical equivalence are different contracts; a rebuild with the same worker demonstrates source reproducibility, not independent parser correctness. Do not add a generic backup framework, scheduler, service, queue or a second writer.
+
+A real cadence-derived SLO is a separate, later evidence gate. Derive it from a reviewed exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD population: poll intervals and batch/record arrival, completed archive cadence, JSON snapshot cadence, backlog drain and measured end-to-end resource profile. Calculate freshness/drain targets from those observations and confirm against a separately pinned manifest. Do not assign a numeric SLO from a synthetic fixture or infer it from a nominal collector timer. No LIVE ingestion or production DB is authorized.
