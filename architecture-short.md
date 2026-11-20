@@ -1018,11 +1018,9 @@ Pinned-host results: M11 prerequisites **14/14** (0.718 s), JSON storage **28/28
 
 ## 75. M11.3 one-shot normalized-ingestion worker plan (2026-11-20)
 
-**Design-only. No worker or CLI implementation exists.** M11.2 prerequisites passed pinned-host synthetic validation at code head `f03ea2d`: 14/14 M11 tests, 28/28 JSON storage tests and 534/534 complete research tests.
+**Worker/CLI design only. Schema and JSON failure-class prerequisites are committed; pinned-host validation is pending.** M11.2 previously passed at code head `f03ea2d`: 14/14 M11 tests, 28/28 JSON storage tests and 534/534 complete research tests. Those counts predate the new prerequisite code.
 
-Before worker orchestration, close two blockers:
-- Extend normalized-store preflight from columns to actual PK/UNIQUE/FK/CHECK/NOT NULL metadata from DuckDB 2.0.0 `duckdb_constraints()`. Compare it with a checked-in expected schema-version fingerprint, not only a self-generated marker. Bump schema version 1→2; reject v1 and never silently migrate. Verify the pinned runtime.
-- Split JSON catalogue/archive transient I/O from immutable integrity failures with typed `SnapshotLineageError` subclasses; do not classify via message text.
+The pinned-host memory probe measured DuckDB 2.0.0, 29 exact main tables including the marker, 342 columns and 514 constraints (306 NOT NULL, 152 CHECK, 29 PK, 24 FK, 3 UNIQUE). `duckdb_constraints()` did not expose `is_deferred`. Schema v2 now checks live and stored metadata against fingerprint `094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`, rejects v1 and refuses automatic migration. JSON catalogue/archive transient failures now have typed `SnapshotLineageError` subclasses; missing archives and integrity contradictions remain non-retryable. New regression tests are staged but not yet run on the pinned host.
 
 Worker: one explicit-path CLI, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope, one process lock, one DuckDB connection, bounded CSV pages followed by bounded JSON pages, one object at a time. CSV transaction remains inside `apply_snapshot()`; JSON gets one worker-owned parent/children transaction. Manifest opens the clock gate only after BASELINE/APPEND/NOOP plus a current verified scope; DEFER or failure blocks clock. Keep one current-run gate across pages, not an unbounded run-ID dictionary. Treat ClockManifestScopeError as retryable; manifest-epoch changes and poll-sequence regressions require operator review. Page failures stop their stream; independent streams may continue if the database is healthy.
 

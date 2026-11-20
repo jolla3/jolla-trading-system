@@ -220,6 +220,7 @@ def _required_schema_fingerprint(
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
+
 def preflight_normalized_store(
     db: duckdb.DuckDBPyConnection,
 ) -> NormalizedStoreSchemaInfo:

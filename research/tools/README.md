@@ -932,10 +932,10 @@ export PYTHONDONTWRITEBYTECODE=1
 Terminal output only. No persistent test log. Synthetic software tests only. No worker loop, LIVE ingestion, production normalized database, MT5/Common Files access, process-kill worker acceptance, rebuild equivalence or SLO is included in M11.2.
 
 
-## M11.3 one-shot normalized-ingestion worker — design plan only (2026-11-20)
+## M11.3 one-shot normalized-ingestion worker — prerequisite code staged (2026-11-20)
 
-No worker code or CLI is included yet. The implementation plan and self-challenge are recorded in PRD §17.75, architecture §16.8.75 and architecture-short.md §75.
+The schema-v2 and typed JSON read-failure prerequisites are committed at code head `f7d14fe0c1c9435ebfb5d8996735c8f212b624fa`; pinned-host validation is pending. The memory-only DuckDB 2.0.0 probe measured 29 main tables, 342 columns and 514 constraints. Its canonical schema fingerprint is `094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`; `is_deferred` was not exposed by the installed metadata function. Schema v1 is rejected without migration, and initializer/live preflight must match the pinned schema-v2 constant. JSON catalogue/archive transient I/O now has typed subclasses under `SnapshotLineageError`; missing archives and integrity contradictions remain failures, not retries.
 
-Two blockers precede orchestration: (1) expand normalized schema preflight to fingerprint required DuckDB constraints against a checked-in expected version-2 fingerprint, bump the schema version and reject v1 without migration; (2) distinguish transient JSON catalogue/archive I/O from integrity failures through typed exceptions. The planned worker is one explicit-path finite process, one lock/connection, exact LIVE/HFMarketsKE-Live2/XAUUSD scope, bounded sequential CSV then JSON scans, current manifest-gated clock admission, explicit classification of ClockManifestScopeError versus manifest-epoch/poll-sequence conflicts, and terminal-only summary with explicit exit codes.
+No worker module or CLI exists. The implementation plan and self-challenge are recorded in PRD §17.75 and architecture §16.8.75. The planned worker remains one explicit-path finite process, one lock/connection, exact LIVE/HFMarketsKE-Live2/XAUUSD scope, bounded sequential CSV then JSON scans, current manifest-gated clock admission, explicit classification of ClockManifestScopeError versus manifest-epoch/poll-sequence conflicts, and terminal-only summary with explicit exit codes.
 
 Implementation acceptance must execute the real worker in disposable subprocess fixtures, including CSV/JSON crash boundaries before and after COMMIT. No production DB, LIVE ingestion, Common Files access, scheduler or trading is authorized.

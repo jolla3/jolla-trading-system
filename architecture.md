@@ -3798,7 +3798,7 @@ The worker loop, process-kill worker matrix, independent rebuild and SLO remain 
 
 ### 16.8.75 M11.3 serialized normalized-ingestion worker: implementation plan and challenge (2026-11-20)
 
-**Design-only. No worker module or CLI is implemented.** M11.2's bounded inventory, admission-state reader, typed CSV integrity quarantine, JSON keyset pager and combined schema initializer/preflight passed pinned-host synthetic validation at tested code head `f03ea2d`: 14/14 prerequisite tests, 28/28 JSON storage tests and 534/534 complete research tests.
+**Worker design only; prerequisite code is committed, but its new tests still need pinned-host execution.** M11.2's bounded inventory, admission-state reader, typed CSV integrity quarantine and JSON keyset pager passed pinned-host synthetic validation at tested code head `f03ea2d`: 14/14 prerequisite tests, 28/28 JSON storage tests and 534/534 complete research tests. The schema/error-class commits are newer and are not covered by those counts.
 
 #### Scope and ownership
 
@@ -3813,10 +3813,15 @@ The worker:
 
 It never reads Common Files, invokes the raw archiver, writes SQLite, initializes or migrates DuckDB, reconciles quarantine, repairs archives, parallelizes writes or adds another checkpoint. The caller explicitly initializes a disposable database before running the worker. There is no default DB path and no production DB authorization.
 
-#### Two blocking compatibility fixes before orchestration
+#### Prerequisite implementation and measured schema baseline
 
-1. **Constraint-aware normalized schema fingerprint.** M11.2's fingerprint proves required table/column structure but not the existence of PK/UNIQUE/FK/CHECK/NOT NULL constraints. Extend it to include canonical `duckdb_constraints()` metadata for all required main tables: type, name/text/expression, ordered column names, referenced table/columns and deferral state where exposed. Compare live metadata with a checked-in, independently reviewed expected fingerprint for schema version 2, and require the live fingerprint and stored marker to match that constant. This prevents the initializer from silently certifying its own missing-constraint defect. Update the constant only alongside a reviewed schema-version change. Bump `SCHEMA_VERSION` 1→2 because the fingerprint contract changes; reject v1 without automatic migration. Add a same-columns/missing-constraint regression. The repo pins DuckDB 2.0.0; verify runtime `duckdb.__version__` before preflight. DuckDB 2.0's [constraint metadata function](https://duckdb.org/docs/2.0/sql/meta/duckdb_table_functions) exposes constraint definitions and columns; [constraint semantics](https://duckdb.org/docs/2.0/sql/constraints) establish why PK, unique, FK and CHECK behavior must be part of the accepted schema contract.
-2. **Typed JSON read failures.** The JSON pager/archive reader currently wraps broad SQLite and filesystem errors in `SnapshotLineageError`. Add retryable subclasses for catalogue and archive unavailability, based on SQLite BUSY/LOCKED/IOERR/CANTOPEN and known filesystem permission/EIO/timeout codes. Keep missing catalogued archives, symlinks/unsafe paths, scope/schema/hash/CRC/JSON contradictions as integrity failures. Keep these classes under `SnapshotLineageError` for caller compatibility. Do not classify by parsing exception message text.
+The two compatibility fixes are committed at code head `f7d14fe0c1c9435ebfb5d8996735c8f212b624fa` (initial implementation `33299b7d259b1957eef8b1853ae916a001cf385d`). Pinned-host validation is pending.
+
+The memory-only probe confirmed the pinned DuckDB runtime is **2.0.0**. The exact expected main-table set contains 29 tables including `normalized_store_schema`; the combined metadata contains **342 columns** and **514 constraints** (306 NOT NULL, 152 CHECK, 29 PRIMARY KEY, 24 FOREIGN KEY and 3 UNIQUE). The actual `duckdb_constraints()` result did not expose `is_deferred`. The canonical measured fingerprint is `094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`.
+
+Schema v2 pins that runtime and fingerprint, requires the exact table set, and verifies both live metadata and the stored marker against the constant. The initializer refuses DDL drift before inserting the marker; version 1 is rejected without migration. JSON reads now distinguish `SnapshotCatalogueUnavailableError` and `SnapshotArchiveUnavailableError` (both retain `SnapshotLineageError` ancestry), classified by SQLite result code/filesystem errno. Missing archives and malformed or contradictory immutable objects remain integrity failures. Tests now cover same-columns/removed-PK, BUSY versus CORRUPT, archive permission/EIO and missing-archive behavior, but these new tests have not yet run on the pinned host.
+
+DuckDB 2.0's [constraint metadata function](https://duckdb.org/docs/2.0/sql/meta/duckdb_table_functions) exposes the definitions and constrained columns; its [constraint semantics](https://duckdb.org/docs/2.0/sql/constraints) explain why these constraints are part of the writer contract.
 
 #### Worker flow
 

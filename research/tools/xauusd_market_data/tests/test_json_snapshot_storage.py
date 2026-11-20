@@ -7,9 +7,9 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from unittest import mock
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import duckdb
 

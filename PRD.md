@@ -3708,7 +3708,7 @@ The existing transaction contracts are unchanged: apply_snapshot() still owns on
 
 ## 17.75 M11.3 serialized normalized-ingestion worker: implementation plan and self-challenge (2026-11-20)
 
-**Status: design-only. No worker module, CLI, scheduler or LIVE ingestion is implemented by this section.** M11.2 is accepted at its tested synthetic scope: pinned-host operator results at code head `f03ea2d` were 14/14 M11 prerequisite tests, 28/28 JSON storage tests and 534/534 complete research tests. The current branch may contain documentation-only commits after that tested code head.
+**Status: M11.3 schema and JSON failure-class prerequisites are implemented on this branch; pinned-host validation is pending. The worker module, CLI, scheduler and LIVE ingestion remain unimplemented.** M11.2 was accepted at its tested synthetic scope: pinned-host operator results at code head `f03ea2d` were 14/14 M11 prerequisite tests, 28/28 JSON storage tests and 534/534 complete research tests. The current schema/error-class changes are not included in those earlier test counts.
 
 ### Objective and non-negotiable boundary
 
@@ -3724,9 +3724,9 @@ The worker is not a collector, raw archiver, publisher, reconciliation tool, rep
 - combine independent CSV paths or JSON snapshots in one transaction;
 - hide failed candidates behind a successful process exit.
 
-### Pre-worker blockers to close first
+### Pre-worker compatibility requirements and implementation status
 
-The challenge review found two API boundaries that should be fixed before writing orchestration. They are small integrity prerequisites, not reasons to add another storage subsystem.
+The challenge review found two API boundaries that had to be fixed before orchestration. They are small integrity prerequisites, not reasons to add another storage subsystem. Both code changes are now committed at `f7d14fe0c1c9435ebfb5d8996735c8f212b624fa` (follow-up to `33299b7d259b1957eef8b1853ae916a001cf385d`); pinned-host execution remains pending.
 
 **1. Make normalized-store preflight constraint-aware.**
 
@@ -3748,6 +3748,18 @@ The CSV path already distinguishes `CatalogueUnavailableError` from `CatalogueIn
 Add typed subclasses of `SnapshotLineageError` for JSON catalogue unavailability and JSON archive unavailability. Classify only known transient cases as retryable, such as SQLite BUSY/LOCKED/IOERR/CANTOPEN and filesystem permission/EIO/timeout failures. Keep missing catalogued archives, unsafe paths/symlinks, schema mismatch, invalid gzip/CRC, wrong size/hash, invalid JSON and invalid embedded scope as lineage/integrity failures. Preserve the base-class relationship so existing callers catching `SnapshotLineageError` remain compatible. Test both classes; never turn a transient read failure into a permanent integrity classification.
 
 No generic exception-text parsing is allowed. Exception classification must use typed exceptions, SQLite result codes and filesystem errno values.
+
+#### Measured schema baseline and staged implementation
+
+The operator ran the schema probe against an in-memory DuckDB database using the pinned host environment. It confirmed DuckDB **2.0.0**, exactly **29** main tables (28 projection/control tables plus `normalized_store_schema`), **342** columns and **514** constraints: 306 NOT NULL, 152 CHECK, 29 PRIMARY KEY, 24 FOREIGN KEY and 3 UNIQUE. The installed `duckdb_constraints()` metadata did **not** expose `is_deferred`; the implementation therefore fingerprints the fields actually returned by this pinned runtime and fails closed if that metadata shape changes. The measured canonical fingerprint is:
+
+```text
+094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208
+```
+
+The committed schema-v2 implementation pins DuckDB 2.0.0, includes the schema marker table in the fingerprint, requires the exact 29-table set, and compares both the live metadata and persisted marker with the checked-in constant. Initialization also compares its generated DDL with that constant before writing the marker. Version 1 is rejected; no automatic migration or marker rewrite exists.
+
+The JSON adapter now exposes `SnapshotCatalogueUnavailableError` and `SnapshotArchiveUnavailableError`, both subclasses of `SnapshotLineageError`. It uses SQLite primary result codes and filesystem errno values, preserves missing catalogued archives and gzip/CRC/hash/schema contradictions as integrity errors, and avoids masking read failures when a read-transaction rollback also fails. Regression tests cover removed primary key with unchanged column metadata, SQLite BUSY versus CORRUPT, archive permission/EIO and missing-archive classification. **These new tests have not yet been run on the pinned host.** The earlier 534/534 result predates these code changes.
 
 ### Worker process and CLI contract
 
