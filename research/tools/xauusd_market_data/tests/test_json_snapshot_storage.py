@@ -408,8 +408,40 @@ class JsonSnapshotStorageTests(unittest.TestCase):
         identifier = "M11_Duplicate_Page_Boundary"
         first_payload = self.payload(identifier, bid=4000.0)
         second_payload = self.payload(identifier, bid=4000.01)
-        self.register(first_payload, snapshot_id=identifier)
-        self.register(second_payload, snapshot_id=identifier)
+        first_row = self.register(first_payload, snapshot_id=identifier)
+
+        # Simulate an already-corrupted catalogue. The supported archive
+        # publisher correctly refuses one snapshot_id with different content,
+        # so this invalid persisted state must be inserted below that API.
+        second_digest = hashlib.sha256(second_payload).hexdigest()
+        second_object_id = storage.expected_snapshot_object_id(
+            identifier, second_digest
+        )
+        connection = catalogue.connect_catalogue(self.catalogue_path)
+        try:
+            connection.execute(
+                """
+                INSERT INTO snapshot_objects (
+                    snapshot_object_id, snapshot_id, run_id, account_mode, server,
+                    sha256, original_size, archive_path, schema_version, published_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    second_object_id,
+                    identifier,
+                    first_row["run_id"],
+                    first_row["account_mode"],
+                    first_row["server"],
+                    second_digest,
+                    len(second_payload),
+                    storage.expected_snapshot_archive_path(second_digest),
+                    first_row["schema_version"],
+                    first_row["published_utc"],
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
 
         first = storage.read_catalogued_snapshot_page(
             self.catalogue_path, limit=1
