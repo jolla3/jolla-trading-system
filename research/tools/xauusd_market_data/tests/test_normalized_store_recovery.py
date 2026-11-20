@@ -936,8 +936,8 @@ def _assert_complete_store(database_path: Path) -> dict[str, int]:
             SELECT COUNT(*)
             FROM tick_facts
             WHERE tick_time_msc_server=1794996000000
-              AND bid=DECIMAL '4000.00'
-              AND ask=DECIMAL '4000.10'
+              AND bid=4000.00
+              AND ask=4000.10
             """
         ).fetchone()[0]
         if duplicate_looking_ticks != 2:
