@@ -3922,4 +3922,12 @@ The ten-family test asserts every family namespace, active control, checkpoint, 
 
 **Validation pending:** run the 26-test worker module, source-family dispatcher module and complete warning-visible research suite on the pinned host. The prior 14/14 and 553/553 results do not validate these new tests. Fix failures remotely, rerun all gates and record actual code head/results.
 
+#### First pinned-host run: partial-tail fixture mismatch and correction plan
+
+At code/document head fbd6620623714d99284f172e14c1c2780bf177d3, DuckDB 2.0.0 was verified. The 26 worker tests produced **25 passed and 1 failed**. Failure: test_real_partial_tail_append_is_deferred_without_checkpoint_advance expected exit 2 but received integrity exit 1 with SOURCE_OBJECT_RECORD_COUNT_MISMATCH (derived 2, catalogue metadata 1). Inspection confirmed the test helper writes a full replacement CSV containing the prior complete row plus a second unterminated/incomplete logical row, but records both source_objects.record_count and chunks.row_count as 1.
+
+The verifier is correct: those catalogue fields describe observed logical rows (2, including the incomplete tail); the verified descriptor separately reports complete records (1), which is the count available to the fact writer. The worker classified the inconsistent catalogue/archive pair as integrity before reaching source admission's DEFER path. This is a synthetic fixture defect, not a production-worker defect. Because the shell uses set -e, the dispatcher and full-suite commands were not reached.
+
+**Test-only repair:** set the appended observation's source-object and chunk observed-row metadata to 2, keep complete fact count at 1, and strengthen the test to assert both metadata values plus no admission of the partial row. Do not change catalogue_snapshot.py, worker orchestration, source_admission.py, or production count validation. Never make the test green by weakening integrity checks or by conflating observed and complete counts.
+
 Independent rebuild equivalence, restore/reopen, resource/runtime profiling and cadence-derived SLO remain later gates. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized.
