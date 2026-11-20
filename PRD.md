@@ -4177,3 +4177,27 @@ Corrective code is committed at `cc13ae047b0803140122d4cf3cc95a80014721fb`, with
 The M11.4 recovery comparator now uses the same semantic constraint representation. Its failure diagnostic reports raw positional differences and semantic differences separately, including when preflight rejects the restored database. A direct test proves position-only changes compare equal while mutation of every other constraint field and duplicate multiplicity remain visible. The deliberate `tick_facts.bid NOT NULL` drift probe remains part of the full recovery harness.
 
 **Validation is pending:** no pinned-host result is claimed for these commits. Run the focused M11.4 recovery module and complete warning-visible research suite under DuckDB 2.0.0. Do not treat the implementation commit as M11.4 acceptance. Synthetic-only; no LIVE ingestion or production DB authorization.
+
+
+## M11.4 pinned-host synthetic recovery acceptance — PASS (2026-11-20)
+
+Operator-run validation on the pinned Ubuntu host pulled code HEAD `0e7deedf862d77033d47bce76e5030d740bd7cae` and verified DuckDB `2.0.0`. Results:
+
+- M11 schema prerequisites: **16/16** in 1.478 s.
+- Full schema-v2 recovery test: **1/1** in 23.465 s.
+- Complete warning-visible research suite: **567/567** in 79.112 s; final status `OK`.
+- No `ResourceWarning` appeared. Expected malformed-input, retryable/fatal worker, quarantine and damaged-export diagnostics were produced by deliberate negative-path fixtures.
+
+The recovery profile reports `M11_4_SYNTHETIC_FULL_STORE_RECOVERY_EQUIVALENCE_PASS`, schema version 2, 29 tables and zero market observations. Exact DB1→DB2 comparison passed for all 29 tables and 464 rows without identity/timestamp canonicalization. Independent clean-source DB3 comparison passed for DB1→DB3 and DB2→DB3 across all 29 tables and 464 rows using only the explicitly approved generated-ID/system-timestamp normalization.
+
+Further gates passed:
+- Constraint-position differences are tolerated, while semantic constraint drift remains rejected; the deliberate missing `tick_facts.bid NOT NULL` probe passed.
+- Damaged export rejected.
+- Fact value, source provenance, quality issue and JSON child drift all detected.
+- Writer→reader→writer process handoff passed for source DB1, imported DB2 and rebuilt DB3.
+- Replay on each database returned exactly ten CSV NOOPs plus one JSON NOOP, with persisted state unchanged.
+- Source catalogue/archive hashes remained unchanged and temporary recovery artifacts were cleaned.
+
+This closes M11.4 **synthetic software recovery/equivalence acceptance** at the tested scope. The clean rebuild uses the same worker/adapter implementation as DB1; it proves source reproducibility and independence from DB1's stored rows/checkpoints, not independent parser correctness.
+
+The cadence SLO remains deliberately unassigned. The test profile is synthetic and cannot establish real arrival cadence, freshness, backlog-drain capacity or an operational SLO. No LIVE ingestion, production normalized database, MT5/Common Files access, scheduling, reporting, demo execution or trading authorization is granted by this pass. The earlier fingerprint failure and corrective implementation notes remain in this PRD as historical audit evidence; this section supersedes their pending-validation status.

@@ -4072,3 +4072,25 @@ The schema validator now builds a cached pristine in-memory reference from the c
 The recovery comparator now compares semantic constraints using the same helper. Its error diagnostic exposes raw catalog-position changes separately from semantic changes, even when semantic preflight fails. The new unit test verifies that changing only position is accepted, while changes to type, text, expression, affected columns, name, referenced table/columns or deferred status remain unequal; duplicate records remain significant.
 
 **Host validation pending:** this code has not yet been run on the pinned DuckDB 2.0.0 host. M11.4 remains unaccepted until the complete recovery gate and full warning-visible research suite pass.
+
+
+## 16.8.85 M11.4 pinned-host synthetic recovery acceptance — PASS (2026-11-20)
+
+**Code under test:** `0e7deedf862d77033d47bce76e5030d740bd7cae`  
+**Pinned runtime:** DuckDB `2.0.0`  
+**Operator-run host results:** prerequisites **16/16** (1.478 s); recovery test **1/1** (23.465 s); full warning-visible research suite **567/567** (79.112 s, `OK`). No ResourceWarning appeared.
+
+The full-store recovery profile returned `M11_4_SYNTHETIC_FULL_STORE_RECOVERY_EQUIVALENCE_PASS` with schema version 2, 29 tables and zero market observations.
+
+Acceptance evidence:
+- Exact DB1→DB2 comparison: **29 tables / 464 rows**, without canonical identity or timestamp rewriting.
+- Canonical DB1→DB3 and DB2→DB3 comparisons: **29 tables / 464 rows each**, using only the declared generated epoch/decision identity mapping and six approved system timestamp normalizations.
+- Source DB1, imported DB2 and rebuilt DB3 each passed writer→read-only reader→writer child-process handoff.
+- Each database replayed ten CSV NOOPs and one JSON NOOP; before/after persisted row reports were identical.
+- Four deliberate data/provenance/quality/JSON-child tamper probes were detected and restored; damaged export rejected; deliberate schema constraint drift rejected, including removal of `tick_facts.bid NOT NULL`.
+- Source catalogue/archive hashes remained unchanged and the fixture scratch tree was cleaned.
+- No numerical cadence SLO was assigned from synthetic timings/resource observations.
+
+The original schema-v2 fingerprint and marker were preserved. The reference DDL continued to reproduce the pinned hash; live constraints were checked semantically while excluding only DuckDB's positional `constraint_index`. All other available constraint metadata remained part of the comparison.
+
+**Claim limit:** this proves synthetic restore/rebuild/reopen/replay correctness at the harness's tested scope. DB3 uses the same production worker/adapter code as DB1, so it is not an independent parser implementation. This result is not LIVE ingestion, data-quality/coverage acceptance, throughput/freshness SLO acceptance, production DB authorization or trading authorization. The earlier failure/diagnosis entries are historical; this section records the later successful rerun.

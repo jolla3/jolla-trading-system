@@ -1103,3 +1103,12 @@ Implementation: `cc13ae047b0803140122d4cf3cc95a80014721fb`; diagnostic follow-up
 Preflight now builds a cached in-memory reference from the checked-in ten-family, JSON and marker DDL. The reference must still reproduce the original pinned v2 fingerprint. Live columns remain exact; constraint multisets ignore only positional `constraint_index`, retaining every other available semantic field. The recovery comparator uses the same representation, and failure diagnostics distinguish raw-position deltas from actual semantic differences. Direct unit coverage exercises position-only equality and semantic-field drift. The v2 version, marker and fingerprint were not changed.
 
 **Pinned-host validation is pending.** Run the focused recovery module and complete warning-visible suite on DuckDB 2.0.0. This is not yet an M11.4 PASS.
+
+
+## 85. M11.4 pinned-host synthetic acceptance PASS (2026-11-20)
+
+At code HEAD `0e7deedf862d77033d47bce76e5030d740bd7cae`, DuckDB 2.0.0: schema prerequisites **16/16**, focused recovery **1/1**, complete warning-visible research suite **567/567** in 79.112 s. No ResourceWarning appeared.
+
+The recovery harness passed exact DB1→DB2 comparison across **29 tables / 464 rows**, canonical DB1→DB3 and DB2→DB3 comparisons across **29 tables / 464 rows each**, writer-reader-writer handoff for all three databases, and ten CSV NOOP + one JSON NOOP replay on each. Fact/provenance/quality/JSON-child drift, damaged export and schema constraint removal were rejected. Source catalogue/archive remained unchanged; synthetic market observations: zero.
+
+M11.4 synthetic recovery/equivalence is accepted at the tested scope. DB3 uses the same worker/adapter implementation as DB1, so this proves source reproducibility, not independent parser correctness. Cadence/freshness SLO remains unassigned; no LIVE ingestion, production DB or trading authority is implied.

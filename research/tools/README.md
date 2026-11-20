@@ -990,3 +990,17 @@ The validator now builds a cached in-memory reference schema from the checked-in
 The existing schema version, marker value and pinned fingerprint are unchanged. No migration, auto-repair or production operation was added.
 
 **Host validation is pending.** The focused recovery module and complete warning-visible research suite must both pass under DuckDB 2.0.0 before M11.4 is accepted.
+
+
+### M11.4 pinned-host synthetic recovery acceptance — PASS (2026-11-20)
+
+The operator pulled branch HEAD `0e7deedf862d77033d47bce76e5030d740bd7cae` and verified DuckDB 2.0.0. Pinned-host output:
+
+- `test_m11_prerequisites.py`: **16/16**.
+- `test_normalized_store_recovery.py`: **1/1**, `M11_4_SYNTHETIC_FULL_STORE_RECOVERY_EQUIVALENCE_PASS`.
+- Complete warning-visible research suite: **567/567** in 79.112 seconds, `OK`.
+- No ResourceWarning appeared.
+
+The recovery assertion path passed exact DB1→DB2 comparison for all 29 tables / 464 rows, plus canonical DB1→DB3 and DB2→DB3 comparisons for all 29 tables / 464 rows. It passed writer→reader→writer handoff for source/imported/rebuilt databases, ten CSV NOOP + one JSON NOOP on each, four deliberate fact/provenance/quality/JSON-child drift probes, damaged-export rejection and semantic schema-constraint drift rejection. Source catalogue/archive hashes were unchanged and the temporary scratch tree was cleaned. Schema version remains 2; the pinned v2 fingerprint was not rewritten.
+
+This is synthetic software acceptance only. The clean rebuild uses the same worker/adapter implementation as the source build, so it proves reproducibility from immutable source inputs, not independent parser correctness. No market observations were used. Do not derive cadence/freshness SLOs from these synthetic measurements. No LIVE ingestion, production database, Common Files access, scheduler, reporting or trading authorization follows.
