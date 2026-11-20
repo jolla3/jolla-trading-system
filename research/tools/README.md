@@ -941,3 +941,11 @@ Worker module and 14 worker-specific tests are committed at `0181d129475cdc13c86
 **Known gaps:** worker-specific subprocess tests currently drive only the tick route end-to-end. The ten-family dispatcher has separate route tests, but worker integration for the other nine CSV families, worker-level DEFER/quarantine/page-error and exit-precedence coverage remain pending. Do not treat worker implementation as accepted until the gaps are covered and focused plus full-suite pinned-host runs pass.
 
 The implementation plan and self-challenge are in PRD §§17.75–17.76 and architecture §§16.8.75–16.8.76. No LIVE ingestion, production DB, Common Files access, scheduling, reporting or trading is authorized. Independent rebuild equivalence, restore/reopen and resource profiling remain later gates.
+
+
+
+### M11.3 expanded worker tests — implementation staged, host validation pending
+
+The worker test module has grown to **26 tests** at branch code head `7852506d32be13a7fc172dbeb51dd5d98c724990`. In addition to the previously host-tested tick/JSON/CLI/manifest/crash cases, new fixtures cover all ten CSV families through the real worker, real partial-tail DEFER without checkpoint advance, persisted typed-integrity quarantine, transient errors that do not quarantine, CSV/JSON page-failure isolation, fatal page/admission stops, JSON archive transient classification and exit precedence. The all-family fixture verifies the actual VERIFIED_XAUUSD manifest scope and clock binding.
+
+**Pinned-host validation pending for these 12 added tests.** The earlier 14/14 worker and 553/553 full-suite output does not cover them. Run the focused worker module, the ten-family dispatcher test and the full warning-visible suite before accepting the expanded coverage. All fixtures are synthetic; do not use real LIVE catalogues, archives or the production research database. Independent rebuild, restore/reopen and resource profiling remain later gates.
