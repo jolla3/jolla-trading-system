@@ -133,8 +133,8 @@ def _csv_fixture_sources(source_run_id: str) -> list[tuple[str, tuple[str, ...],
         "volume_real": "0.00000000",
         "boundary_status": "VERIFIED",
         "copy_error": "0",
-        "batch_returned_count": "1",
-        "batch_fresh_count": "1",
+        "batch_returned_count": "2",
+        "batch_fresh_count": "2",
         "batch_capped": "false",
     }
     manifest = [
@@ -143,6 +143,12 @@ def _csv_fixture_sources(source_run_id: str) -> list[tuple[str, tuple[str, ...],
     ]
     tick_second = {**tick, "tick_sequence": "2"}
     poll = poll_row(run_id=source_run_id)
+    poll_second = poll_row(
+        run_id=source_run_id,
+        poll_sequence="2",
+        started_monotonic_us="200",
+        finished_monotonic_us="210",
+    )
     event = event_row(run_id=source_run_id)
     return [
         (
@@ -153,13 +159,20 @@ def _csv_fixture_sources(source_run_id: str) -> list[tuple[str, tuple[str, ...],
                 [tick_second[field] for field in TICK_V1_HEADERS],
             ],
         ),
-        ("tick_poll_metrics.csv", POLL_METRICS_V1_HEADERS, [[poll[field] for field in POLL_METRICS_V1_HEADERS]]),
+        (
+            "tick_poll_metrics.csv",
+            POLL_METRICS_V1_HEADERS,
+            [
+                [poll[field] for field in POLL_METRICS_V1_HEADERS],
+                [poll_second[field] for field in POLL_METRICS_V1_HEADERS],
+            ],
+        ),
         ("events.csv", COLLECTOR_EVENTS_V1_HEADERS, [[event[field] for field in COLLECTOR_EVENTS_V1_HEADERS]]),
         (
             "quote_snapshots.csv",
             QUOTE_SNAPSHOT_V1_HEADERS,
             [
-                [quote_row()[field] for field in QUOTE_SNAPSHOT_V1_HEADERS],
+                [quote_row(poll_sequence="1")[field] for field in QUOTE_SNAPSHOT_V1_HEADERS],
                 [missing_quote_row(poll_sequence="2")[field] for field in QUOTE_SNAPSHOT_V1_HEADERS],
             ],
         ),
