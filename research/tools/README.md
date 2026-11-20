@@ -944,8 +944,17 @@ The implementation plan and self-challenge are in PRD §§17.75–17.76 and arch
 
 
 
-### M11.3 expanded worker tests — implementation staged, host validation pending
+### M11.3 expanded worker tests — pinned-host synthetic acceptance PASS (2026-11-20)
 
-The worker test module has grown to **26 tests** at branch code head `7852506d32be13a7fc172dbeb51dd5d98c724990`. In addition to the previously host-tested tick/JSON/CLI/manifest/crash cases, new fixtures cover all ten CSV families through the real worker, real partial-tail DEFER without checkpoint advance, persisted typed-integrity quarantine, transient errors that do not quarantine, CSV/JSON page-failure isolation, fatal page/admission stops, JSON archive transient classification and exit precedence. The all-family fixture verifies the actual VERIFIED_XAUUSD manifest scope and clock binding.
+The worker module contains **26 tests**. The test-only partial-tail fixture correction is commit `0eeeaf97deaa556511b9f1583032f38129a0a020`: catalogue/chunk observed-row count is 2 while the archive contains one complete row plus one incomplete tail; the fact count remains 1. The correction preserves the canonical verifier, worker and admission code.
 
-**First pinned-host attempt:** DuckDB 2.0.0 verified; the worker module reported **25/26 passed**. The partial-tail fixture had inconsistent metadata (1 stored observed row versus 2 rows in the archive); the strict verifier correctly stopped before DEFER. Test-only correction is committed at 0eeeaf97deaa556511b9f1583032f38129a0a020: catalogue/chunk observed count is now 2 while the complete fact count remains 1, and the fixture asserts the metadata. No production validator or worker code changed. The corrected 26-test worker module, ten-family dispatcher and full warning-visible suite still require pinned-host rerun. The first shell run stopped before dispatcher/full-suite commands. All fixtures are synthetic; do not use real LIVE catalogues, archives or the production research database. Independent rebuild, restore/reopen and resource profiling remain later gates.
+Operator-run pinned-host results at branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa`, DuckDB 2.0.0:
+
+- Isolated real partial-tail DEFER regression: **1/1** (0.370 s).
+- Expanded worker module: **26/26** (14.633 s).
+- Ten-family source dispatcher: **6/6** (1.154 s).
+- Complete warning-visible research suite: **565/565** (64.599 s).
+
+All used `-B -W always::ResourceWarning`; no ResourceWarning appeared and the full suite ended `OK`. The expected malformed-UTF-8 and worker failure messages were negative-path diagnostics. Focused worker and dispatcher tests are included in the complete-suite count. The first run had 25/26 because of the fixture metadata mismatch; after the test-only repair, all gates passed. This is synthetic software evidence, not CI or LIVE/production ingestion. All test inputs were disposable fixtures; no LIVE catalogue/archive or production research database was used.
+
+**Next acceptance gates:** independent clean-room rebuild equivalence across facts, occurrences/quality, provenance, manifest scope, JSON parent/child lineage and durable state; fresh-file restore/reopen; bounded resource/runtime profiling; then a separate cadence-derived confirmatory SLO and LIVE-ingestion authorization review. No LIVE ingestion, production DB, Common Files access, scheduling, reporting or trading is authorized.
