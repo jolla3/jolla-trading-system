@@ -92,6 +92,7 @@ VOLATILE_COLUMNS = {
 
 EPOCH_REFERENCE_COLUMNS = frozenset({
     "source_epoch_id",
+    "active_source_epoch_id",
     "clock_source_epoch_id",
     "manifest_source_epoch_id",
 })
