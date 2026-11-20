@@ -740,12 +740,20 @@ def _child_verify(role: str, database_path: Path) -> dict[str, Any]:
             table: db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
             for (table,) in table_names
         }
+        table_hashes = {}
+        for table in EXPECTED_TABLES:
+            _columns, rows = _table_rows(db, table, canonical=False)
+            table_hashes[table] = {
+                "rows": len(rows),
+                "sha256": _row_digest(rows),
+            }
         return {
             "role": role,
             "schema_fingerprint": info.schema_fingerprint,
             "table_count": info.table_count,
             "total_rows": sum(counts.values()),
             "counts": counts,
+            "table_hashes": table_hashes,
         }
 
     if role == "writer":
@@ -802,6 +810,9 @@ def _child_handoff(database_path: Path) -> tuple[int, dict[str, Any]]:
         and writer_first["schema_fingerprint"]
         == reader["schema_fingerprint"]
         == writer_after_reader["schema_fingerprint"]
+        and writer_first["table_hashes"]
+        == reader["table_hashes"]
+        == writer_after_reader["table_hashes"]
     ):
         raise RecoveryEquivalenceError("writer/read-only/writer process handoff changed database state")
     return time.perf_counter_ns() - started, writer_first
