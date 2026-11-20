@@ -4144,3 +4144,13 @@ echo "=== M11.4 SYNTHETIC RECOVERY GATES COMPLETE ==="
 **Validation status:** staged only. The operator must run the focused recovery test and full suite. Fix every failure and repeat the gates before accepting M11.4. Tests use disposable synthetic files only; never point them at real LIVE catalogue/archive paths or a production database.
 
 **Scope and SLO boundary:** synthetic elapsed time/RSS/file sizes are diagnostics, not market-capacity acceptance. A numeric cadence SLO remains deliberately unassigned until actual poll/batch arrivals, completed archive publication cadence, JSON snapshot cadence and backlog-drain/resource measurements are gathered from a separately reviewed, fixed exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD manifest and a confirmatory profile. No LIVE ingestion, production DB, Common Files access, scheduling, reporting or trading is authorized by this harness.
+
+## M11.4 pinned-host recovery run — schema fingerprint failure (2026-11-20)
+
+The first operator-run M11.4 attempt used the intended branch code head `78c5c88fe85e236887775ef86e76bbed6c42e686` and DuckDB `2.0.0`. The focused recovery module started, built DB1 through the production worker against disposable synthetic inputs, exported DB1, and imported the export into a fresh DB2. DB1 passed complete-store preflight. DB2 failed `preflight_normalized_store()` in `_assert_complete_store()` because its live schema fingerprint differed from the pinned v2 fingerprint.
+
+The run did not reach exact row comparison, DB3 clean-source rebuild, negative data/provenance probes, writer/read-only/writer process handoff, replay, or resource profile. Because the shell used `set -e`, the complete research suite did not run. This is a real M11.4 failure, not a pass. It does not establish row loss or corruption; no table-row comparison was reached. The actual structural versus catalog-metadata cause remains unproven.
+
+**Next action:** add a fail-closed diagnostic at the DB1→DB2 restore boundary that compares the raw ordered column metadata and per-table `duckdb_constraints()` records before calling imported-store preflight. Report the exact differing tables and metadata fields, including added/removed records. Do not relax the schema fingerprint, ignore constraint differences, rewrite the marker, or mark M11.4 accepted until the difference is understood and the restored schema is shown to preserve every semantic column/constraint invariant. Update this section with the observed diff and corrective commit after the next pinned-host run.
+
+M11.4 remains **implementation staged / host validation failed pending diagnosis**. No LIVE data, MT5 Common Files, production catalogue/archive, production DuckDB database, or trading system was accessed or modified.
