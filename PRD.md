@@ -4036,4 +4036,52 @@ By contrast, schema v2 requires all ten CSV families plus `snapshot_object_facts
 - **Scope creep:** do not add a daemon, scheduler, backup service, second writer, queue, production path or generalized restore framework. Keep the first acceptance harness finite, explicit, disposable and operator-invoked.
 - **Safety boundary:** synthetic acceptance first. Any later real-source profile must be separately reviewed against a fixed HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD source manifest and use scratch space outside the catalogue, immutable archive and Git worktree. No LIVE ingestion, production DB, Common Files access, reporting or trading is authorized by this design.
 
-Implementation starts only after this table/identity matrix and comparison protocol have been reviewed in PRD, architecture and architecture-short. The first code slice should be the synthetic complete-store recovery/equivalence test harness, not a new production worker mode.
+Implementation starts only after this table/identity matrix and comparison protocol have been reviewed in PRD, architecture and architecture-short. The first code slice should be the synthetic complete-store recovery/equivalence test harness, not a new production worker mode.### M11.4 per-table identity and canonical comparison matrix
+
+The schema-v2 contract is **29 main tables**: four admission tables, twenty ten-family CSV fact/quality tables, two cross-family dependency tables, two JSON lineage tables, and the schema marker. The implementation must assert this exact table set via `REQUIRED_TABLES | {SCHEMA_TABLE}`; it must not maintain a drifting parallel table allow-list.
+
+| Table(s) | Primary/natural identity | Source rebuild comparison rule |
+|---|---|---|
+| `source_path_epochs` | Generated `source_epoch_id`; natural path identity `(source_namespace, run_id, source_relative_path, epoch ordinal)` | Map epoch ID to natural path identity; map opening/closing decision IDs to normalized admission events; normalize only `opened_at` / `closed_at` |
+| `source_path_checkpoints` | `source_epoch_id` | Map epoch ID; normalize only `updated_at`; preserve source object/hash, size, complete record count, header/prefix hashes and accepted observation cursor exactly |
+| `source_path_control` | `(source_namespace, run_id, source_relative_path)` | Map active epoch and quarantine event IDs; normalize only `updated_at`; preserve state and last-observed cursor |
+| `source_admission_events` | Generated `decision_id`; semantic identity includes namespace/run/path, event type, observation, object, relationship and reason | Map decision ID by that complete semantic event identity and map source epoch; normalize only `occurred_at`; preserve detail, evidence JSON and ruleset version |
+| Ten CSV quality tables: `tick_occurrence_quality`, `tick_poll_metric_occurrence_quality`, `collector_event_occurrence_quality`, `quote_snapshot_occurrence_quality`, `collector_manifest_occurrence_quality`, `clock_sample_occurrence_quality`, `completed_bar_occurrence_quality`, `forming_bar_sample_occurrence_quality`, `session_schedule_occurrence_quality`, `symbol_specification_occurrence_quality` | `(source_epoch_id, data_record_ordinal)` | Map only source epoch ID; compare source object/hash, quality disposition, issue codes and ordinal exactly |
+| Ten corresponding CSV fact tables: `tick_facts`, `tick_poll_metrics`, `collector_events`, `quote_snapshots`, `collector_manifest_entries`, `clock_samples`, `completed_bars`, `forming_bar_samples`, `session_schedules`, `symbol_specifications` | `(source_epoch_id, data_record_ordinal)` | Map only source epoch ID; preserve every remaining field exactly, including broker-clock strings, nullability, numeric values and Decimals |
+| `collector_manifest_run_scope` | `source_epoch_id` | Map source epoch ID; compare scope status, run identity, manifest object/hash, configured symbols, run history, issue codes and record count exactly |
+| `clock_source_manifest_bindings` | `clock_source_epoch_id` | Map clock and manifest epoch IDs; normalize only `bound_at`; preserve the exact run and manifest object/hash/count binding |
+| `snapshot_object_facts` | `snapshot_object_id` (also unique snapshot ID) | Exact equality; parent identity derives from immutable snapshot ID and uncompressed payload SHA-256 |
+| `snapshot_json_occurrences` | `(parent_snapshot_object_id, json_pointer)` | Exact equality; preserve parent SHA-256, collection pointer, array index, child family, value kind and serialized value |
+| `normalized_store_schema` | `schema_name` | Exact marker name/version/fingerprint; normalize only `initialized_at` for a fresh source rebuild |
+
+The full fact-table set is fixed by the schema-v2 DDL; every table is introspected for ordered columns and primary-key positions. The schema-v2 fingerprint and DuckDB constraint metadata must pass preflight in source, imported and rebuilt databases. The matrix above is the only permitted canonicalization list. Any unlisted column, identifier or timestamp remains byte/value-exact. In particular, do **not** normalize raw market timestamps, source `published_utc`, source CSV values, JSON numeric values or any source hash.
+
+Two comparison modes are mandatory:
+- **Source DB versus IMPORT DB:** exact ordered rows and exact schema/constraint metadata, including system timestamps and generated IDs. Export/import must preserve the database, not merely its logical values.
+- **Source DB versus clean-source rebuild:** exact ordered rows after only the explicit generated epoch/event-ID mapping and six system timestamp-field normalizations above. Epoch mapping is keyed by source namespace/run/path; the first acceptance fixture contains exactly one baseline epoch per path. Admission-event mapping uses the full semantic identity and rejects ambiguous duplicate keys rather than guessing.
+
+### M11.4 implementation plan and plan challenge
+
+The first implementation slice is a test-only module `tests/test_normalized_store_recovery.py` plus a narrow synthetic fixture helper. The fixture registers all ten CSV families and one rich, valid JSON snapshot into one disposable SQLite catalogue and immutable gzip archive. A fresh schema-v2 source DB is populated only through the actual one-shot worker. A second empty DuckDB path receives EXPORT/IMPORT. A third independently initialized empty DB is populated from the same read-only source fixture by a fresh worker run, with no original DuckDB rows/checkpoints copied.
+
+The harness must:
+1. Assert all 29 tables and require non-empty evidence for all ten CSV quality/fact pairs, manifest scope, clock binding, JSON parent and JSON children.
+2. EXPORT the closed source DB; IMPORT into a distinct empty path; close/reopen in a child process and require `preflight_normalized_store()` plus exact row/constraint equivalence.
+3. Build the third DB from only the immutable source catalogue/archive and require baseline admissions/JSON inserts, then compare all 29 tables using the matrix.
+4. Run writer → read-only reader → writer child-process handoff for the restored/rebuilt files, requiring strict schema preflight and state counts to remain stable.
+5. Replay the same one-shot worker against source, imported and rebuilt DBs. Require CSV NOOP for all ten paths, JSON NOOP, no fact/quality/event/child duplication and no checkpoint movement.
+6. Measure phase elapsed time, process peak RSS, DuckDB/WAL sizes, export bytes, import/rebuild durations and comparison cost for the small synthetic fixture. These are observations, not capacity SLO claims.
+7. Verify source catalogue and archive hashes are unchanged and all scratch files are removed on both pass and failure.
+
+Comparator self-tests must deliberately change a fact value, source provenance/quality field, and JSON child value in disposable copies and prove each mismatch is detected. A missing/incorrect schema constraint must fail preflight. A damaged/incomplete export must not be accepted as restored. Existing SIGKILL tests remain the independent CSV/JSON commit-boundary proof.
+
+**Plan challenge / things not to fake:**
+- Row counts or matching aggregate digests alone are insufficient. Retain table-specific mismatch diagnostics and exact ordered row comparison for the fixture.
+- An epoch ID is not a source identity; a decision ID is not a stable business key. Map them by their relationships and fail on ambiguous mappings.
+- A fresh rebuild by the same worker proves reproducibility from immutable evidence and independence from the original DuckDB file; it does not prove a second parser implementation is correct.
+- Exact import and canonical rebuild are different contracts. Normalizing volatile fields during import would conceal a damaged restore.
+- Synthetic resource measurements cannot establish real arrival rates, freshness, backlog drain or operational capacity.
+- Derive the eventual cadence SLO only from a separately reviewed real HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD source population: observed poll intervals, batch/record arrival distribution, completed archive publication cadence, JSON snapshot cadence, and actual processing/resource measurements. State the required backlog-drain/freshness calculation and repeat/confirm it on a separately pinned manifest. **No numeric SLO is assigned from synthetic fixtures or guessed from the nominal timer interval.**
+- Do not add a scheduler, daemon, second writer, backup service, generic storage abstraction or production restore command in this test milestone.
+
+After implementation, operator-run gates will execute the isolated recovery module and the complete warning-visible research suite under DuckDB 2.0.0. Synthetic acceptance does not authorize LIVE ingestion or a production normalized database.
