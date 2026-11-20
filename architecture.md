@@ -3787,10 +3787,6 @@ Do not add Redis/Kafka, distributed queues, async fan-out, multiple DuckDB write
 
 The inventory and state APIs are read-only. SQLite is not modified. The CSV transaction remains owned by apply_snapshot(); the JSON transaction remains caller-owned around one parent/child write.
 
-The duplicate-snapshot page-boundary regression models catalogue corruption directly in a disposable SQLite fixture. `archive_published_snapshot()` correctly rejects the same `snapshot_id` with a different SHA-256, so the test must not use that supported writer to create the forbidden state or relax its conflict guard.
-
-The cross-page duplicate regression directly inserts a second otherwise-valid catalogue row into its disposable SQLite fixture to model pre-existing corruption. `archive_published_snapshot()` correctly rejects same-ID/different-hash publication; that conflict guard remains unchanged.
-
 **Pinned-host result (operator-run, synthetic software tests):** at code head `f03ea2d`, the operator ran the 14-test M11 prerequisite module (**14/14**, 0.718 s), the JSON storage module (**28/28**, 6.707 s), and the complete research suite (**534/534**, 44.161 s). All commands used the pinned Python environment with `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The full suite printed its expected malformed-UTF-8 and dry-run error-path fixture diagnostics, then ended `OK`; the enclosing command reached `M11.2 VALIDATION COMPLETE` (exit code 0). The focused counts are subsets of the 534-test complete suite, not additional unique tests.
 
 The cross-page duplicate regression deliberately inserts a second otherwise-valid row into its disposable SQLite catalogue to model pre-existing corruption. The supported `archive_published_snapshot()` writer correctly refuses the same `snapshot_id` with a different SHA-256; that conflict protection remains unchanged.
