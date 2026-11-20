@@ -100,6 +100,7 @@ DECISION_REFERENCE_COLUMNS = frozenset({
     "opening_decision_id",
     "closing_decision_id",
     "active_quarantine_event_id",
+    "prior_quarantine_event_id",
 })
 
 
@@ -958,6 +959,29 @@ def _assert_complete_store(database_path: Path) -> dict[str, int]:
         db.close()
 
 
+def _assert_schema_constraint_drift_is_rejected(
+    export_directory: Path,
+    target_database: Path,
+) -> None:
+    with locked_duckdb_connection(target_database) as db:
+        db.execute(f"IMPORT DATABASE {_sql_literal(export_directory)}")
+    # DuckDB supports this nullability DDL. The column is not a PK; dropping
+    # NOT NULL changes the pinned schema-v2 column/constraint fingerprint.
+    with locked_duckdb_connection(target_database) as db:
+        db.execute("ALTER TABLE tick_facts ALTER COLUMN bid DROP NOT NULL")
+    db = duckdb.connect(str(target_database), read_only=True)
+    try:
+        try:
+            store_schema.preflight_normalized_store(db)
+        except store_schema.NormalizedStoreSchemaError:
+            return
+        raise RecoveryEquivalenceError(
+            "schema-v2 preflight accepted a database with tick_facts.bid NOT NULL removed"
+        )
+    finally:
+        db.close()
+
+
 def _assert_incomplete_export_is_rejected(
     export_directory: Path,
     target_database: Path,
@@ -1019,6 +1043,7 @@ def _process_profile(root: Path) -> dict[str, Any]:
     imported_database = scratch_root / "restored-import.duckdb"
     rebuilt_database = scratch_root / "clean-source-rebuild.duckdb"
     damaged_database = scratch_root / "damaged-import.duckdb"
+    constraint_drift_database = scratch_root / "constraint-drift.duckdb"
     export_directory = scratch_root / "source-export"
 
     _initialize_database(source_database)
@@ -1053,6 +1078,10 @@ def _process_profile(root: Path) -> dict[str, Any]:
     exact_comparison_elapsed_ns = time.perf_counter_ns() - exact_comparison_started_ns
 
     _assert_incomplete_export_is_rejected(export_directory, damaged_database)
+    _assert_schema_constraint_drift_is_rejected(
+        export_directory,
+        constraint_drift_database,
+    )
 
     _initialize_database(rebuilt_database)
     rebuild_started_ns = time.perf_counter_ns()
@@ -1242,6 +1271,7 @@ def _process_profile(root: Path) -> dict[str, Any]:
             "json_child_value_detected": True,
         },
         "damaged_export_rejected": True,
+        "schema_constraint_drift_rejected": True,
         "child_process_handoff": {
             "writer_reader_writer_passed_for": sorted(handoff_states),
             "total_elapsed_ns": handoff_elapsed_ns,
@@ -1314,6 +1344,8 @@ class NormalizedStoreRecoveryTests(unittest.TestCase):
                 "rebuilt": {"csv_noop": 10, "json_noop": 1},
             },
         )
+        self.assertTrue(report["damaged_export_rejected"])
+        self.assertTrue(report["schema_constraint_drift_rejected"])
         print("M11_4_RECOVERY_PROFILE " + json.dumps(report, sort_keys=True, separators=(",", ":")))
         self.temporary.cleanup()
         self.assertFalse(self.root.exists(), "M11.4 recovery scratch root was not removed")
