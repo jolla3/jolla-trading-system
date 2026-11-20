@@ -966,7 +966,11 @@ def _assert_incomplete_export_is_rejected(
     if not rejected:
         raise RecoveryEquivalenceError("DuckDB accepted an incomplete export without load.sql/data")
     if target_database.exists() and target_database.stat().st_size > 0:
-        db = duckdb.connect(str(target_database), read_only=True)
+        try:
+            db = duckdb.connect(str(target_database), read_only=True)
+        except Exception:
+            # A database that cannot be reopened is not a valid restore either.
+            return
         try:
             try:
                 store_schema.preflight_normalized_store(db)
