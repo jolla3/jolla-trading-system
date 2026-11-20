@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import os
 import resource
@@ -11,7 +12,6 @@ import sys
 import tempfile
 import time
 import unittest
-from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,6 @@ for item in (str(TOOL_DIR), str(TEST_DIR)):
 import duckdb
 
 import archive_catalogue as catalogue
-import json_snapshot_storage
 import normalized_ingestion_worker as worker
 import normalized_store_schema as store_schema
 import publish_snapshots as publisher
@@ -188,7 +187,7 @@ def _register_csv_sources(
                 f"JollaResearch/HFM/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
                 f"{source_run_id}/{filename}"
             )
-            buffer = __import__("io").StringIO(newline="")
+            buffer = io.StringIO(newline="")
             writer = csv.writer(buffer, lineterminator="\n")
             writer.writerow(headers)
             writer.writerows(rows)
@@ -956,9 +955,12 @@ def _assert_incomplete_export_is_rejected(
 
 
 def _process_profile(root: Path) -> dict[str, Any]:
+    fixture_started_ns = time.perf_counter_ns()
     source_root = root / "source"
+    source_root.mkdir(parents=True)
     catalogue_path = source_root / "index.sqlite3"
     archive_root = source_root / "archive"
+    archive_root.mkdir()
     scratch_root = root / "scratch"
     scratch_root.mkdir()
     connection = catalogue.connect_catalogue(catalogue_path)
@@ -970,6 +972,7 @@ def _process_profile(root: Path) -> dict[str, Any]:
     )
     _register_json_snapshot(catalogue_path, archive_root)
     source_hashes_before = _source_file_hashes(catalogue_path, archive_root)
+    fixture_elapsed_ns = time.perf_counter_ns() - fixture_started_ns
 
     source_database = scratch_root / "source-built.duckdb"
     imported_database = scratch_root / "restored-import.duckdb"
@@ -977,7 +980,6 @@ def _process_profile(root: Path) -> dict[str, Any]:
     damaged_database = scratch_root / "damaged-import.duckdb"
     export_directory = scratch_root / "source-export"
 
-    fixture_end_ns = time.perf_counter_ns()
     _initialize_database(source_database)
     first_started_ns = time.perf_counter_ns()
     first = _run_worker_in_process(catalogue_path, archive_root, source_database)
@@ -1212,7 +1214,7 @@ def _process_profile(root: Path) -> dict[str, Any]:
         },
         "source_catalogue_archive_unchanged": True,
         "phase_elapsed_ns": {
-            "fixture_and_source_registration": fixture_end_ns,
+            "fixture_and_source_registration": fixture_elapsed_ns,
             "initial_worker": first_elapsed_ns,
             "export": export_elapsed_ns,
             "import": import_elapsed_ns,
