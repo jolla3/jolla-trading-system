@@ -37,6 +37,7 @@ from collector_csv_contracts import (
     TICK_SOURCE_NAMESPACE,
     TICK_REQUIRED_HEADERS,
 )
+from tick_fact_storage import TICK_V1_HEADERS
 from source_admission import (
     AdmissionAction,
     AdmissionResult,
@@ -147,22 +148,40 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
             f"JollaResearch/HFM/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
             f"{source_run_id}/{filename}"
         )
-        headers = [
-            "symbol", "run_id", "batch_sequence", "tick_sequence",
-            "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask",
-        ]
-        self.assertEqual(set(headers), set(TICK_REQUIRED_HEADERS))
-        rows = [[
-            "XAUUSD",
-            source_run_id,
-            "1",
-            "1",
-            "2026.11.17 10:00:00",
-            "1794909600001",
-            "3",
-            "4000.00",
-            "4000.10",
-        ]]
+        # The inventory adapter requires the collector's identity fields, but
+        # the transactional tick archive writer validates the complete ordered
+        # 25-column v1 contract. Keep this end-to-end fixture on that canonical
+        # contract rather than the smaller identity-header subset.
+        headers = list(TICK_V1_HEADERS)
+        row = {
+            "symbol": "XAUUSD",
+            "run_id": source_run_id,
+            "batch_sequence": "1",
+            "tick_sequence": "1",
+            "tick_time_server": "2026.11.18 10:00:00",
+            "tick_time_msc_server": "1794996000000",
+            "receive_server_time_calculated": "2026.11.18 10:00:01",
+            "last_quote_server_time": "2026.11.18 10:00:00",
+            "receive_gmt_time": "2026.11.18 08:00:01",
+            "receive_local_time": "2026.11.18 11:00:01",
+            "calculated_server_minus_gmt_seconds": "7200",
+            "last_quote_lag_ms": "1000",
+            "clock_quality": "fresh_quote_crosscheck",
+            "tick_age_calculated_server_ms": "1000",
+            "flags": "1030",
+            "bid": "4000.00",
+            "ask": "4000.10",
+            "last": "0.00",
+            "volume": "0",
+            "volume_real": "0.00000000",
+            "boundary_status": "VERIFIED",
+            "copy_error": "0",
+            "batch_returned_count": "1",
+            "batch_fresh_count": "1",
+            "batch_capped": "false",
+        }
+        self.assertEqual(tuple(headers), TICK_V1_HEADERS)
+        rows = [[row[field] for field in headers]]
         from io import StringIO
         buffer = StringIO(newline="")
         csv.writer(buffer, lineterminator="\n").writerow(headers)
