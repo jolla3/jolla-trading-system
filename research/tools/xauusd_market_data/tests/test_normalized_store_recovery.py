@@ -56,7 +56,7 @@ from test_bar_source_adapters import completed_row, forming_row
 from test_clock_samples_adapter import clock_row
 from test_manifest_history_adapter import manifest_rows
 from test_publish_snapshots import make_packet
-from test_quote_snapshot_adapter import quote_row
+from test_quote_snapshot_adapter import missing_quote_row, quote_row
 from test_session_symbol_specification_adapters import (
     session_row,
     specification_row,
@@ -141,13 +141,28 @@ def _csv_fixture_sources(source_run_id: str) -> list[tuple[str, tuple[str, ...],
         (field, source_run_id if field == "run_id" else value)
         for field, value in manifest_rows()
     ]
+    tick_second = {**tick, "tick_sequence": "2"}
     poll = poll_row(run_id=source_run_id)
     event = event_row(run_id=source_run_id)
     return [
-        ("ticks_XAUUSD_20261118_1000.csv", TICK_V1_HEADERS, [[tick[field] for field in TICK_V1_HEADERS]]),
+        (
+            "ticks_XAUUSD_20261118_1000.csv",
+            TICK_V1_HEADERS,
+            [
+                [tick[field] for field in TICK_V1_HEADERS],
+                [tick_second[field] for field in TICK_V1_HEADERS],
+            ],
+        ),
         ("tick_poll_metrics.csv", POLL_METRICS_V1_HEADERS, [[poll[field] for field in POLL_METRICS_V1_HEADERS]]),
         ("events.csv", COLLECTOR_EVENTS_V1_HEADERS, [[event[field] for field in COLLECTOR_EVENTS_V1_HEADERS]]),
-        ("quote_snapshots.csv", QUOTE_SNAPSHOT_V1_HEADERS, [[quote_row()[field] for field in QUOTE_SNAPSHOT_V1_HEADERS]]),
+        (
+            "quote_snapshots.csv",
+            QUOTE_SNAPSHOT_V1_HEADERS,
+            [
+                [quote_row()[field] for field in QUOTE_SNAPSHOT_V1_HEADERS],
+                [missing_quote_row(poll_sequence="2")[field] for field in QUOTE_SNAPSHOT_V1_HEADERS],
+            ],
+        ),
         ("manifest.csv", MANIFEST_HISTORY_V1_HEADERS, [list(pair) for pair in manifest]),
         ("clock_samples.csv", CLOCK_SAMPLE_V1_HEADERS, [[clock_row()[field] for field in CLOCK_SAMPLE_V1_HEADERS]]),
         ("bars_XAUUSD_PERIOD_M1_20261119.csv", COMPLETED_BAR_V1_HEADERS, [[completed_row()[field] for field in COMPLETED_BAR_V1_HEADERS]]),
@@ -873,7 +888,11 @@ def _assert_complete_store(database_path: Path) -> dict[str, int]:
             if counts[table] <= 0:
                 raise RecoveryEquivalenceError(f"complete-store fixture left {table} empty")
         if (
-            counts["source_path_epochs"] != 10
+            counts["tick_facts"] != 2
+            or counts["tick_occurrence_quality"] != 2
+            or counts["quote_snapshots"] != 2
+            or counts["quote_snapshot_occurrence_quality"] != 2
+            or counts["source_path_epochs"] != 10
             or counts["source_path_checkpoints"] != 10
             or counts["source_path_control"] != 10
             or counts["source_admission_events"] != 10
@@ -899,6 +918,31 @@ def _assert_complete_store(database_path: Path) -> dict[str, int]:
         }
         if event_types != {"BASELINE_ACCEPTED"}:
             raise RecoveryEquivalenceError(f"unexpected baseline admission events: {event_types!r}")
+        duplicate_looking_ticks = db.execute(
+            """
+            SELECT COUNT(*)
+            FROM tick_facts
+            WHERE tick_time_msc_server=1794996000000
+              AND bid=DECIMAL '4000.00'
+              AND ask=DECIMAL '4000.10'
+            """
+        ).fetchone()[0]
+        if duplicate_looking_ticks != 2:
+            raise RecoveryEquivalenceError(
+                f"duplicate-looking same-millisecond tick occurrences were lost: {duplicate_looking_ticks}"
+            )
+        missing_quote = db.execute(
+            """
+            SELECT COUNT(*)
+            FROM quote_snapshots
+            WHERE status='missing' AND bid IS NULL AND ask IS NULL
+              AND spread_price IS NULL AND last IS NULL AND volume_real IS NULL
+            """
+        ).fetchone()[0]
+        if missing_quote != 1:
+            raise RecoveryEquivalenceError(
+                f"nullable missing-quote occurrence was not preserved: {missing_quote}"
+            )
         child_count_mismatches = db.execute(
             """
             SELECT p.snapshot_object_id
