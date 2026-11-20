@@ -3971,6 +3971,18 @@ New real-fixture coverage includes:
 
 The tests still use synthetic software fixtures only. The exact production validators and worker remain unchanged; the previous nine-column fixture mistake is not repeated. Initial pinned-host evidence remains the separately accepted 14/14 worker tests and 553/553 complete research suite at `90d3a9d`; it does not include these 12 new tests.
 
+### First pinned-host run: fixture metadata defect found
+
+At code/document head fbd6620623714d99284f172e14c1c2780bf177d3, DuckDB 2.0.0 was verified and the 26-test worker module ran: **25 passed, 1 failed**. The only failure was the real partial-tail test. The candidate archive contains the previously complete tick row plus one unterminated incomplete final row, so the strict catalogue verifier derives **2 observed logical rows** and **1 complete fact row**. The test helper incorrectly registered both source_objects.record_count and chunks.row_count as 1. The verifier correctly rejected the metadata mismatch (derived observed count 2 versus stored count 1) as integrity before the worker could reach the DEFER decision. This is a fixture metadata defect; it is not evidence of a worker/admission failure.
+
+**Correction plan, test-only:** change the appended synthetic observation's source_objects.record_count and chunks.row_count to 2, retain the complete tick fact count at 1, and assert that the partial row is not admitted. Keep the canonical CSV verifier, count semantics, admission logic and worker unchanged. Do not weaken the record-count integrity check or relabel the complete count as the observed count. The failed run stopped under set -e; dispatcher and full-suite commands did not execute and no expanded acceptance is claimed.
+
+### Plan challenge
+
+- **What breaks if the wrong fix is used:** weakening the catalogue count check would permit archive/catalogue disagreement; setting metadata to complete rows would erase the verifier's deliberate observed-versus-complete distinction; changing production DEFER logic would hide a fixture error.
+- **What the corrected fixture must prove:** two observed logical rows, one complete row, an actual worker DEFER/exit 2, unchanged accepted checkpoint ID/count/hash, unchanged ACTIVE state and exactly one persisted tick fact.
+- **Scope boundary:** only the deterministic synthetic test fixture is changed. No LIVE catalogue/archive or production database is an input.
+
 ### Next pinned-host acceptance
 
 Run the 26-test worker module, the ten-family dispatcher suite and the complete warning-visible research suite with the pinned DuckDB 2.0.0 interpreter. Record the exact code head and results. Any failure must be fixed and rerun before accepting the expanded worker coverage. Do not point tests at LIVE catalogues/archives or a production database.
