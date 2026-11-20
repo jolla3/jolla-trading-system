@@ -4034,3 +4034,13 @@ Checks include:
 **Pinned-host status:** pending. Run the recovery module followed by the complete `-B -W always::ResourceWarning` research suite under DuckDB 2.0.0. The new module prints one `M11_4_RECOVERY_PROFILE` JSON line to terminal on success and leaves no result file. A failure must be fixed and all gates rerun. Do not use real HFM LIVE catalogue/archive objects or the production database.
 
 Synthetic profiling is not a cadence SLO. A numeric SLO remains deferred until separately reviewed exact-scope real arrival/cadence and confirmatory performance evidence exists. No LIVE ingestion, production DB, collector/Common Files access, scheduler, reporting or trading is authorized.
+
+## 16.8.80 M11.4 first pinned-host result — DB2 schema fingerprint mismatch (2026-11-20)
+
+Operator validation confirmed branch code head `78c5c88fe85e236887775ef86e76bbed6c42e686` and DuckDB `2.0.0`. DB1 initialized, processed the disposable ten-family CSV + JSON fixture, and passed schema-v2 complete-store preflight. DuckDB `EXPORT DATABASE ... (FORMAT parquet)` completed; `IMPORT DATABASE` returned successfully into a fresh DB2. DB2 then failed live column/constraint fingerprint preflight from `_assert_complete_store()`.
+
+The harness stopped before DB1/DB2 ordered rows, clean-source DB3 rebuild, negative drift probes, process handoff, replay, and profile. The command's `set -e` prevented the full research suite from running. Therefore the run is a failed focused gate and provides no row-equivalence result.
+
+Do not assume that the import changed data, or that the mismatch is harmless generated metadata. `_required_schema_fingerprint()` currently hashes ordered information-schema columns plus selected `duckdb_constraints()` fields, including constraint index/name/text/expression and column/reference metadata. The next diagnostic must compare the raw source and imported column/constraint records, table by table, and report exact field-level additions/removals. Only then choose whether the defect is export/import schema loss, unstable non-semantic catalog metadata in the fingerprint, or a faulty comparison contract. Preserve fail-closed detection of NOT NULL, primary/unique/foreign-key, and CHECK constraint drift. No fingerprint relaxation or schema marker rewrite is approved by this failure alone.
+
+M11.4 status is **host validation failed pending diagnosis**. The earlier M11.3 acceptance remains unchanged and does not cover this recovery path.
