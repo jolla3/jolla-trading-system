@@ -426,6 +426,10 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 observed_bytes=raw,
             )
             self.assertEqual(plan.relationship, "APPEND_ONLY")
+            # Catalogue counts describe observed logical CSV rows, including
+            # the unterminated final candidate. The verifier separately derives
+            # one complete row for fact admission and one incomplete tail row.
+            observed_row_count = 2
             catalogue.commit_source_observation(
                 connection,
                 plan,
@@ -435,7 +439,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 observed_size=original_size,
                 archive_path=stored_archive_path,
                 content_type="csv",
-                record_count=1,
+                record_count=observed_row_count,
                 header_fp=catalogue.header_fingerprint(TICK_V1_HEADERS),
             )
             connection.execute(
@@ -443,7 +447,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 INSERT INTO chunks
                     (run_id, relative_path, sha256, original_size, archive_path,
                      row_count, validation_status, ingested_utc)
-                VALUES (?, ?, ?, ?, ?, 1, 'valid', ?)
+                VALUES (?, ?, ?, ?, ?, ?, 'valid', ?)
                 """,
                 (
                     run_id,
@@ -451,10 +455,24 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                     digest,
                     original_size,
                     stored_archive_path,
+                    observed_row_count,
                     catalogue.utc_now(),
                 ),
             )
             connection.commit()
+            metadata_counts = connection.execute(
+                """
+                SELECT so.record_count, c.row_count
+                FROM source_objects AS so
+                JOIN chunks AS c
+                  ON c.run_id=so.run_id
+                 AND c.relative_path=so.relative_path
+                 AND c.sha256=so.sha256
+                WHERE so.run_id=? AND so.relative_path=? AND so.sha256=?
+                """,
+                (run_id, relative_path, digest),
+            ).fetchone()
+            self.assertEqual(metadata_counts, (2, 2))
             return digest
         finally:
             connection.close()
