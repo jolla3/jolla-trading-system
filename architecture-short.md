@@ -1047,9 +1047,10 @@ After implementation, require focused worker, dispatcher and full pinned-host wa
 
 
 
-## 78. M11.3 expanded worker coverage staged (2026-11-20)
+## 78. M11.3 expanded worker coverage — pinned-host synthetic PASS (2026-11-20)
 
-Worker-specific tests increased from 14 to **26** at code head `7852506d32be13a7fc172dbeb51dd5d98c724990`; pinned-host validation is pending. New cases cover all ten CSV families through the real worker (including VERIFIED_XAUUSD manifest-to-clock binding), real partial-tail DEFER without checkpoint advance, persistent typed-integrity quarantine, transient non-quarantine, CSV/JSON page failures, fatal stops, JSON archive transient handling and exit precedence.
+At branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa`, DuckDB 2.0.0 verified; isolated DEFER regression **1/1** (0.370 s), worker **26/26** (14.633 s), ten-family dispatcher **6/6** (1.154 s), complete warning-visible suite **565/565** (64.599 s). No ResourceWarning appeared. The partial-tail test-only correction is commit `0eeeaf97deaa556511b9f1583032f38129a0a020`; production validation is unchanged. Full details: PRD §17.78 and architecture §16.8.78.
 
-The earlier 14/14 worker plus 553/553 full-suite result does not validate these new tests. Next run focused worker tests, the ten-family dispatcher suite and the complete warning-visible suite using DuckDB 2.0.0. Synthetic fixtures only. Independent rebuild, restore/reopen and resource profiling remain later gates; no LIVE ingestion, production DB or trading authorization. Full test matrix/challenge: PRD §17.78 and architecture §16.8.78.
-**First pinned-host attempt:** DuckDB 2.0.0 verified; worker module **25/26 passed** because the partial-tail fixture stored 1 observed row instead of 2 (1 complete + 1 incomplete tail). The verifier correctly rejected it before DEFER. Test-only repair committed at 0eeeaf97deaa556511b9f1583032f38129a0a020: observed catalogue/chunk count 2, complete fact count 1, with metadata assertions. Production validation is unchanged; rerun pending. The first command stopped before dispatcher/full-suite tests.
+The PASS covers synthetic ten-family worker integration, manifest-to-clock gate, real partial-tail DEFER/checkpoint preservation, typed quarantine, transient non-quarantine, page isolation/fatal stops, replay and CSV/JSON SIGKILL boundaries. It is operator-run software evidence, not CI or LIVE ingestion.
+
+Next: independent clean-room rebuild equivalence (facts, occurrences, quality, provenance, JSON lineage and state), fresh-file restore/reopen, then pinned-host bounded-resource/runtime profiling and a separate cadence-derived confirmatory SLO. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading authorization.
