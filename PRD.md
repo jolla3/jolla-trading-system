@@ -4085,3 +4085,62 @@ Comparator self-tests must deliberately change a fact value, source provenance/q
 - Do not add a scheduler, daemon, second writer, backup service, generic storage abstraction or production restore command in this test milestone.
 
 After implementation, operator-run gates will execute the isolated recovery module and the complete warning-visible research suite under DuckDB 2.0.0. Synthetic acceptance does not authorize LIVE ingestion or a production normalized database.
+
+### M11.4 full-store recovery harness — implementation staged, pinned-host validation pending (2026-11-20)
+
+A dedicated test-only integration module is now committed at `research/tools/xauusd_market_data/tests/test_normalized_store_recovery.py`. It contains one end-to-end acceptance test and disposable fixture/helper functions. It has **not** been executed on the pinned host; no M11.4 PASS is claimed.
+
+Current harness behavior:
+- Registers all ten CSV families and one rich JSON snapshot in a disposable SQLite catalogue and immutable gzip archive, with synthetic LIVE / HFMarketsKE-Live2 / XAUUSD identity only.
+- Explicitly initializes schema v2, populates DB1 using the real worker, exports DB1, imports DB2, and rebuilds DB3 from only the original immutable source inputs using a separate fresh worker invocation.
+- Requires all 29 schema-v2 tables and populated CSV fact/quality pairs, admission state, VERIFIED_XAUUSD manifest scope, clock binding, JSON parent and child lineage.
+- Compares DB1→DB2 exactly across table rows, ordered columns and actual DuckDB constraints; compares DB1/DB2→DB3 using the §17.79 canonical mapping. It normalizes only declared generated epoch/decision IDs and system timestamps. The canonical map explicitly includes `active_source_epoch_id` and both quarantine-event reference columns; duplicate/ambiguous event identities fail closed.
+- Probes deliberate fact-value, source-provenance, quality-issue and JSON-child drift; probes a malformed export and a changed `tick_facts.bid` nullability constraint.
+- Reopens each store in separate writer/read-only/writer processes, compares per-table row hashes across handoff, then replays the worker against all three stores and requires ten CSV NOOPs plus one JSON NOOP without data/state drift.
+- Hashes the SQLite catalogue and every immutable archive file before/after and removes the full scratch root, including source, DuckDB, export, Parquet and spill artifacts.
+- Prints phase timings, process RSS observations, SQLite/archive/DB/WAL/export sizes and a note that no cadence SLO is assigned from synthetic input.
+
+### M11.4 pinned-host validation command
+
+Use the pinned DuckDB 2.0.0 virtual environment and terminal output only. The isolated recovery module runs first; the complete warning-visible research suite then provides regression coverage. The full suite includes the new recovery module, so its one integration test is not an additional hidden count.
+
+```bash
+(
+set -Eeuo pipefail
+
+REPO="$HOME/Projects/trading/jolla-trading-system-snapshot-exporter-20261116"
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+BRANCH="work/xauusd-snapshot-exporter-20261116"
+TESTS="$REPO/research/tools/xauusd_market_data/tests"
+
+cd "$REPO"
+git pull --ff-only origin "$BRANCH"
+echo
+echo "=== CODE HEAD ==="
+git log -1 --format='%H %s'
+
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$REPO/research/tools/xauusd_market_data:$TESTS${PYTHONPATH:+:$PYTHONPATH}"
+
+echo
+echo "=== VERIFY PINNED DUCKDB ==="
+"$PY" -B -c 'import duckdb; print("DuckDB:", duckdb.__version__); assert duckdb.__version__ == "2.0.0"'
+
+echo
+echo "=== M11.4 FULL-STORE RECOVERY / REBUILD ==="
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_normalized_store_recovery.py' -v
+
+echo
+echo "=== COMPLETE WARNING-VISIBLE RESEARCH SUITE ==="
+"$PY" -B -W always::ResourceWarning -m unittest discover \
+  -s "$TESTS" -p 'test_*.py' -q
+
+echo
+echo "=== M11.4 SYNTHETIC RECOVERY GATES COMPLETE ==="
+)
+```
+
+**Validation status:** staged only. The operator must run the focused recovery test and full suite. Fix every failure and repeat the gates before accepting M11.4. Tests use disposable synthetic files only; never point them at real LIVE catalogue/archive paths or a production database.
+
+**Scope and SLO boundary:** synthetic elapsed time/RSS/file sizes are diagnostics, not market-capacity acceptance. A numeric cadence SLO remains deliberately unassigned until actual poll/batch arrivals, completed archive publication cadence, JSON snapshot cadence and backlog-drain/resource measurements are gathered from a separately reviewed, fixed exact HFM / LIVE / HFMarketsKE-Live2 / XAUUSD manifest and a confirmatory profile. No LIVE ingestion, production DB, Common Files access, scheduling, reporting or trading is authorized by this harness.
