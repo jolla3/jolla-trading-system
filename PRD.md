@@ -3893,3 +3893,37 @@ Test-only crash hooks may be injected by the subprocess harness through an inter
 - A per-run manifest dictionary would grow with catalogue size. The ordered inventory makes it unnecessary; one current-run gate keeps this state bounded.
 
 **Decision:** implement the two pre-worker API fixes, then the one-shot worker and real orchestration tests in the order above. Do not start implementation until this plan and its challenge are reviewed in the three project architecture documents. No LIVE ingestion, production normalized database, scheduling, reporting or trading is authorized by M11.3.
+
+## 17.76 M11.3 one-shot normalized-ingestion worker implementation staged (2026-11-20)
+
+**Implementation committed; pinned-host worker acceptance pending.** The schema-v2 and typed JSON I/O prerequisites from §17.75 passed pinned-host validation at branch head `95bbf158db37800e071c6839d91e395f613a0454` (DuckDB 2.0.0, M11 15/15, JSON 32/32, complete suite 539/539). The worker implementation and its test module are now committed at branch head `0181d129475cdc13c866827a3a08aac85c4a2d87`; these newer files have not yet been run on the pinned host.
+
+### Implemented process boundary
+
+New `research/tools/xauusd_market_data/normalized_ingestion_worker.py` exposes `run_worker(config)` and a narrow CLI requiring exactly the explicit `--catalogue`, `--archive-root` and `--database` paths. It validates the existing database before opening DuckDB, then uses the existing writer lock, schema-v2 preflight and one connection. No automatic initialization, migration, path defaults, scope overrides, page-size overrides, environment-controlled failpoints or background service mode were added.
+
+The worker runs bounded CSV pages before bounded JSON pages. CSV state reads and archive verification occur outside the admission write transaction; `apply_snapshot()` retains ownership of its facts/checkpoint transaction and receives the existing ten-family `write_source_family_facts()` dispatcher. A typed `CatalogueIntegrityError` alone can invoke quarantine; transient catalogue unavailability remains retryable. A single current-run manifest gate persists across page boundaries and resets when the run ID advances. It opens only after manifest BASELINE/APPEND/NOOP plus a current verified scope tied to the admitted epoch. A pre-existing quarantined clock path is reported as quarantined before manifest dependency gating. The clock writer's in-transaction manifest binding remains authoritative.
+
+JSON uses only bounded keyset pages, verifies one complete projection before BEGIN, then writes parent and children in one worker-owned transaction. Exact replay is NOOP. Known transient JSON catalogue/archive failures are retryable; missing archives and lineage contradictions remain integrity failures. Unknown transaction/write/commit/rollback failures stop the worker. The terminal JSON summary carries per-stream completion, action counts, failures, elapsed time and `not_global_snapshot=true`; diagnostics go to stderr. No persistent logs, test outputs or cursor state are created.
+
+### Worker-specific regression coverage added
+
+New `tests/test_normalized_ingestion_worker.py` currently contains **14 tests**:
+- real disposable SQLite/gzip/file-backed-DuckDB CSV tick baseline and exact replay;
+- JSON parent/child insert and exact replay;
+- missing archive versus retryable catalogue classification;
+- schema-v1 refusal and proof that a missing database is not created;
+- real CLI argument requirement and execution;
+- manifest gate retained across a page boundary and reset when the run ID advances;
+- real subprocess SIGKILL before and after COMMIT for CSV and JSON, followed by restart/replay checks.
+
+The existing dispatcher suite remains responsible for its ten-family route parity. **Integrated worker execution for all ten CSV families is not yet covered by the new worker-specific subprocess suite**; the current end-to-end worker fixture exercises the tick route. Worker-specific DEFER/quarantine/error-precedence and page-failure acceptance also need explicit coverage. Do not describe these as passing until tests exist and run.
+
+### Current status and remaining acceptance
+
+The implementation is code-staged, not accepted. Next pinned-host gate: run the focused 14-test worker module and the entire warning-visible research suite with the pinned interpreter. Fix any failing test or implementation path remotely, then rerun both gates. Record exact results and code head.
+
+After that, still required before this worker can be considered a complete M11.3 acceptance: integrated coverage for all ten CSV families; explicit worker-level DEFER, quarantine, typed archive transient and page-level failure/exit precedence tests; all exit codes and fatal transaction handling; independent rebuild equivalence; restore/reopen verification; and resource/runtime profiling. A successful synthetic worker run remains separate from LIVE-ingestion authorization.
+
+**Boundary unchanged:** fixtures only for tests. No HFM LIVE catalogue/archive has been normalized by this worker; no Common Files or terminal process is accessed. No production DuckDB database, scheduler, reporting service or trading use is authorized.
+

@@ -3873,3 +3873,14 @@ Exit 3 takes precedence; otherwise exit 1 takes precedence over 2. Preserve ever
 - M11.3 synthetic worker success does not prove independent rebuild, restore, production-scale resource bounds or cadence-derived SLO. Those remain a later acceptance gate before any separate LIVE-ingestion review.
 
 **Decision:** close schema/error-taxonomy blockers first, then implement one serial one-shot worker and its real subprocess acceptance tests. This section authorizes no LIVE ingestion, production normalized database, scheduler, reporting or trading.
+
+### 16.8.76 M11.3 worker implementation staged; acceptance pending (2026-11-20)
+
+The schema-v2 and typed JSON I/O prerequisites are pinned-host accepted as recorded in §16.8.75. The worker and worker-specific tests have since been committed at `0181d129475cdc13c866827a3a08aac85c4a2d87`; **no pinned-host results exist yet for this newer code**.
+
+`normalized_ingestion_worker.py` is a finite explicit-path CLI plus testable `run_worker(config)`. It validates the existing database before any DuckDB open, acquires the existing nonblocking process lock before its one RW connection, and runs schema-v2 preflight under that lock. It performs bounded CSV then JSON sweeps only. CSV retains `apply_snapshot()` transaction ownership; JSON gets one worker-owned parent/child transaction. It preserves typed retryable-vs-integrity classification, a one-run manifest gate across pages, the clock writer's final in-transaction epoch guard, exact replay, and terminal-only summary. No persistent cursor, new checkpoint, queue, daemon, parallel writer or production failpoint was added.
+
+Fourteen worker-specific tests are staged. They include real tick-CSV baseline/replay, real JSON insert/replay, explicit CLI and missing-DB refusal, schema-v1 refusal, manifest gate page/run boundaries, and SIGKILL before/after CSV and JSON COMMIT followed by restart. The ten-family dispatcher has separate route tests, but **the new worker subprocess tests currently exercise only the tick route end-to-end**. Worker-level DEFER/quarantine/page-error and all exit-precedence cases also remain explicit coverage gaps. Do not treat the worker as accepted until these gaps are covered and the pinned-host focused plus full-suite runs pass.
+
+No real LIVE data, Common Files or terminal was touched. This implementation does not authorize LIVE admission, production DB use, scheduling, reporting or trading. Independent rebuild equivalence, restore/reopen and resource profiling remain later gates before any separate LIVE-ingestion review.
+

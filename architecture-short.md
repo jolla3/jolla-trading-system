@@ -1027,3 +1027,10 @@ Worker: one explicit-path CLI, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope, on
 Exit contract: 0 complete, 1 integrity/policy incomplete, 2 retryable/deferred, 3 fatal. DEFER is never success. Summary only to terminal; no logs or persistent cursor.
 
 Acceptance requires real subprocess tests against disposable SQLite/gzip/DuckDB fixtures, ten-family dispatch, page-boundary manifest gate, error classification, replay, DEFER, quarantine and SIGKILL on CSV/JSON before and after COMMIT. Independent rebuild equivalence, resource profiling and SLO remain later gates. No LIVE ingestion, production DB, scheduling or trading is authorized. Full plan/challenge: PRD §17.75 and architecture §16.8.75.
+
+## 76. M11.3 one-shot normalized-ingestion worker staged (2026-11-20)
+
+Worker module and 14 dedicated tests are committed at `0181d129475cdc13c866827a3a08aac85c4a2d87`; worker host validation is pending. It requires explicit catalogue/archive/database paths, refuses to create a missing DB, holds one writer lock/connection, preflights schema v2, and runs bounded CSV then JSON sweeps. Existing CSV admission and JSON transaction ownership are preserved. Current tests cover tick CSV baseline/replay, JSON insert/replay, CLI, schema-v1 refusal, missing DB, manifest gate page/run boundaries, and SIGKILL before/after CSV/JSON COMMIT followed by restart.
+
+**Known test coverage gap:** worker-specific end-to-end subprocess tests currently exercise the tick CSV route only. Ten-family dispatcher parity has separate tests; integrated worker routing for the other nine families, worker-level DEFER/quarantine/page-error and exit-precedence cases still need explicit coverage. Do not treat the worker as accepted yet. Pull and run focused worker tests plus the complete warning-visible suite on the pinned host. No LIVE ingestion, production DB, Common Files access, scheduling, reporting or trading is authorized. Independent rebuild, restore and resource-profile gates follow synthetic worker acceptance.
+
