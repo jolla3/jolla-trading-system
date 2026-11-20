@@ -3777,7 +3777,7 @@ Do not add Redis/Kafka, distributed queues, async fan-out, multiple DuckDB write
 
 ### 16.8.74 M11.2 serialized-ingestion prerequisites (2026-11-20)
 
-**Implementation committed; pinned-host validation pending.** The prerequisites now provide:
+**Implementation and pinned-host synthetic validation accepted (operator-run, 2026-11-20; code head `f03ea2d`).** The prerequisites now provide:
 
 - A read-only CSV source-path inventory with a 512-item page maximum, exact ten-family HFM LIVE/XAUUSD scope and keyset order that places a run's manifest before its clock samples.
 - A separate read-only JSON catalogue pager with a 256-item maximum, deterministic (snapshot_id, snapshot_object_id) cursor and duplicate-snapshot detection across page boundaries. The worker must not call the legacy bulk selection API.
@@ -3789,6 +3789,12 @@ The inventory and state APIs are read-only. SQLite is not modified. The CSV tran
 
 The duplicate-snapshot page-boundary regression models catalogue corruption directly in a disposable SQLite fixture. `archive_published_snapshot()` correctly rejects the same `snapshot_id` with a different SHA-256, so the test must not use that supported writer to create the forbidden state or relax its conflict guard.
 
-Operator validation on 2026-11-20 at code head `dc7cc3a` passed M11 prerequisites 14/14. The JSON storage module ran 28 tests: 27 passed and one duplicate-page test errored during setup at the archive writer's intended conflict guard, before reaching the reader. The complete research suite was not run. This is not evidence of a production reader defect; the fixture must be corrected and both focused modules plus the complete warning-visible suite rerun before acceptance.
+The cross-page duplicate regression directly inserts a second otherwise-valid catalogue row into its disposable SQLite fixture to model pre-existing corruption. `archive_published_snapshot()` correctly rejects same-ID/different-hash publication; that conflict guard remains unchanged.
 
-The added 14-test M11 prerequisite module and three JSON paging regressions are synthetic and have not yet been executed on the pinned host. Focused and complete warning-visible validation is the immediate gate. The worker loop, process-kill worker matrix, independent rebuild and SLO remain future work. No LIVE ingestion or production database is authorized.
+**Pinned-host result (operator-run, synthetic software tests):** at code head `f03ea2d`, the operator ran the 14-test M11 prerequisite module (**14/14**, 0.718 s), the JSON storage module (**28/28**, 6.707 s), and the complete research suite (**534/534**, 44.161 s). All commands used the pinned Python environment with `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The full suite printed its expected malformed-UTF-8 and dry-run error-path fixture diagnostics, then ended `OK`; the enclosing command reached `M11.2 VALIDATION COMPLETE` (exit code 0). The focused counts are subsets of the 534-test complete suite, not additional unique tests.
+
+The cross-page duplicate regression deliberately inserts a second otherwise-valid row into its disposable SQLite catalogue to model pre-existing corruption. The supported `archive_published_snapshot()` writer correctly refuses the same `snapshot_id` with a different SHA-256; that conflict protection remains unchanged.
+
+This accepts the M11.2 prerequisite slice at its tested synthetic software scope. It is not CI, LIVE ingestion, production-database acceptance, or integrated-worker acceptance.
+
+The worker loop, process-kill worker matrix, independent rebuild and SLO remain future work. No LIVE ingestion or production database is authorized.

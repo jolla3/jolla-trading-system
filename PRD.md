@@ -3667,7 +3667,7 @@ The prior SIGKILL tests prove the CSV primitive's tested pre-/post-COMMIT cases,
 
 ## 17.74 M11.2 serialized-ingestion prerequisites: bounded inventory, admission state and schema preflight (2026-11-20)
 
-**Implementation committed; pinned-host validation pending.** M11.2 closes the prerequisite API gaps before worker orchestration. It does not implement the worker loop.
+**Implementation and pinned-host synthetic validation accepted (2026-11-20; code head `f03ea2d`).** M11.2 closes the prerequisite API gaps before worker orchestration. It does not implement the worker loop.
 
 ### Bounded CSV source-path inventory
 
@@ -3697,6 +3697,10 @@ preflight_normalized_store() is non-mutating. It requires the schema marker, ver
 
 The new test_m11_prerequisites.py module contains 14 synthetic tests for CSV inventory paging and manifest-before-clock ordering, exact scope and unknown paths, public state reads, non-tick-family integrity quarantine, transient-error rejection, and schema initialization/preflight/file guards. test_json_snapshot_storage.py adds three keyset-page regressions, including duplicate snapshot identity across a page boundary.
 
-Operator validation on 2026-11-20 at code head `dc7cc3a` passed the 14/14 M11 prerequisite tests. The JSON storage module ran 28 tests: 27 passed and the cross-page duplicate fixture errored during setup because it attempted to register a conflicting snapshot through `archive_published_snapshot()`, which correctly rejects that state before the page reader runs. The complete research suite was not run. This is a test-fixture defect, not a demonstrated page-reader failure. Apply the corruption-fixture rule above, then rerun both focused modules and the complete warning-visible research suite; M11.2 host acceptance remains pending.
+**Pinned-host result (operator-run, synthetic software tests):** at code head `f03ea2d`, the operator ran the 14-test M11 prerequisite module (**14/14**, 0.718 s), the JSON storage module (**28/28**, 6.707 s), and the complete research suite (**534/534**, 44.161 s). All commands used the pinned Python environment with `-B -W always::ResourceWarning`; no ResourceWarning was emitted. The full suite printed its expected malformed-UTF-8 and dry-run error-path fixture diagnostics, then ended `OK`; the enclosing command reached `M11.2 VALIDATION COMPLETE` (exit code 0). The focused counts are subsets of the 534-test complete suite, not additional unique tests.
+
+The cross-page duplicate regression deliberately inserts a second otherwise-valid row into its disposable SQLite catalogue to model pre-existing corruption. The supported `archive_published_snapshot()` writer correctly refuses the same `snapshot_id` with a different SHA-256; that conflict protection remains unchanged.
+
+This accepts the M11.2 prerequisite slice at its tested synthetic software scope. It is not CI, LIVE ingestion, production-database acceptance, or integrated-worker acceptance.
 
 The existing transaction contracts are unchanged: apply_snapshot() still owns one CSV path's facts/quality/admission/checkpoint transaction; JSON remains separate and requires a worker-owned transaction around one write_snapshot_projection() call. This milestone does not implement worker dispatch, result/exit semantics, crash recovery through the orchestrator, restore/rebuild, resource profiling or an SLO. It does not authorize LIVE ingestion, a production normalized database, MT5/Common Files access, scheduling, reporting or trading.

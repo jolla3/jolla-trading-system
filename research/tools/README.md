@@ -887,7 +887,7 @@ The worker must not read MT5 Common Files, invoke raw `ingest.py`, write SQLite,
 **M11.1 is design-only.** Full audit, transaction/crash matrix and challenge are recorded in PRD §17.73 and architecture §16.8.73. The next implementation slice is the bounded inventory/state/failure/schema prerequisites on disposable fixtures, not the worker loop and not LIVE ingestion.
 
 
-## M11.2 serialized-ingestion prerequisites — implementation committed; validation pending (2026-11-20)
+## M11.2 serialized-ingestion prerequisites — pinned-host synthetic validation accepted (2026-11-20)
 
 The prerequisite APIs are now implemented before the worker loop:
 
@@ -898,7 +898,11 @@ The prerequisite APIs are now implemented before the worker loop:
 
 CSV and JSON transaction ownership is unchanged. The CSV path transaction remains inside apply_snapshot(). The worker will own a JSON transaction around one write_snapshot_projection() call.
 
-The new test_m11_prerequisites.py has 14 synthetic tests; the JSON storage test module adds three keyset-page regressions. They are committed but have not yet been run on the pinned host. No result is claimed.
+The new test_m11_prerequisites.py has 14 synthetic tests; the JSON storage test module adds three keyset-page regressions. Pinned-host operator validation at code head `f03ea2d` passed M11 prerequisites 14/14 (0.718 s), JSON storage 28/28 (6.707 s), and the complete research suite 534/534 (44.161 s). Commands used `-B -W always::ResourceWarning`; no ResourceWarning was emitted. Expected malformed-UTF-8 and dry-run negative-path fixture diagnostics appeared in the full run, which ended `OK`. The focused counts are subsets of the complete count.
+
+The duplicate-snapshot boundary fixture directly inserts a second valid-shaped row in its disposable SQLite catalogue to model corruption. The supported `archive_published_snapshot()` writer still refuses same-ID/different-hash publication; its conflict rule is unchanged.
+
+This is synthetic software acceptance for the M11.2 prerequisite APIs, not CI or LIVE/production ingestion.
 
 ### M11.2 pinned-host verification commands
 
