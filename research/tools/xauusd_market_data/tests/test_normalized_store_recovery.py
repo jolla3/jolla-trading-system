@@ -538,7 +538,11 @@ def _canonicalize_row(
     normalized = []
     for column, value in zip(columns, row, strict=True):
         if column in volatile:
-            normalized.append(("VOLATILE", table, column))
+            # Normalize the clock value, not the presence/absence of the value.
+            # A NULL/non-NULL difference is semantic state and must remain visible.
+            normalized.append(
+                None if value is None else ("VOLATILE", table, column)
+            )
         elif column in EPOCH_REFERENCE_COLUMNS and value is not None:
             if value not in epoch_map:
                 raise RecoveryEquivalenceError(
@@ -905,6 +909,8 @@ def _assert_complete_store(database_path: Path) -> dict[str, int]:
             or counts["tick_occurrence_quality"] != 2
             or counts["quote_snapshots"] != 2
             or counts["quote_snapshot_occurrence_quality"] != 2
+            or counts["tick_poll_metrics"] != 2
+            or counts["tick_poll_metric_occurrence_quality"] != 2
             or counts["source_path_epochs"] != 10
             or counts["source_path_checkpoints"] != 10
             or counts["source_path_control"] != 10
