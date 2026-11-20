@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import stat
 import sys
 import time
@@ -289,17 +288,6 @@ def _run_csv_stream(
                 current_run_id = key.run_id
                 current_manifest_gate = False
 
-            if key.source_namespace == CLOCK_SAMPLE_SOURCE_NAMESPACE and not current_manifest_gate:
-                summary["blocked"] += 1
-                summary["dependency_blocked"] += 1
-                _record_retryable(
-                    summary,
-                    stream="csv",
-                    detail="clock candidate blocked because this run has no current verified manifest admitted earlier in this sweep",
-                    candidate=candidate,
-                )
-                continue
-
             try:
                 state = read_source_path_state(db, key)
             except SourceAdmissionStateError as exc:
@@ -337,6 +325,17 @@ def _run_csv_stream(
                     summary,
                     stream="csv",
                     detail=f"unsupported persisted source state {state.state!r}",
+                    candidate=candidate,
+                )
+                continue
+
+            if key.source_namespace == CLOCK_SAMPLE_SOURCE_NAMESPACE and not current_manifest_gate:
+                summary["blocked"] += 1
+                summary["dependency_blocked"] += 1
+                _record_retryable(
+                    summary,
+                    stream="csv",
+                    detail="clock candidate blocked because this run has no current verified manifest admitted earlier in this sweep",
                     candidate=candidate,
                 )
                 continue

@@ -344,8 +344,8 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 )
             time.sleep(0.025)
         process.kill()
-        process.wait(timeout=15)
-        self.assertEqual(process.returncode, -signal.SIGKILL)
+        stdout, stderr = process.communicate(timeout=15)
+        self.assertEqual(process.returncode, -signal.SIGKILL, (stdout, stderr))
 
     def test_empty_catalogue_completes_both_streams(self) -> None:
         result = worker.run_worker(self._config())
@@ -521,33 +521,37 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
         ]
 
         summary = worker._base_summary()
-        with mock.patch.object(
-            worker.csv_catalogue,
-            "read_source_path_inventory_page",
-            side_effect=pages,
-        ) as inventory, mock.patch.object(
-            worker,
-            "read_source_path_state",
-            return_value=states,
-        ), mock.patch.object(
-            worker.csv_catalogue,
-            "build_path_snapshot",
-            return_value=bundle,
-        ) as build, mock.patch.object(
-            worker,
-            "apply_snapshot",
-            side_effect=results,
-        ) as apply, mock.patch.object(
-            worker,
-            "get_verified_xauusd_manifest_scope",
-            return_value=SimpleNamespace(source_epoch_id="manifest-epoch"),
-        ) as scope:
-            completed = worker._run_csv_stream(
-                duckdb.connect(":memory:"),
-                catalogue_path=self.catalogue_path,
-                archive_root=self.archive_root,
-                summary=summary,
-            )
+        db = duckdb.connect(":memory:")
+        try:
+            with mock.patch.object(
+                worker.csv_catalogue,
+                "read_source_path_inventory_page",
+                side_effect=pages,
+            ) as inventory, mock.patch.object(
+                worker,
+                "read_source_path_state",
+                return_value=states,
+            ), mock.patch.object(
+                worker.csv_catalogue,
+                "build_path_snapshot",
+                return_value=bundle,
+            ) as build, mock.patch.object(
+                worker,
+                "apply_snapshot",
+                side_effect=results,
+            ) as apply, mock.patch.object(
+                worker,
+                "get_verified_xauusd_manifest_scope",
+                return_value=SimpleNamespace(source_epoch_id="manifest-epoch"),
+            ) as scope:
+                completed = worker._run_csv_stream(
+                    db,
+                    catalogue_path=self.catalogue_path,
+                    archive_root=self.archive_root,
+                    summary=summary,
+                )
+        finally:
+            db.close()
         self.assertTrue(completed)
         self.assertEqual(inventory.call_count, 2)
         self.assertEqual(build.call_count, 2)
