@@ -874,6 +874,32 @@ def _assert_complete_store(database_path: Path) -> dict[str, int]:
         ).fetchone()
         if scope != ("VERIFIED_XAUUSD",):
             raise RecoveryEquivalenceError(f"manifest scope is not VERIFIED_XAUUSD: {scope!r}")
+        states = {
+            row[0]
+            for row in db.execute("SELECT DISTINCT state FROM source_path_control").fetchall()
+        }
+        if states != {"ACTIVE"}:
+            raise RecoveryEquivalenceError(f"expected all ten source paths ACTIVE, found {states!r}")
+        event_types = {
+            row[0]
+            for row in db.execute("SELECT DISTINCT event_type FROM source_admission_events").fetchall()
+        }
+        if event_types != {"BASELINE_ACCEPTED"}:
+            raise RecoveryEquivalenceError(f"unexpected baseline admission events: {event_types!r}")
+        child_count_mismatches = db.execute(
+            """
+            SELECT p.snapshot_object_id
+            FROM snapshot_object_facts AS p
+            LEFT JOIN snapshot_json_occurrences AS c
+              ON c.parent_snapshot_object_id=p.snapshot_object_id
+            GROUP BY p.snapshot_object_id, p.child_count
+            HAVING p.child_count != COUNT(c.json_pointer)
+            """
+        ).fetchall()
+        if child_count_mismatches:
+            raise RecoveryEquivalenceError(
+                f"JSON parent child_count differs from persisted child lineage: {child_count_mismatches!r}"
+            )
         child_families = {
             row[0]
             for row in db.execute(
