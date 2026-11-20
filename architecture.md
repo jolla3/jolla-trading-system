@@ -3908,7 +3908,7 @@ After implementation, run focused worker tests, ten-family dispatcher tests and 
 
 ### 16.8.78 M11.3 expanded worker coverage staged (2026-11-20)
 
-Expanded worker tests are committed at code head `7852506d32be13a7fc172dbeb51dd5d98c724990`; worker-specific test count is now **26**. These new tests have not yet passed the pinned-host gate. The accepted prior result remains the initial 14/14 worker tests plus 553/553 complete research suite at `90d3a9d`.
+Expanded worker coverage contains **26 worker-specific tests**. The partial-tail fixture metadata correction is test-only commit `0eeeaf97deaa556511b9f1583032f38129a0a020`. Pinned-host synthetic acceptance **PASSED** at branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa` on 2026-11-20 with DuckDB 2.0.0. The earlier 14/14 worker and 553/553 full-suite result at `90d3a9d` remains historical evidence for the preceding 14-test implementation only.
 
 The additional real-fixture coverage now attempts to prove:
 - all ten source families through actual inventory, immutable archive verification, admission and family fact writers, including manifest-first and the actual VERIFIED_XAUUSD clock binding;
@@ -3920,7 +3920,7 @@ The additional real-fixture coverage now attempts to prove:
 
 The ten-family test asserts every family namespace, active control, checkpoint, baseline admission event and non-empty fact table, plus the manifest scope and clock binding. DEFER is tested with a real appended incomplete final CSV record rather than a mocked action. All fixtures are disposable synthetic data. No production worker code has been loosened to make the fixtures pass.
 
-**Validation pending:** run the 26-test worker module, source-family dispatcher module and complete warning-visible research suite on the pinned host. The prior 14/14 and 553/553 results do not validate these new tests. Fix failures remotely, rerun all gates and record actual code head/results.
+**Pinned-host synthetic acceptance — PASS (2026-11-20):** operator verified DuckDB 2.0.0 at branch HEAD `682f03e4243b32c0e2f257f4eba051074e5955fa`. Isolated partial-tail DEFER regression **1/1** (0.370 s); worker module **26/26** (14.633 s); ten-family dispatcher **6/6** (1.154 s); complete warning-visible research suite **565/565** (64.599 s). All commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared and the full suite ended `OK`. The expected malformed-UTF-8 and typed worker failure diagnostics were emitted by negative-path tests. The worker and dispatcher focused counts are included in the full-suite count. This is operator-run synthetic acceptance, not CI or LIVE/production evidence.
 
 #### First pinned-host run: partial-tail fixture mismatch and correction plan
 
@@ -3928,6 +3928,13 @@ At code/document head fbd6620623714d99284f172e14c1c2780bf177d3, DuckDB 2.0.0 was
 
 The verifier is correct: those catalogue fields describe observed logical rows (2, including the incomplete tail); the verified descriptor separately reports complete records (1), which is the count available to the fact writer. The worker classified the inconsistent catalogue/archive pair as integrity before reaching source admission's DEFER path. This is a synthetic fixture defect, not a production-worker defect. Because the shell uses set -e, the dispatcher and full-suite commands were not reached.
 
-**Test-only repair committed:** 0eeeaf97deaa556511b9f1583032f38129a0a020 sets the appended observation's source_objects.record_count and chunks.row_count to 2 and asserts both values. The archive still derives one complete record and one incomplete tail; existing test assertions require the worker to DEFER without moving the checkpoint or adding a fact. Only the synthetic test helper changed. Production catalogue verification, worker orchestration, source_admission.py and count validation are untouched. The corrected test has not yet been rerun on the pinned host; expanded acceptance remains pending.
+**Test-only repair and verified behavior:** commit `0eeeaf97deaa556511b9f1583032f38129a0a020` sets the appended observation's source-object and chunk observed-row metadata to 2 and asserts both values. The archive derives one complete record and one incomplete tail. The corrected test passed: worker returns DEFER without moving the accepted checkpoint, changing ACTIVE control or adding a fact. Only the synthetic helper changed; production catalogue verification, worker orchestration, source_admission.py and count validation are untouched.
 
-Independent rebuild equivalence, restore/reopen, resource/runtime profiling and cadence-derived SLO remain later gates. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized.
+### Remaining acceptance gates after worker synthetic PASS
+
+1. **Independent rebuild equivalence:** define a clean-room path that rebuilds normalized state from the immutable, allowlisted source population without reusing the worker's persisted checkpoint/admission state; compare facts, family occurrences/quality, source provenance, manifest scope, JSON parents/children and relevant control/checkpoint semantics. The comparison must detect omissions, duplicates, ordinal drift and provenance drift, not just equal row counts.
+2. **Restore/reopen:** prove backup/export and fresh-database restore on disposable files, reopen in a separate process, rerun schema preflight, and compare deterministic content/state digests. Include interruption/retry and ensure no production path is touched.
+3. **Resource/runtime profile:** first complete synthetic end-to-end gates, then measure bounded memory/RSS, throughput, page sizes, transaction duration, lock duration, DB/WAL growth, reopen cost and failure/retry cost on the pinned host. Any real-source profile must use only verified HFM / LIVE / HFMarketsKE-Live2 / exact XAUUSD archives with the previously reviewed manifest/population constraints.
+4. **Cadence-derived SLO and review:** derive target freshness/throughput from actual collector cadence and verified source volume; run a separate confirmatory profile. Only then conduct a separate LIVE-ingestion authorization review.
+
+**Self-challenge for the next stage:** do not count a worker replay/no-op test as independent rebuild; do not rebuild from facts already written by the worker; do not compare only aggregate counts; do not let test restore overwrite the source archive/catalogue; and do not infer production capacity from small synthetic fixtures. No LIVE ingestion, production DB, MT5/Common Files access, scheduling, reporting or trading is authorized by the worker test PASS.
