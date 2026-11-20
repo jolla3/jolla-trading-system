@@ -503,8 +503,23 @@ def _schema_fingerprint_snapshot(db: duckdb.DuckDBPyConnection) -> dict[str, Any
         )
         for table, records in by_table.items()
     }
+    # This diagnostic must remain available when semantic preflight fails.
+    # Report the raw positional fingerprint without routing through the
+    # fail-closed semantic validator that this function is explaining.
+    raw_fingerprint = store_schema._raw_schema_fingerprint(
+        tuple(tuple(row) for row in columns),
+        tuple(fields),
+        tuple(
+            tuple(record[field] for field in fields)
+            for table in sorted(by_table)
+            for record in sorted(
+                by_table[table],
+                key=lambda record: record["constraint_index"],
+            )
+        ),
+    )
     return {
-        "fingerprint": store_schema._required_schema_fingerprint(db),
+        "fingerprint": raw_fingerprint,
         "constraint_fields": tuple(fields),
         "columns": [dict(zip(column_fields, row, strict=True)) for row in columns],
         "constraints": by_table,
