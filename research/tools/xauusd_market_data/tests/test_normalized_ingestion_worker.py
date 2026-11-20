@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import os
 import signal
@@ -258,6 +259,204 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
         finally:
             connection.close()
         return run_id, relative_path
+
+
+    def _register_csv_sources(
+        self,
+        *,
+        source_run_id: str,
+        sources: list[tuple[str, tuple[str, ...], list[list[str]]]],
+    ) -> dict[str, str]:
+        """Publish and catalogue a real multi-family synthetic CSV run."""
+        run_id = f"{EXPECTED_MODE}|{EXPECTED_SERVER}|{source_run_id}"
+        connection = catalogue.connect_catalogue(self.catalogue_path)
+        published: dict[str, str] = {}
+        try:
+            now = catalogue.utc_now()
+            connection.execute(
+                """
+                INSERT INTO runs
+                    (run_id, source_path, account_mode, server,
+                     first_seen_utc, last_ingested_utc)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    "/synthetic/immutable-multi-family-worker-fixture",
+                    EXPECTED_MODE,
+                    EXPECTED_SERVER,
+                    now,
+                    now,
+                ),
+            )
+            for filename, headers, rows in sources:
+                relative_path = (
+                    f"JollaResearch/HFM/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
+                    f"{source_run_id}/{filename}"
+                )
+                buffer = io.StringIO(newline="")
+                writer = csv.writer(buffer, lineterminator="\n")
+                writer.writerow(headers)
+                writer.writerows(rows)
+                payload = buffer.getvalue().encode("utf-8")
+                digest = hashlib.sha256(payload).hexdigest()
+                archive_relative = (
+                    f"runs/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
+                    f"{source_run_id}/{filename}.{digest[:16]}.gz"
+                )
+                _, original_size, stored_archive_path = catalogue.publish_immutable_gzip(
+                    self.archive_root,
+                    archive_relative,
+                    payload,
+                    expected_sha256=digest,
+                )
+                plan = catalogue.plan_source_observation(
+                    connection,
+                    run_id=run_id,
+                    relative_path=relative_path,
+                    observed_sha256=digest,
+                    observed_size=original_size,
+                )
+                self.assertEqual(plan.relationship, "FIRST_SEEN")
+                catalogue.commit_source_observation(
+                    connection,
+                    plan,
+                    run_id=run_id,
+                    relative_path=relative_path,
+                    observed_sha256=digest,
+                    observed_size=original_size,
+                    archive_path=stored_archive_path,
+                    content_type="csv",
+                    record_count=len(rows),
+                    header_fp=catalogue.header_fingerprint(headers),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO chunks
+                        (run_id, relative_path, sha256, original_size, archive_path,
+                         row_count, validation_status, ingested_utc)
+                    VALUES (?, ?, ?, ?, ?, ?, 'valid', ?)
+                    """,
+                    (
+                        run_id,
+                        relative_path,
+                        digest,
+                        original_size,
+                        stored_archive_path,
+                        len(rows),
+                        catalogue.utc_now(),
+                    ),
+                )
+                published[filename] = stored_archive_path
+            connection.commit()
+        finally:
+            connection.close()
+        return published
+
+    def _append_tick_partial_tail(self, *, run_id: str, relative_path: str) -> str:
+        """Add a byte-exact APPEND_ONLY observation with one incomplete final row."""
+        connection = catalogue.connect_catalogue(self.catalogue_path)
+        try:
+            previous = connection.execute(
+                """
+                SELECT sha256, archive_path
+                FROM chunks
+                WHERE run_id=? AND relative_path=?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (run_id, relative_path),
+            ).fetchone()
+            self.assertIsNotNone(previous)
+            previous_sha256, previous_archive = previous
+            previous_raw = gzip.decompress(
+                (self.archive_root / previous_archive).read_bytes()
+            )
+
+            values = [
+                "XAUUSD",
+                run_id.split("|", 2)[2],
+                "1",
+                "2",
+                "2026.11.18 10:00:01",
+                "1794996001000",
+                "2026.11.18 10:00:02",
+                "2026.11.18 10:00:01",
+                "2026.11.18 08:00:02",
+                "2026.11.18 11:00:02",
+                "7200",
+                "1000",
+                "fresh_quote_crosscheck",
+                "1000",
+                "1030",
+                "4000.00",
+                "4000.10",
+                "0.00",
+                "0",
+                "0.00000000",
+                "VERIFIED",
+                "0",
+                "1",
+                "1",
+                "false",
+            ]
+            fragment = io.StringIO(newline="")
+            csv.writer(fragment, lineterminator="\n").writerow(values[:-1])
+            raw = previous_raw + fragment.getvalue().rstrip("\n").encode("utf-8")
+            digest = hashlib.sha256(raw).hexdigest()
+            filename = Path(relative_path).name
+            archive_relative = (
+                f"runs/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
+                f"{run_id.split('|', 2)[2]}/{filename}.{digest[:16]}.gz"
+            )
+            _, original_size, stored_archive_path = catalogue.publish_immutable_gzip(
+                self.archive_root,
+                archive_relative,
+                raw,
+                expected_sha256=digest,
+            )
+            plan = catalogue.plan_source_observation(
+                connection,
+                run_id=run_id,
+                relative_path=relative_path,
+                observed_sha256=digest,
+                observed_size=original_size,
+                previous_bytes=previous_raw,
+                observed_bytes=raw,
+            )
+            self.assertEqual(plan.relationship, "APPEND_ONLY")
+            catalogue.commit_source_observation(
+                connection,
+                plan,
+                run_id=run_id,
+                relative_path=relative_path,
+                observed_sha256=digest,
+                observed_size=original_size,
+                archive_path=stored_archive_path,
+                content_type="csv",
+                record_count=1,
+                header_fp=catalogue.header_fingerprint(TICK_V1_HEADERS),
+            )
+            connection.execute(
+                """
+                INSERT INTO chunks
+                    (run_id, relative_path, sha256, original_size, archive_path,
+                     row_count, validation_status, ingested_utc)
+                VALUES (?, ?, ?, ?, ?, 1, 'valid', ?)
+                """,
+                (
+                    run_id,
+                    relative_path,
+                    digest,
+                    original_size,
+                    stored_archive_path,
+                    catalogue.utc_now(),
+                ),
+            )
+            connection.commit()
+            return digest
+        finally:
+            connection.close()
 
     def _run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
@@ -629,6 +828,330 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
             self.assertEqual(summary["blocked"], 1)
         finally:
             db.close()
+
+
+    def test_worker_admits_all_ten_csv_families_end_to_end(self) -> None:
+        from collector_csv_contracts import (
+            CLOCK_SAMPLE_SOURCE_NAMESPACE,
+            CLOCK_SAMPLE_V1_HEADERS,
+            COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            COLLECTOR_EVENTS_V1_HEADERS,
+            COMPLETED_BAR_SOURCE_NAMESPACE,
+            COMPLETED_BAR_V1_HEADERS,
+            FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
+            FORMING_BAR_SAMPLE_V1_HEADERS,
+            MANIFEST_HISTORY_V1_HEADERS,
+            MANIFEST_HISTORY_SOURCE_NAMESPACE,
+            POLL_METRICS_SOURCE_NAMESPACE,
+            POLL_METRICS_V1_HEADERS,
+            QUOTE_SNAPSHOT_SOURCE_NAMESPACE,
+            QUOTE_SNAPSHOT_V1_HEADERS,
+            SESSIONS_SOURCE_NAMESPACE,
+            SESSIONS_V1_HEADERS,
+            SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
+            SYMBOL_SPECIFICATION_V1_HEADERS,
+        )
+        from test_bar_source_adapters import completed_row, forming_row
+        from test_clock_samples_adapter import clock_row
+        from test_manifest_history_adapter import manifest_rows
+        from test_quote_snapshot_adapter import quote_row
+        from test_session_symbol_specification_adapters import (
+            session_row,
+            specification_row,
+        )
+        from test_source_family_dispatch import event_row, poll_row
+        from test_source_family_dispatch import (
+            EVENT_FACT_TABLE,
+            MANIFEST_FACT_TABLE,
+            POLL_FACT_TABLE,
+            QUOTE_FACT_TABLE,
+        )
+        from clock_samples_storage import CLOCK_FACT_TABLE
+        from completed_bars_storage import COMPLETED_BAR_FACT_TABLE
+        from forming_bar_samples_storage import FORMING_BAR_FACT_TABLE
+        from sessions_storage import SESSION_FACT_TABLE
+        from symbol_specifications_storage import SYMBOL_SPECIFICATION_FACT_TABLE
+
+        source_run_id = "worker-all-ten-families"
+        tick = {
+            "symbol": "XAUUSD",
+            "run_id": source_run_id,
+            "batch_sequence": "1",
+            "tick_sequence": "1",
+            "tick_time_server": "2026.11.18 10:00:00",
+            "tick_time_msc_server": "1794996000000",
+            "receive_server_time_calculated": "2026.11.18 10:00:01",
+            "last_quote_server_time": "2026.11.18 10:00:00",
+            "receive_gmt_time": "2026.11.18 08:00:01",
+            "receive_local_time": "2026.11.18 11:00:01",
+            "calculated_server_minus_gmt_seconds": "7200",
+            "last_quote_lag_ms": "1000",
+            "clock_quality": "fresh_quote_crosscheck",
+            "tick_age_calculated_server_ms": "1000",
+            "flags": "1030",
+            "bid": "4000.00",
+            "ask": "4000.10",
+            "last": "0.00",
+            "volume": "0",
+            "volume_real": "0.00000000",
+            "boundary_status": "VERIFIED",
+            "copy_error": "0",
+            "batch_returned_count": "1",
+            "batch_fresh_count": "1",
+            "batch_capped": "false",
+        }
+        manifest = [
+            (field, source_run_id if field == "run_id" else value)
+            for field, value in manifest_rows()
+        ]
+        poll = poll_row(run_id=source_run_id)
+        event = event_row(run_id=source_run_id)
+        sources = [
+            ("ticks_XAUUSD_20261118_1000.csv", TICK_V1_HEADERS, [[tick[field] for field in TICK_V1_HEADERS]]),
+            ("tick_poll_metrics.csv", POLL_METRICS_V1_HEADERS, [[poll[field] for field in POLL_METRICS_V1_HEADERS]]),
+            ("events.csv", COLLECTOR_EVENTS_V1_HEADERS, [[event[field] for field in COLLECTOR_EVENTS_V1_HEADERS]]),
+            ("quote_snapshots.csv", QUOTE_SNAPSHOT_V1_HEADERS, [[quote_row()[field] for field in QUOTE_SNAPSHOT_V1_HEADERS]]),
+            ("manifest.csv", MANIFEST_HISTORY_V1_HEADERS, [list(pair) for pair in manifest]),
+            ("clock_samples.csv", CLOCK_SAMPLE_V1_HEADERS, [[clock_row()[field] for field in CLOCK_SAMPLE_V1_HEADERS]]),
+            ("bars_XAUUSD_PERIOD_M1_20261119.csv", COMPLETED_BAR_V1_HEADERS, [[completed_row()[field] for field in COMPLETED_BAR_V1_HEADERS]]),
+            ("forming_bars.csv", FORMING_BAR_SAMPLE_V1_HEADERS, [[forming_row()[field] for field in FORMING_BAR_SAMPLE_V1_HEADERS]]),
+            ("sessions.csv", SESSIONS_V1_HEADERS, [[session_row()[field] for field in SESSIONS_V1_HEADERS]]),
+            ("symbols.csv", SYMBOL_SPECIFICATION_V1_HEADERS, [[specification_row()[field] for field in SYMBOL_SPECIFICATION_V1_HEADERS]]),
+        ]
+        self._register_csv_sources(source_run_id=source_run_id, sources=sources)
+
+        result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_COMPLETE, result.summary)
+        self.assertEqual(result.summary["csv"]["candidates"], 10)
+        self.assertEqual(result.summary["csv"]["actions"]["BASELINE"], 10)
+        self.assertEqual(result.summary["csv"]["actions"]["DEFER"], 0)
+        self.assertEqual(result.summary["quarantined"], 0)
+        self.assertEqual(result.summary["retryable_failures"], 0)
+        self.assertEqual(result.summary["integrity_failures"], 0)
+        self.assertTrue(result.summary["csv"]["complete"])
+        self.assertTrue(result.summary["json"]["complete"])
+
+        expected_namespaces = {
+            TICK_SOURCE_NAMESPACE,
+            POLL_METRICS_SOURCE_NAMESPACE,
+            COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            QUOTE_SNAPSHOT_SOURCE_NAMESPACE,
+            MANIFEST_HISTORY_SOURCE_NAMESPACE,
+            CLOCK_SAMPLE_SOURCE_NAMESPACE,
+            COMPLETED_BAR_SOURCE_NAMESPACE,
+            FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
+            SESSIONS_SOURCE_NAMESPACE,
+            SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
+        }
+        db = duckdb.connect(str(self.database_path), read_only=True)
+        try:
+            controls = db.execute(
+                """
+                SELECT source_namespace, state
+                FROM source_path_control
+                WHERE run_id=?
+                ORDER BY source_namespace
+                """,
+                (f"{EXPECTED_MODE}|{EXPECTED_SERVER}|{source_run_id}",),
+            ).fetchall()
+            self.assertEqual({row[0] for row in controls}, expected_namespaces)
+            self.assertEqual({row[1] for row in controls}, {"ACTIVE"})
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM source_path_checkpoints").fetchone()[0],
+                10,
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM source_admission_events WHERE event_type='BASELINE'").fetchone()[0],
+                10,
+            )
+            for table in (
+                "tick_facts",
+                POLL_FACT_TABLE,
+                EVENT_FACT_TABLE,
+                QUOTE_FACT_TABLE,
+                MANIFEST_FACT_TABLE,
+                CLOCK_FACT_TABLE,
+                COMPLETED_BAR_FACT_TABLE,
+                FORMING_BAR_FACT_TABLE,
+                SESSION_FACT_TABLE,
+                SYMBOL_SPECIFICATION_FACT_TABLE,
+            ):
+                self.assertGreater(
+                    db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                    0,
+                    table,
+                )
+        finally:
+            db.close()
+
+    def test_real_partial_tail_append_is_deferred_without_checkpoint_advance(self) -> None:
+        run_id, relative_path = self._register_tick_source(source_run_id="worker-defer-run")
+        first = worker.run_worker(self._config())
+        self.assertEqual(first.exit_code, worker.EXIT_COMPLETE)
+        self.assertEqual(first.summary["csv"]["actions"]["BASELINE"], 1)
+
+        self._append_tick_partial_tail(run_id=run_id, relative_path=relative_path)
+        deferred = worker.run_worker(self._config())
+
+        self.assertEqual(deferred.exit_code, worker.EXIT_RETRYABLE, deferred.summary)
+        self.assertEqual(deferred.summary["csv"]["actions"]["DEFER"], 1)
+        self.assertEqual(deferred.summary["deferred"], 1)
+        self.assertEqual(deferred.summary["retryable_failures"], 1)
+        self.assertEqual(deferred.summary["csv"]["complete"], True)
+        db = duckdb.connect(str(self.database_path), read_only=True)
+        try:
+            checkpoint = db.execute(
+                """
+                SELECT accepted_observation_id, record_count, source_sha256
+                FROM source_path_checkpoints
+                """
+            ).fetchone()
+            self.assertEqual(checkpoint[0:2], (1, 1))
+            self.assertNotEqual(checkpoint[2], "")
+            state = db.execute(
+                "SELECT state FROM source_path_control WHERE run_id=? AND source_relative_path=?",
+                (run_id, relative_path),
+            ).fetchone()
+            self.assertEqual(state, ("ACTIVE",))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tick_facts").fetchone()[0], 1)
+        finally:
+            db.close()
+
+    def test_typed_catalogue_integrity_failure_persists_quarantine(self) -> None:
+        run_id, relative_path = self._register_tick_source(source_run_id="worker-quarantine-run")
+        connection = catalogue.connect_catalogue(self.catalogue_path)
+        try:
+            archive_relative = connection.execute(
+                "SELECT archive_path FROM chunks WHERE run_id=? AND relative_path=?",
+                (run_id, relative_path),
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        archive_path = self.archive_root / archive_relative
+        compressed = bytearray(archive_path.read_bytes())
+        compressed[-8] ^= 0x01
+        archive_path.write_bytes(compressed)
+
+        result = worker.run_worker(self._config())
+        self.assertEqual(result.exit_code, worker.EXIT_INTEGRITY, result.summary)
+        self.assertEqual(result.summary["quarantined"], 1)
+        self.assertEqual(result.summary["integrity_failures"], 1)
+        self.assertEqual(result.summary["retryable_failures"], 0)
+
+        from source_admission import read_source_path_state
+
+        db = duckdb.connect(str(self.database_path))
+        try:
+            state = read_source_path_state(
+                db,
+                SourcePathKey(TICK_SOURCE_NAMESPACE, run_id, relative_path),
+            )
+            self.assertEqual(state.state, "QUARANTINED")
+        finally:
+            db.close()
+
+    def test_transient_csv_candidate_error_never_quarantines(self) -> None:
+        run_id, relative_path = self._register_tick_source(source_run_id="worker-transient-csv-run")
+        with mock.patch.object(
+            worker.csv_catalogue,
+            "build_path_snapshot",
+            side_effect=worker.csv_catalogue.CatalogueUnavailableError("synthetic archive I/O"),
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_RETRYABLE)
+        self.assertEqual(result.summary["retryable_failures"], 1)
+        self.assertEqual(result.summary["quarantined"], 0)
+        db = duckdb.connect(str(self.database_path), read_only=True)
+        try:
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM source_path_control WHERE run_id=? AND source_relative_path=?",
+                    (run_id, relative_path),
+                ).fetchone()[0],
+                0,
+            )
+        finally:
+            db.close()
+
+    def test_typed_csv_page_unavailability_stops_only_csv_stream(self) -> None:
+        with mock.patch.object(
+            worker.csv_catalogue,
+            "read_source_path_inventory_page",
+            side_effect=worker.csv_catalogue.CatalogueUnavailableError("synthetic SQLite busy"),
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_RETRYABLE)
+        self.assertEqual(result.summary["csv"]["stopped_reason"], "CATALOGUE_UNAVAILABLE")
+        self.assertFalse(result.summary["csv"]["complete"])
+        self.assertTrue(result.summary["json"]["complete"])
+        self.assertEqual(result.summary["json"]["pages"], 1)
+
+    def test_typed_json_page_integrity_stops_only_json_stream(self) -> None:
+        error = json_storage.SnapshotLineageError("synthetic malformed JSON catalogue")
+        with mock.patch.object(
+            worker.json_storage,
+            "read_catalogued_snapshot_page",
+            side_effect=error,
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_INTEGRITY)
+        self.assertTrue(result.summary["csv"]["complete"])
+        self.assertEqual(result.summary["json"]["stopped_reason"], "CATALOGUE_INTEGRITY")
+        self.assertFalse(result.summary["json"]["complete"])
+
+    def test_unexpected_csv_page_error_is_fatal_and_skips_json(self) -> None:
+        with mock.patch.object(
+            worker.csv_catalogue,
+            "read_source_path_inventory_page",
+            side_effect=RuntimeError("synthetic unexpected page failure"),
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_FATAL)
+        self.assertEqual(result.summary["csv"]["stopped_reason"], "UNEXPECTED_PAGE_ERROR")
+        self.assertEqual(result.summary["fatal_failures"], 1)
+        self.assertEqual(result.summary["json"]["pages"], 0)
+        self.assertFalse(result.summary["json"]["complete"])
+
+    def test_typed_json_archive_unavailability_is_retryable_at_candidate_level(self) -> None:
+        row = self._register_json_snapshot()
+        error = json_storage.SnapshotArchiveUnavailableError("synthetic archive EIO")
+        with mock.patch.object(
+            worker.json_storage,
+            "build_snapshot_projection",
+            side_effect=error,
+        ):
+            result = worker.run_worker(self._config())
+
+        self.assertEqual(result.exit_code, worker.EXIT_RETRYABLE)
+        self.assertEqual(result.summary["retryable_failures"], 1)
+        self.assertEqual(result.summary["integrity_failures"], 0)
+        self.assertEqual(result.summary["json"]["candidates"], 1)
+        self.assertEqual(result.summary["json"]["inserted"], 0)
+        self.assertTrue(result.summary["json"]["complete"])
+
+    def test_exit_code_precedence_is_fatal_then_integrity_then_retryable(self) -> None:
+        complete = worker._base_summary()
+        complete["csv"]["complete"] = True
+        complete["json"]["complete"] = True
+        self.assertEqual(worker._exit_code(complete), worker.EXIT_COMPLETE)
+
+        retryable = dict(complete)
+        retryable["retryable_failures"] = 1
+        retryable["deferred"] = 1
+        self.assertEqual(worker._exit_code(retryable), worker.EXIT_RETRYABLE)
+
+        integrity = dict(retryable)
+        integrity["integrity_failures"] = 1
+        self.assertEqual(worker._exit_code(integrity), worker.EXIT_INTEGRITY)
+
+        fatal = dict(integrity)
+        fatal["fatal_failures"] = 1
+        self.assertEqual(worker._exit_code(fatal), worker.EXIT_FATAL)
 
     def test_sigkill_json_before_commit_rolls_back_and_replays(self) -> None:
         root = self.root / "json-before"
