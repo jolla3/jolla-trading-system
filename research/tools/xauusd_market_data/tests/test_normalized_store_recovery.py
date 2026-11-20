@@ -538,11 +538,30 @@ def _schema_fingerprint_difference(
         source_column_only, restored_column_only = counter_delta(
             source["columns"], restored["columns"]
         )
+        column_order_mismatch = source["columns"] != restored["columns"]
         column_differences = []
-        if source_column_only or restored_column_only:
+        if source_column_only or restored_column_only or column_order_mismatch:
+            first_order_difference = next(
+                (
+                    index
+                    for index, pair in enumerate(zip(source["columns"], restored["columns"]))
+                    if pair[0] != pair[1]
+                ),
+                min(len(source["columns"]), len(restored["columns"])),
+            )
             column_differences.append({
                 "source_only_count": len(source_column_only),
                 "restored_only_count": len(restored_column_only),
+                "ordered_rows_differ": column_order_mismatch,
+                "first_order_difference_index": first_order_difference,
+                "source_ordered_row": (
+                    source["columns"][first_order_difference]
+                    if first_order_difference < len(source["columns"]) else None
+                ),
+                "restored_ordered_row": (
+                    restored["columns"][first_order_difference]
+                    if first_order_difference < len(restored["columns"]) else None
+                ),
                 "source_only_sample": source_column_only[:5],
                 "restored_only_sample": restored_column_only[:5],
             })
@@ -552,13 +571,32 @@ def _schema_fingerprint_difference(
             source_rows = source["constraints"][table]
             restored_rows = restored["constraints"][table]
             source_only, restored_only = counter_delta(source_rows, restored_rows)
-            if source_only or restored_only:
+            ordered_rows_differ = source_rows != restored_rows
+            if source_only or restored_only or ordered_rows_differ:
+                first_order_difference = next(
+                    (
+                        index
+                        for index, pair in enumerate(zip(source_rows, restored_rows))
+                        if pair[0] != pair[1]
+                    ),
+                    min(len(source_rows), len(restored_rows)),
+                )
                 constraint_differences.append({
                     "table": table,
                     "source_constraint_count": len(source_rows),
                     "restored_constraint_count": len(restored_rows),
                     "source_only_count": len(source_only),
                     "restored_only_count": len(restored_only),
+                    "ordered_rows_differ": ordered_rows_differ,
+                    "first_order_difference_index": first_order_difference,
+                    "source_ordered_row": (
+                        source_rows[first_order_difference]
+                        if first_order_difference < len(source_rows) else None
+                    ),
+                    "restored_ordered_row": (
+                        restored_rows[first_order_difference]
+                        if first_order_difference < len(restored_rows) else None
+                    ),
                     "source_only_sample": source_only[:3],
                     "restored_only_sample": restored_only[:3],
                 })
