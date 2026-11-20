@@ -3794,3 +3794,74 @@ The cross-page duplicate regression deliberately inserts a second otherwise-vali
 This accepts the M11.2 prerequisite slice at its tested synthetic software scope. It is not CI, LIVE ingestion, production-database acceptance, or integrated-worker acceptance.
 
 The worker loop, process-kill worker matrix, independent rebuild and SLO remain future work. No LIVE ingestion or production database is authorized.
+
+
+### 16.8.75 M11.3 serialized normalized-ingestion worker: implementation plan and challenge (2026-11-20)
+
+**Design-only. No worker module or CLI is implemented.** M11.2's bounded inventory, admission-state reader, typed CSV integrity quarantine, JSON keyset pager and combined schema initializer/preflight passed pinned-host synthetic validation at tested code head `f03ea2d`: 14/14 prerequisite tests, 28/28 JSON storage tests and 534/534 complete research tests.
+
+#### Scope and ownership
+
+Add one finite CLI module, `normalized_ingestion_worker.py`, under `research/tools/xauusd_market_data/`. It requires explicit `--catalogue`, `--archive-root` and `--database` paths. Scope is not configurable: exact LIVE / HFMarketsKE-Live2 / XAUUSD and the current ten CSV source contracts plus registered JSON snapshots only.
+
+The worker:
+- consumes only immutable gzip archives and read-only SQLite catalogue APIs;
+- owns one process-lifetime `DuckDBWriterLock`, one read-write DuckDB connection and one active object;
+- calls `read_source_path_inventory_page()`, `read_source_path_state()`, `build_path_snapshot()`, `apply_snapshot()` and `write_source_family_facts()` for CSV;
+- calls `read_catalogued_snapshot_page()`, `build_snapshot_projection()` and `write_snapshot_projection()` for JSON;
+- emits one terminal JSON summary and per-candidate stderr diagnostics, without persistent logs/files.
+
+It never reads Common Files, invokes the raw archiver, writes SQLite, initializes or migrates DuckDB, reconciles quarantine, repairs archives, parallelizes writes or adds another checkpoint. The caller explicitly initializes a disposable database before running the worker. There is no default DB path and no production DB authorization.
+
+#### Two blocking compatibility fixes before orchestration
+
+1. **Constraint-aware normalized schema fingerprint.** M11.2's fingerprint proves required table/column structure but not the existence of PK/UNIQUE/FK/CHECK/NOT NULL constraints. Extend it to include canonical `duckdb_constraints()` metadata for all required main tables: type, name/text/expression, ordered column names, referenced table/columns and deferral state where exposed. Verify the expected constraint set, not simply that at least one constraint exists. Bump `SCHEMA_VERSION` 1→2 because the fingerprint contract changes; reject v1 without automatic migration. Add a same-columns/missing-constraint regression. The repo pins DuckDB 2.0.0; verify runtime `duckdb.__version__` before preflight. DuckDB 2.0's [constraint metadata function](https://duckdb.org/docs/2.0/sql/meta/duckdb_table_functions) exposes constraint definitions and columns; [constraint semantics](https://duckdb.org/docs/2.0/sql/constraints) establish why PK, unique, FK and CHECK behavior must be part of the accepted schema contract.
+2. **Typed JSON read failures.** The JSON pager/archive reader currently wraps broad SQLite and filesystem errors in `SnapshotLineageError`. Add retryable subclasses for catalogue and archive unavailability, based on SQLite BUSY/LOCKED/IOERR/CANTOPEN and known filesystem permission/EIO/timeout codes. Keep missing catalogued archives, symlinks/unsafe paths, scope/schema/hash/CRC/JSON contradictions as integrity failures. Keep these classes under `SnapshotLineageError` for caller compatibility. Do not classify by parsing exception message text.
+
+#### Worker flow
+
+**Startup:** validate explicit existing paths; call `require_existing_database_file()` before any DuckDB open; require exact pinned DuckDB 2.0.0; enter `locked_duckdb_connection()` so the non-blocking flock is acquired before the sole RW connection; run constraint-aware `preflight_normalized_store()` while holding the lock. No fallback initialization or migration. On exit, close the connection before release; never unlink the sidecar.
+
+**CSV sweep:** iterate bounded keyset pages from page one. Per key, read public source state: UNSEEN means baseline; ACTIVE supplies its exact checkpoint; QUARANTINED is reported and skipped; inconsistent history is a candidate failure without repair. Build/verify outside a DuckDB write transaction. Only `CatalogueIntegrityError` may call `apply_catalogue_integrity_failure()`; `CatalogueUnavailableError` remains retryable and never quarantines. Pass a verified `SnapshotBundle` to `apply_snapshot()` with a fresh UUID and `write_source_family_facts`; do not wrap the CSV call in another transaction.
+
+**Manifest gate:** inventory order places manifest before clock but does not itself prove scope. Open a per-run in-memory gate only after the manifest admission action is BASELINE/APPEND/NOOP and `get_verified_xauusd_manifest_scope(db, run_id)` returns a current active, non-quarantined VERIFIED_XAUUSD projection matching its accepted checkpoint. DEFER, failed, missing, quarantined or unverified manifest means clock is blocked, even if an older verified projection exists. The clock writer's existing in-transaction binding check remains authoritative. A manifest/clock epoch change is never auto-reconciled.
+
+**JSON sweep:** use only bounded `read_catalogued_snapshot_page()` calls. Build and verify one complete projection before `BEGIN`; then one explicit worker-owned transaction around `write_snapshot_projection()`. Exact existing projection is NOOP. Candidate lineage/archive errors are visible and leave no partial parent/children; retryable I/O is classified separately. No JSON quarantine/ledger is added.
+
+**Page and candidate errors:** a page-level error means no trustworthy next cursor. Stop that inventory stream without guessing a cursor or quarantining an unidentifiable key; the independent stream may still run if DuckDB is healthy. A candidate-level error can be reported while continuing independent candidates. A DuckDB write/commit/rollback error or unknown transaction outcome stops the entire process immediately.
+
+**Moving catalogue:** page reads are short independent SQLite transactions, not one global snapshot. A new candidate inserted behind the current in-memory cursor may be missed until the next full invocation. Each new invocation starts at page one and relies on durable CSV checkpoints and JSON parent/child identities. Do not persist a last-key watermark.
+
+#### Exit and summary contract
+
+Emit one JSON summary line to stdout and candidate diagnostics to stderr only. Include scope, schema version, page/candidate counts, CSV action counts, JSON INSERTED/NOOP counts, DEFER/quarantine/blocked/dependency counts, retryable/integrity failures, per-stream completion, elapsed milliseconds, exit status and an explicit `not_global_snapshot` indicator.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Both streams exhausted; all discovered candidates admitted or exactly replayed; no defer, dependency block or failure |
+| 1 | Integrity/policy incomplete: quarantine, existing quarantine, scope/state conflict, archive/catalogue contradiction or JSON lineage conflict |
+| 2 | Retryable/deferred: transient I/O/busy, CSV DEFER or unverified manifest dependency |
+| 3 | Fatal: invalid path/config, version/preflight/lock failure, DuckDB write/commit/rollback failure or unexpected internal error |
+
+Exit 3 takes precedence; otherwise exit 1 takes precedence over 2. Preserve every category in the summary. DEFER is never counted as successful ingestion. Fatal writer errors stop immediately; integrity/retryable candidate failures may continue on independent candidates only after the owning API has returned/rolled back safely.
+
+#### Test and delivery plan
+
+1. Extend schema tests for required PK/UNIQUE/FK/CHECK/NOT NULL metadata and v1 rejection; add JSON transient-vs-integrity classification tests.
+2. Implement a testable worker core and a narrow CLI. Do not expose scope or page-size overrides.
+3. Build integration fixtures using an actual temporary SQLite catalogue, immutable gzip files and a temporary file-backed DuckDB database initialized with the explicit setup API. The subprocess harness must execute the real worker, not pass prebuilt PathSnapshots directly to `apply_snapshot()`.
+4. Verify exact scope, all ten writer routes, bounded paging, repeated full scans, page-level stop behavior, candidate-level continuation, manifest gate across page boundaries, DEFER, quarantine, transient retry, JSON insert/replay and all exit codes.
+5. Kill real worker subprocesses at CSV/JSON pre-COMMIT and post-COMMIT-before-summary boundaries. CSV pre-COMMIT injection belongs inside the in-transaction fact callback; CSV post-COMMIT injection occurs after `apply_snapshot()` returns. JSON hooks surround its worker-owned COMMIT. Hooks are internal test injection only, never CLI flags or environment-controlled production failpoints.
+6. Re-run focused gates and the complete `test_*.py` research suite under the pinned interpreter with `-B -W always::ResourceWarning`. No persisted test output/log/cache artifacts.
+
+#### Self-challenge and rejected complexity
+
+- Sorting manifest before clock is insufficient; require a per-run gate tied to the current accepted manifest projection and make DEFER close that gate.
+- A page error cannot be skipped safely because no trustworthy cursor is returned. Stop that stream; do not infer a path from error text.
+- The scan is not a point-in-time snapshot. Report that limitation; the next page-one sweep is the recovery mechanism for arrivals behind the cursor.
+- Matching columns alone does not prove uniqueness/referential constraints. Schema hardening is a blocker.
+- Broadly catching adapter/DuckDB exceptions and continuing could hide an uncertain transaction. Only typed, already-rolled-back candidate errors may continue; unknown writer/database errors are fatal.
+- A permanent JSON error table, Redis/Kafka, queues, a daemon, async fan-out, extra checkpoints, auto-reconciliation or automatic archive repair add no justified correctness property and are rejected.
+- M11.3 synthetic worker success does not prove independent rebuild, restore, production-scale resource bounds or cadence-derived SLO. Those remain a later acceptance gate before any separate LIVE-ingestion review.
+
+**Decision:** close schema/error-taxonomy blockers first, then implement one serial one-shot worker and its real subprocess acceptance tests. This section authorizes no LIVE ingestion, production normalized database, scheduler, reporting or trading.

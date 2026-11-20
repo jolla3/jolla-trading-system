@@ -1014,3 +1014,18 @@ Next: implement and test those prerequisites, then a one-shot worker on disposab
 **Implementation and pinned-host synthetic validation accepted (operator-run, 2026-11-20; code head `f03ea2d`).** Added bounded CSV inventory (512/page, manifest before clock), keyset JSON catalogue paging (256/page), a public consistency-checking admission-state reader, typed integrity-only quarantine for all ten CSV families, and a separate versioned schema initializer/preflight for all CSV plus JSON tables. Transient catalogue availability/I/O failures are not quarantined. The worker must use page APIs, refuse missing/uninitialized databases, and never initialize schema itself.
 
 Pinned-host results: M11 prerequisites **14/14** (0.718 s), JSON storage **28/28** (6.707 s), complete research suite **534/534** (44.161 s). Commands used `-B -W always::ResourceWarning`; no ResourceWarning appeared. Expected malformed-UTF-8/dry-run negative-path diagnostics were printed by the full suite, which ended `OK`. Focused counts are included in the complete count. This accepts only the M11.2 synthetic prerequisite slice, not worker orchestration, LIVE ingestion or production-database use. Full detail: PRD §17.74 and architecture §16.8.74.
+
+
+## 75. M11.3 one-shot normalized-ingestion worker plan (2026-11-20)
+
+**Design-only. No worker or CLI implementation exists.** M11.2 prerequisites passed pinned-host synthetic validation at code head `f03ea2d`: 14/14 M11 tests, 28/28 JSON storage tests and 534/534 complete research tests.
+
+Before worker orchestration, close two blockers:
+- Extend normalized-store preflight from columns to the actual PK/UNIQUE/FK/CHECK/NOT NULL constraint metadata exposed by DuckDB 2.0.0 `duckdb_constraints()`. Bump schema version 1→2; reject v1 and never silently migrate. Verify the pinned DuckDB runtime.
+- Split JSON catalogue/archive transient I/O from immutable integrity failures with typed `SnapshotLineageError` subclasses; do not classify via message text.
+
+Worker: one explicit-path CLI, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope, one process lock, one DuckDB connection, bounded CSV pages followed by bounded JSON pages, one object at a time. CSV transaction remains inside `apply_snapshot()`; JSON gets one worker-owned parent/children transaction. Manifest opens the clock gate only after BASELINE/APPEND/NOOP plus a current verified scope; DEFER or failure blocks clock. Page failures stop their stream; independent streams may continue if the database is healthy.
+
+Exit contract: 0 complete, 1 integrity/policy incomplete, 2 retryable/deferred, 3 fatal. DEFER is never success. Summary only to terminal; no logs or persistent cursor.
+
+Acceptance requires real subprocess tests against disposable SQLite/gzip/DuckDB fixtures, ten-family dispatch, page-boundary manifest gate, error classification, replay, DEFER, quarantine and SIGKILL on CSV/JSON before and after COMMIT. Independent rebuild equivalence, resource profiling and SLO remain later gates. No LIVE ingestion, production DB, scheduling or trading is authorized. Full plan/challenge: PRD §17.75 and architecture §16.8.75.

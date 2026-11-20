@@ -930,3 +930,12 @@ export PYTHONDONTWRITEBYTECODE=1
 ~~~
 
 Terminal output only. No persistent test log. Synthetic software tests only. No worker loop, LIVE ingestion, production normalized database, MT5/Common Files access, process-kill worker acceptance, rebuild equivalence or SLO is included in M11.2.
+
+
+## M11.3 one-shot normalized-ingestion worker — design plan only (2026-11-20)
+
+No worker code or CLI is included yet. The implementation plan and self-challenge are recorded in PRD §17.75, architecture §16.8.75 and architecture-short.md §75.
+
+Two blockers precede orchestration: (1) expand normalized schema preflight to fingerprint required DuckDB constraints, bump the schema version and reject v1 without migration; (2) distinguish transient JSON catalogue/archive I/O from integrity failures through typed exceptions. The planned worker is one explicit-path finite process, one lock/connection, exact LIVE/HFMarketsKE-Live2/XAUUSD scope, bounded sequential CSV then JSON scans, current manifest-gated clock admission, and terminal-only summary with explicit exit codes.
+
+Implementation acceptance must execute the real worker in disposable subprocess fixtures, including CSV/JSON crash boundaries before and after COMMIT. No production DB, LIVE ingestion, Common Files access, scheduler or trading is authorized.
