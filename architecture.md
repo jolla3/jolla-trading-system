@@ -4018,7 +4018,7 @@ A real cadence-derived SLO is a separate, later evidence gate. Derive it from a 
 
 New test module: `research/tools/xauusd_market_data/tests/test_normalized_store_recovery.py`. It has one full disposable integration test. **No test result is claimed yet.**
 
-The harness registers the ten canonical CSV families and one rich JSON fixture into one SQLite catalogue plus immutable gzip archive. It explicitly initializes DB1 and populates it via the actual one-shot worker; exports/imports into DB2; explicitly initializes empty DB3 and repopulates it via a second worker run against the same read-only source inputs. No normalized rows, admission history or checkpoints are copied from DB1 to DB3.
+The harness registers the ten canonical CSV families and one rich JSON fixture into one SQLite catalogue plus immutable gzip archive. The fixture includes two same-millisecond/same-price tick occurrences at distinct ordinals, two matching poll/quote sequences, a missing-quote row whose optional fact values must persist as SQL NULL, source/quality values, Decimal fields and a high-precision JSON decimal token. It explicitly initializes DB1 and populates it via the actual one-shot worker; exports/imports into DB2; explicitly initializes empty DB3 and repopulates it via a second worker run against the same read-only source inputs. No normalized rows, admission history or checkpoints are copied from DB1 to DB3.
 
 Checks include:
 - Exact schema-v2 preflight, all 29 tables, ordered columns/nullability/actual constraints, and non-empty fact/quality, manifest/clock and JSON lineage tables.
