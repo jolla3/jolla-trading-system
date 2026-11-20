@@ -4091,11 +4091,11 @@ After implementation, operator-run gates will execute the isolated recovery modu
 A dedicated test-only integration module is now committed at `research/tools/xauusd_market_data/tests/test_normalized_store_recovery.py`. It contains one end-to-end acceptance test and disposable fixture/helper functions. It has **not** been executed on the pinned host; no M11.4 PASS is claimed.
 
 Current harness behavior:
-- Registers all ten CSV families and one rich JSON snapshot in a disposable SQLite catalogue and immutable gzip archive, with synthetic LIVE / HFMarketsKE-Live2 / XAUUSD identity only.
+- Registers all ten CSV families and one rich JSON snapshot in a disposable SQLite catalogue and immutable gzip archive, with synthetic LIVE / HFMarketsKE-Live2 / XAUUSD identity only. The fixture includes two same-millisecond/same-price tick occurrences with distinct ordinals, two poll/quote sequences, a missing-quote row with nullable fact fields, Decimal price/specification values and a high-precision JSON number.
 - Explicitly initializes schema v2, populates DB1 using the real worker, exports DB1, imports DB2, and rebuilds DB3 from only the original immutable source inputs using a separate fresh worker invocation.
 - Requires all 29 schema-v2 tables and populated CSV fact/quality pairs, admission state, VERIFIED_XAUUSD manifest scope, clock binding, JSON parent and child lineage.
 - Compares DB1→DB2 exactly across table rows, ordered columns and actual DuckDB constraints; compares DB1/DB2→DB3 using the §17.79 canonical mapping. It normalizes only declared generated epoch/decision IDs and system timestamps. The canonical map explicitly includes `active_source_epoch_id` and both quarantine-event reference columns; duplicate/ambiguous event identities fail closed.
-- Probes deliberate fact-value, source-provenance, quality-issue and JSON-child drift; probes a malformed export and a changed `tick_facts.bid` nullability constraint.
+- Probes deliberate fact-value, source-provenance, quality-issue and JSON-child drift; probes a malformed export and removal of the `tick_facts.bid` NOT NULL constraint, which must fail schema-v2 preflight.
 - Reopens each store in separate writer/read-only/writer processes, compares per-table row hashes across handoff, then replays the worker against all three stores and requires ten CSV NOOPs plus one JSON NOOP without data/state drift.
 - Hashes the SQLite catalogue and every immutable archive file before/after and removes the full scratch root, including source, DuckDB, export, Parquet and spill artifacts.
 - Prints phase timings, process RSS observations, SQLite/archive/DB/WAL/export sizes and a note that no cadence SLO is assigned from synthetic input.
