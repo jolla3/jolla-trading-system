@@ -5,7 +5,7 @@
 **Repository:** jolla3/jolla-trading-system  
 **Product type:** Local-first, AI-driven MT5 trading and research system  
 **Initial execution mode:** Shadow decisions first; demo-only execution after explicit gates  
-**Last updated:** 2026-11-19
+**Last updated:** 2026-11-20
 
 
 ## 1. Product definition
@@ -3678,6 +3678,8 @@ The inventory validates the catalogue's source-path-head composite primary key a
 ### Keyset-paged JSON inventory
 
 json_snapshot_storage.read_catalogued_snapshot_page() reads no more than 256 catalogue rows per page (default 128), using (snapshot_id, snapshot_object_id) as its keyset cursor and fetchmany(limit + 1) for bounded selection. It validates exact exporter LIVE scope and catches duplicate snapshot_id identity even when duplicate rows straddle page boundaries. The older full-selection reader remains available for explicit audit/reconciliation; the worker must use the page API and must not materialize the whole catalogue.
+**Corruption-fixture rule:** `archive_published_snapshot()` correctly rejects one `snapshot_id` registered with a different SHA-256. The cross-page duplicate regression must therefore model an already-corrupted catalogue by directly inserting a second otherwise-valid row into its disposable SQLite fixture. It must not ask the supported publisher to create that forbidden state or weaken the publisher's conflict guard.
+
 
 ### Public admission progress and typed integrity quarantine
 
@@ -3695,6 +3697,6 @@ preflight_normalized_store() is non-mutating. It requires the schema marker, ver
 
 The new test_m11_prerequisites.py module contains 14 synthetic tests for CSV inventory paging and manifest-before-clock ordering, exact scope and unknown paths, public state reads, non-tick-family integrity quarantine, transient-error rejection, and schema initialization/preflight/file guards. test_json_snapshot_storage.py adds three keyset-page regressions, including duplicate snapshot identity across a page boundary.
 
-These tests are committed but have not yet been run on the pinned host. No pass count is claimed. Run the focused M11.2 modules and then the complete warning-visible research suite using the commands in research/tools/README.md. Any failure must be fixed before M11.3.
+Operator validation on 2026-11-20 at code head `dc7cc3a` passed the 14/14 M11 prerequisite tests. The JSON storage module ran 28 tests: 27 passed and the cross-page duplicate fixture errored during setup because it attempted to register a conflicting snapshot through `archive_published_snapshot()`, which correctly rejects that state before the page reader runs. The complete research suite was not run. This is a test-fixture defect, not a demonstrated page-reader failure. Apply the corruption-fixture rule above, then rerun both focused modules and the complete warning-visible research suite; M11.2 host acceptance remains pending.
 
 The existing transaction contracts are unchanged: apply_snapshot() still owns one CSV path's facts/quality/admission/checkpoint transaction; JSON remains separate and requires a worker-owned transaction around one write_snapshot_projection() call. This milestone does not implement worker dispatch, result/exit semantics, crash recovery through the orchestrator, restore/rebuild, resource profiling or an SLO. It does not authorize LIVE ingestion, a production normalized database, MT5/Common Files access, scheduling, reporting or trading.

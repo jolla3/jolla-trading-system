@@ -4,7 +4,7 @@
 **Version:** 0.7  
 **Repository:** jolla3/jolla-trading-system  
 **Related documents:** PRD.md, architecture-short.md  
-**Last updated:** 2026-11-19
+**Last updated:** 2026-11-20
 
 
 ## 1. Core architecture decision
@@ -3786,5 +3786,9 @@ Do not add Redis/Kafka, distributed queues, async fan-out, multiple DuckDB write
 - An explicit pristine-database schema initializer for all ten CSV families plus JSON, a non-mutating schema-version/table/column fingerprint preflight, and an existing-file guard. An unversioned non-empty database is refused, not silently adopted.
 
 The inventory and state APIs are read-only. SQLite is not modified. The CSV transaction remains owned by apply_snapshot(); the JSON transaction remains caller-owned around one parent/child write.
+
+The duplicate-snapshot page-boundary regression models catalogue corruption directly in a disposable SQLite fixture. `archive_published_snapshot()` correctly rejects the same `snapshot_id` with a different SHA-256, so the test must not use that supported writer to create the forbidden state or relax its conflict guard.
+
+Operator validation on 2026-11-20 at code head `dc7cc3a` passed M11 prerequisites 14/14. The JSON storage module ran 28 tests: 27 passed and one duplicate-page test errored during setup at the archive writer's intended conflict guard, before reaching the reader. The complete research suite was not run. This is not evidence of a production reader defect; the fixture must be corrected and both focused modules plus the complete warning-visible suite rerun before acceptance.
 
 The added 14-test M11 prerequisite module and three JSON paging regressions are synthetic and have not yet been executed on the pinned host. Focused and complete warning-visible validation is the immediate gate. The worker loop, process-kill worker matrix, independent rebuild and SLO remain future work. No LIVE ingestion or production database is authorized.
