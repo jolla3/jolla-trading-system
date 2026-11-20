@@ -1044,3 +1044,11 @@ Remaining worker-specific gates: one real disposable SQLite/gzip/DuckDB worker r
 Use canonical adapter headers/row builders, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope and synthetic fixtures only. A mocked DEFER result proves classification only, not source-admission partial-tail behavior; prefer a real partial-tail append. Page errors have no safe continuation cursor. Never quarantine transient I/O or continue after an unknown transaction outcome.
 
 After implementation, require focused worker, dispatcher and full pinned-host warning-visible suite results before acceptance. Independent rebuild, restore/reopen and resource profiling remain separate later gates. No LIVE admission, production database, scheduling, reporting or trading is authorized. Full design/challenge: PRD §17.77 and architecture §16.8.77.
+
+
+
+## 78. M11.3 expanded worker coverage staged (2026-11-20)
+
+Worker-specific tests increased from 14 to **26** at code head `7852506d32be13a7fc172dbeb51dd5d98c724990`; pinned-host validation is pending. New cases cover all ten CSV families through the real worker (including VERIFIED_XAUUSD manifest-to-clock binding), real partial-tail DEFER without checkpoint advance, persistent typed-integrity quarantine, transient non-quarantine, CSV/JSON page failures, fatal stops, JSON archive transient handling and exit precedence.
+
+The earlier 14/14 worker plus 553/553 full-suite result does not validate these new tests. Next run focused worker tests, the ten-family dispatcher suite and the complete warning-visible suite using DuckDB 2.0.0. Synthetic fixtures only. Independent rebuild, restore/reopen and resource profiling remain later gates; no LIVE ingestion, production DB or trading authorization. Full test matrix/challenge: PRD §17.78 and architecture §16.8.78.
