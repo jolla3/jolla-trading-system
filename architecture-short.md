@@ -1021,10 +1021,10 @@ Pinned-host results: M11 prerequisites **14/14** (0.718 s), JSON storage **28/28
 **Design-only. No worker or CLI implementation exists.** M11.2 prerequisites passed pinned-host synthetic validation at code head `f03ea2d`: 14/14 M11 tests, 28/28 JSON storage tests and 534/534 complete research tests.
 
 Before worker orchestration, close two blockers:
-- Extend normalized-store preflight from columns to the actual PK/UNIQUE/FK/CHECK/NOT NULL constraint metadata exposed by DuckDB 2.0.0 `duckdb_constraints()`. Bump schema version 1→2; reject v1 and never silently migrate. Verify the pinned DuckDB runtime.
+- Extend normalized-store preflight from columns to actual PK/UNIQUE/FK/CHECK/NOT NULL metadata from DuckDB 2.0.0 `duckdb_constraints()`. Compare it with a checked-in expected schema-version fingerprint, not only a self-generated marker. Bump schema version 1→2; reject v1 and never silently migrate. Verify the pinned runtime.
 - Split JSON catalogue/archive transient I/O from immutable integrity failures with typed `SnapshotLineageError` subclasses; do not classify via message text.
 
-Worker: one explicit-path CLI, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope, one process lock, one DuckDB connection, bounded CSV pages followed by bounded JSON pages, one object at a time. CSV transaction remains inside `apply_snapshot()`; JSON gets one worker-owned parent/children transaction. Manifest opens the clock gate only after BASELINE/APPEND/NOOP plus a current verified scope; DEFER or failure blocks clock. Page failures stop their stream; independent streams may continue if the database is healthy.
+Worker: one explicit-path CLI, exact LIVE / HFMarketsKE-Live2 / XAUUSD scope, one process lock, one DuckDB connection, bounded CSV pages followed by bounded JSON pages, one object at a time. CSV transaction remains inside `apply_snapshot()`; JSON gets one worker-owned parent/children transaction. Manifest opens the clock gate only after BASELINE/APPEND/NOOP plus a current verified scope; DEFER or failure blocks clock. Keep one current-run gate across pages, not an unbounded run-ID dictionary. Page failures stop their stream; independent streams may continue if the database is healthy.
 
 Exit contract: 0 complete, 1 integrity/policy incomplete, 2 retryable/deferred, 3 fatal. DEFER is never success. Summary only to terminal; no logs or persistent cursor.
 

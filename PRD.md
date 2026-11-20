@@ -3735,7 +3735,7 @@ M11.2's `preflight_normalized_store()` fingerprints required table/column names,
 Before the worker opens the database for ingestion:
 - extend the schema fingerprint to include the actual constraint metadata for every required main-schema table: constraint type, name/text or expression, ordered constrained columns, referenced table/columns, NOT NULL constraints and the deferral property where exposed;
 - inspect DuckDB 2.0.0's `duckdb_constraints()` metadata rather than parsing `CREATE TABLE` strings; include the schema/table identity in the canonical fingerprint and sort deterministically;
-- verify that the required constraint set equals the initializer's expected schema, not merely that some constraints exist;
+- verify the live constraint metadata against a checked-in, independently reviewed expected fingerprint for schema version 2, and require both the live fingerprint and stored marker to equal that constant. The initializer must fail if its generated DDL drifts from the constant; the constant changes only with a reviewed schema-version change;
 - bump `SCHEMA_VERSION` from 1 to 2 because the persisted fingerprint contract has changed. Version 1 databases must fail closed and require explicit disposable-database reinitialization or a separately designed migration. Do not silently rewrite the marker or auto-upgrade a database;
 - add negative tests where one required key/foreign/check constraint is absent or altered while all table/column metadata remains identical.
 
@@ -3784,7 +3784,7 @@ The worker uses one DuckDB connection, one lock, one candidate at a time and the
    - inconsistent/missing state history: record a candidate failure without inventing a checkpoint or repairing state.
 4. Call `catalogue_snapshot.build_path_snapshot()` outside a DuckDB write transaction. On `CatalogueIntegrityError`, call `catalogue_snapshot.apply_catalogue_integrity_failure(db, key, error, decision_id)` using a fresh UUID decision ID. Only this typed integrity exception may reach the quarantine API. On `CatalogueUnavailableError`, record a retryable failure and do not quarantine. Continue with independent source paths when the database and inventory cursor remain trustworthy.
 5. For a verified `SnapshotBundle`, call `source_admission.apply_snapshot()` with its exact snapshot/prefix/source descriptor and `write_source_family_facts`. Do not open an outer transaction: `apply_snapshot()` owns the complete per-path facts, quality, event and checkpoint transaction. It owns baseline/append/no-op/defer/quarantine decisions; the worker does not advance checkpoints.
-6. Process candidates in inventory order. The API's stable order puts each run's manifest before its clock samples, including when they are on separate pages. Keep a bounded in-memory manifest outcome keyed by run ID; do not accumulate all candidates.
+6. Process candidates in inventory order. The API's stable order puts each run's paths contiguously and its manifest before its clock samples, including when they are on separate pages. Keep only one current-run context (`current_run_id` plus one manifest-gate state), reset it when the sorted run ID advances, and carry it across page boundaries. Assert monotonic run ordering. Do not keep a dictionary for every run or accumulate candidate keys.
 
 **Manifest-to-clock gate**
 
@@ -3863,7 +3863,7 @@ Test-only crash hooks may be injected by the subprocess harness through an inter
 - A deferred manifest may leave an older verified projection in DuckDB. That old projection must not authorize the clock for a newer deferred head in the same sweep.
 - A page-level exception gives no safe page cursor. Continuing with a guessed cursor could permanently skip a malformed candidate; the affected stream must stop.
 - A commit acknowledgement can be lost after durable commit. Restart must rely on exact CSV checkpoint or JSON parent/child replay, never on an in-memory success flag.
-- A schema with the right columns but missing constraints can accept duplicated or orphaned facts. Constraint-aware preflight is a blocker, not a later polish.
+- A schema with the right columns but missing constraints can accept duplicated or orphaned facts. Constraint-aware preflight must compare against a checked-in expected fingerprint, not merely compare the live schema with a marker generated from that same live schema.
 - Current JSON errors collapse some temporary I/O into `SnapshotLineageError`. Until typed subclasses exist, a worker cannot honestly distinguish retryable I/O from permanent integrity contradiction.
 
 **What is deliberately not added**
@@ -3876,5 +3876,6 @@ Test-only crash hooks may be injected by the subprocess harness through an inter
 - M11.3 synthetic worker success is not independent rebuild equivalence, a scale/resource profile, a throughput/freshness SLO or disaster-recovery acceptance.
 - A later milestone must compare a worker-populated disposable store with an independent rebuild from the same immutable archive, profile bounded memory/runtime against the real collector cadence, and test restore/reopen. Those remain prerequisites to any LIVE-ingestion authorization review.
 - The CLI's zero exit means the observed bounded sweep completed cleanly; it does not prove no new catalogue object appeared behind a cursor during the sweep.
+- A per-run manifest dictionary would grow with catalogue size. The ordered inventory makes it unnecessary; one current-run gate keeps this state bounded.
 
 **Decision:** implement the two pre-worker API fixes, then the one-shot worker and real orchestration tests in the order above. Do not start implementation until this plan and its challenge are reviewed in the three project architecture documents. No LIVE ingestion, production normalized database, scheduling, reporting or trading is authorized by M11.3.
