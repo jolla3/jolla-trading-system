@@ -35,7 +35,6 @@ from collector_csv_contracts import (
     EXPECTED_SERVER,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
     TICK_SOURCE_NAMESPACE,
-    TICK_REQUIRED_HEADERS,
 )
 from tick_fact_storage import TICK_V1_HEADERS
 from source_admission import (
@@ -143,7 +142,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
     ) -> tuple[str, str]:
         root = root or self.root
         run_id = f"{EXPECTED_MODE}|{EXPECTED_SERVER}|{source_run_id}"
-        filename = "ticks_XAUUSD_20261117_1000.csv"
+        filename = "ticks_XAUUSD_20261118_1000.csv"
         relative_path = (
             f"JollaResearch/HFM/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
             f"{source_run_id}/{filename}"
