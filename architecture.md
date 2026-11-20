@@ -4044,3 +4044,20 @@ The harness stopped before DB1/DB2 ordered rows, clean-source DB3 rebuild, negat
 Do not assume that the import changed data, or that the mismatch is harmless generated metadata. `_required_schema_fingerprint()` currently hashes ordered information-schema columns plus selected `duckdb_constraints()` fields, including constraint index/name/text/expression and column/reference metadata. Commit `be577e55a9a04b4d94ad8d2938a923af37d0bcfa` adds a focused-harness diagnostic that captures the same ordered column metadata and `duckdb_constraints()` fields used by the fingerprint, then reports fingerprint hashes and per-table additions/removals at the DB1→DB2 failure boundary. It is diagnostic-only and has not yet been run on the pinned host. The next operator run must establish the exact delta before any correction is selected. Only then choose whether the defect is export/import schema loss, unstable non-semantic catalog metadata in the fingerprint, or a faulty comparison contract. Preserve fail-closed detection of NOT NULL, primary/unique/foreign-key, and CHECK constraint drift. No fingerprint relaxation or schema marker rewrite is approved by this failure alone.
 
 M11.4 status is **host validation failed pending diagnosis**. The earlier M11.3 acceptance remains unchanged and does not cover this recovery path.
+
+
+#### M11.4 stable semantic constraint contract (2026-11-20)
+
+The DB1→DB2 diagnostic now shows identical column metadata but many raw constraint-record differences. DuckDB's `constraint_index` is the constraint's position in the table definition and may change when EXPORT/IMPORT reconstructs DDL. Do not treat that position as semantic schema identity.
+
+Corrective implementation contract:
+
+1. Construct a pristine in-memory reference schema using the exact checked-in initializers for all ten CSV families, JSON lineage tables and the schema marker.
+2. Recompute the existing ordered fingerprint from that reference DDL and require it to equal the pinned v2 fingerprint. This keeps the checked-in schema contract independently pinned; DDL changes still fail until reviewed and explicitly re-pinned.
+3. Compare live table columns/nullability exactly against the reference. Compare constraint multisets using every semantic metadata field except only `constraint_index`: schema/table, type, text, CHECK expression, affected column indexes/names, constraint name, referenced table/columns and `is_deferred` when exposed.
+4. Canonicalize the recovery harness's DB1/DB2 schema comparison with the same semantic constraint representation. A changed or missing constraint must still fail preflight; only a different catalog position is ignored.
+5. Keep the existing schema-v2 marker and fingerprint unchanged. Add direct unit tests for position-only equality and semantic-drift inequality, and retain the NOT NULL removal negative probe.
+
+This reference-template comparison avoids pinning a new hash before the focused host run and remains backward-compatible with already initialized v2 stores. No migration, auto-repair, or weakening of NOT NULL/CHECK/PK/UNIQUE/FK constraints is part of this fix.
+
+**Status:** design recorded; implementation and pinned-host verification pending. The existing failed M11.4 attempt remains failed until the whole recovery and warning-visible suite gates pass.

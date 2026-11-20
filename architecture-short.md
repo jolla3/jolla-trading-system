@@ -1083,3 +1083,14 @@ Rebuild canonicalization maps epoch/event IDs through path/semantic identity (in
 Pinned-host focused run used code head `78c5c88fe85e236887775ef86e76bbed6c42e686` and DuckDB `2.0.0`. Source-built DB1 passed schema preflight and DuckDB export/import completed. Restored DB2 failed live schema fingerprint preflight before any DB1→DB2 row comparison. The run stopped; DB3 rebuild, negative probes, process handoff, replay, profile and full research suite remain untested in this attempt.
 
 Status: **M11.4 host validation failed / diagnosis pending**. Commit `be577e55a9a04b4d94ad8d2938a923af37d0bcfa` adds that raw source-vs-imported metadata diff to the focused test failure output. It is diagnostic-only and still needs a pinned-host rerun. Do not weaken the contract or treat this as data corruption/row loss without evidence. Keep semantic NOT NULL, PK, UNIQUE, FK and CHECK drift fail-closed.
+
+
+## 83. M11.4 restore fingerprint correction plan (2026-11-20)
+
+The diagnostic at code head `9a898c3e10f6241f30856c61336b58d89de50c46` reports zero column differences and widespread raw constraint-record differences after DuckDB export/import. `constraint_index` represents a constraint's position in a table definition, so it must not be treated as semantic identity.
+
+The fix keeps the existing pinned v2 DDL hash and all constraint guarantees: build an in-memory reference from the exact checked-in ten-family + JSON schema initializers, verify that reference still produces the old pinned fingerprint, then compare the live columns exactly and compare constraint multisets excluding only `constraint_index`. Constraint type/text/expression, constraint names, affected column indexes/names, FK targets and deferred status remain part of the contract. The recovery harness must use the same canonical constraint representation for DB1/DB2 comparison.
+
+Add positive and negative tests for position-only changes versus semantic constraint drift. Keep the missing `tick_facts.bid NOT NULL` probe rejecting the altered DB. Do not update the fingerprint, marker or schema version. No auto-repair or production migration is authorized.
+
+**Status:** corrective design recorded; implementation and pinned-host rerun pending. M11.4 remains failed until the full focused recovery test and complete warning-visible research suite pass.

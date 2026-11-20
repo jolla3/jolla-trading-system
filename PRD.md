@@ -4154,3 +4154,15 @@ The run did not reach exact row comparison, DB3 clean-source rebuild, negative d
 **Diagnostic now staged:** commit `be577e55a9a04b4d94ad8d2938a923af37d0bcfa` adds `_schema_fingerprint_difference()` to the focused harness. When restored DB2 fails schema preflight, it now captures the fingerprint inputs from DB1 and DB2, reports both fingerprints, and prints per-table added/removed constraint records plus column metadata deltas before temporary cleanup. This changes diagnostics only; it does not alter schema preflight, the expected fingerprint, stored marker, or the acceptance contract. The diagnostic has not yet been exercised on the pinned host. Next run the focused module and use its exact metadata diff to decide the corrective change. Do not relax the schema fingerprint or ignore constraint differences.
 
 M11.4 remains **implementation staged / host validation failed pending diagnosis**. No LIVE data, MT5 Common Files, production catalogue/archive, production DuckDB database, or trading system was accessed or modified.
+
+
+
+### M11.4 restore fingerprint diagnosis and corrective design (2026-11-20)
+
+The pinned-host diagnostic at code head `9a898c3e10f6241f30856c61336b58d89de50c46` reports no column differences between DB1 and imported DB2, but raw `duckdb_constraints()` records differ across many tables. Constraint counts are equal in the reported examples; the raw record comparison includes `constraint_index`, which DuckDB documents as a constraint's position in its table definition. That position is catalog-order metadata, not the semantic identity of a constraint.
+
+**Correction design:** preserve the pinned schema-v2 DDL fingerprint and every semantic constraint check. Build a pristine in-memory reference schema from the checked-in ten-family and JSON DDL, verify that its original ordered fingerprint still equals the independently pinned v2 fingerprint, then compare the live database's columns and constraint multiset against that reference. Exclude only `constraint_index` from semantic matching; retain constraint type, text/expression, affected column indexes/names, constraint name, referenced table/columns and deferred status when available. This lets export/import reconstruction reorder catalog positions without weakening NOT NULL, CHECK, PRIMARY KEY, UNIQUE or FOREIGN KEY validation. The DB1/DB2 row comparator must use the same semantic constraint representation.
+
+Add direct negative tests proving that changing only a constraint position preserves semantic equality while changing a constraint definition, name, affected column or FK target does not. Keep the deliberate `tick_facts.bid NOT NULL` removal probe fail-closed. No schema version or marker rewrite is authorized by this metadata correction.
+
+M11.4 remains **failed / corrective implementation and pinned-host revalidation pending** until the focused recovery test reaches exact row comparison, DB3 rebuild, negative probes, process handoff, replay and resource report, and the full warning-visible research suite passes. This is synthetic-only validation; it does not authorize LIVE ingestion or a production normalized database.
