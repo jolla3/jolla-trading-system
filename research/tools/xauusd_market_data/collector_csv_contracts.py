@@ -411,10 +411,11 @@ def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
     if contract.source_namespace in {
         COMPLETED_BAR_SOURCE_NAMESPACE,
         FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
-    } and len(path.parts) != 1:
-        raise SourceContractError(
-            "bar source path must be a filename relative to the exact source run directory"
-        )
+    }:
+        if len(path.parts) != 1:
+            raise SourceContractError(
+                "bar source path must be a filename relative to the exact source run directory"
+            )
         if contract.source_namespace == FORMING_BAR_SAMPLE_SOURCE_NAMESPACE:
             if path.name != "forming_bars.csv":
                 raise SourceContractError("forming-bar source path must be forming_bars.csv")
