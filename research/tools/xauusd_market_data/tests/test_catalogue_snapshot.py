@@ -66,10 +66,16 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self.db = sqlite3.connect(self.catalogue_path)
         self.db.execute(
             """
-            INSERT INTO runs (run_id, account_mode, server)
-            VALUES (?, 'LIVE', 'HFMarketsKE-Live2')
+            INSERT INTO runs (run_id, source_path, account_mode, server)
+            VALUES (?, ?, 'LIVE', 'HFMarketsKE-Live2')
             """,
-            (RUN_ID,),
+            (
+                RUN_ID,
+                str(
+                    self.root / "JollaResearch" / "HFM" / "LIVE"
+                    / "HFMarketsKE-Live2" / SOURCE_RUN_ID
+                ),
+            ),
         )
         self.db.commit()
         self.db.close()
@@ -82,7 +88,8 @@ class CatalogueSnapshotTests(unittest.TestCase):
         db.executescript(
             """
             CREATE TABLE runs (
-                run_id TEXT PRIMARY KEY, account_mode TEXT, server TEXT
+                run_id TEXT PRIMARY KEY, source_path TEXT NOT NULL,
+                account_mode TEXT, server TEXT
             );
             CREATE TABLE source_objects (
                 source_object_id TEXT PRIMARY KEY, run_id TEXT, relative_path TEXT,
@@ -204,6 +211,65 @@ class CatalogueSnapshotTests(unittest.TestCase):
             prefix_sha256=head.sha256,
             accepted_observation_id=head.observation_id,
             accepted_observation_count=head.observation_count,
+        )
+
+    def test_catalogue_run_source_path_is_bound_to_run_id(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertTrue(bundle.snapshot.head.archive_verified)
+
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
+            db.execute(
+                "UPDATE runs SET source_path=? WHERE run_id=?",
+                (
+                    str(
+                        self.root / "JollaResearch" / "HFM" / "LIVE"
+                        / "HFMarketsKE-Live2" / "different-run"
+                    ),
+                    RUN_ID,
+                ),
+            )
+
+        with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+            adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(caught.exception.reason_code, "RUN_SOURCE_PATH_IDENTITY_MISMATCH")
+
+    def test_run_local_auxiliary_names_resolve_to_exact_families(self) -> None:
+        cases = (
+            ("manifest.csv", adapter.MANIFEST_HISTORY_SOURCE_NAMESPACE),
+            ("clock_samples.csv", adapter.CLOCK_SAMPLE_SOURCE_NAMESPACE),
+            ("bars_XAUUSD_PERIOD_H1_20261207.csv", adapter.COMPLETED_BAR_SOURCE_NAMESPACE),
+            ("forming_bars.csv", adapter.FORMING_BAR_SAMPLE_SOURCE_NAMESPACE),
+            ("sessions.csv", adapter.SESSIONS_SOURCE_NAMESPACE),
+            ("symbols.csv", adapter.SYMBOL_SPECIFICATION_SOURCE_NAMESPACE),
+        )
+        for relative_path, expected_namespace in cases:
+            with self.subTest(relative_path=relative_path):
+                namespace = adapter._inventory_source_namespace(relative_path)
+                self.assertEqual(namespace, expected_namespace)
+                key = SourcePathKey(namespace, RUN_ID, relative_path)
+                self.assertEqual(adapter._validate_key(key), SOURCE_RUN_ID)
+
+    def test_run_local_inventory_prioritizes_manifest_then_clock(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
+            db.executemany(
+                """
+                INSERT INTO source_path_heads
+                (run_id, relative_path, head_sha256, head_source_object_id,
+                 head_size, observation_count)
+                VALUES (?, ?, ?, ?, 10, 1)
+                """,
+                (
+                    (RUN_ID, "ticks_XAUUSD_20261117_1000.csv", "a" * 64, "tick-object"),
+                    (RUN_ID, "clock_samples.csv", "b" * 64, "clock-object"),
+                    (RUN_ID, "manifest.csv", "c" * 64, "manifest-object"),
+                ),
+            )
+
+        page = adapter.read_source_path_inventory_page(self.catalogue_path)
+        self.assertEqual(
+            [key.source_relative_path for key in page.keys],
+            ["manifest.csv", "clock_samples.csv", "ticks_XAUUSD_20261117_1000.csv"],
         )
 
     def test_baseline_is_verified_and_sqlite_is_unchanged(self) -> None:

@@ -279,7 +279,7 @@ COLLECTOR_EVENTS_SOURCE_CONTRACT = CsvSourceContract(
 MANIFEST_HISTORY_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=MANIFEST_HISTORY_SOURCE_NAMESPACE,
     # MQL5 writes the manifest directly under the exact run directory.
-    relative_path_pattern=r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/manifest\.csv",
+    relative_path_pattern=r"manifest\.csv",
     ordered_headers=MANIFEST_HISTORY_V1_HEADERS,
     required_headers=frozenset(MANIFEST_HISTORY_V1_HEADERS),
     # Run identity is bound by SourcePathKey and verified catalogue metadata.
@@ -290,7 +290,7 @@ MANIFEST_HISTORY_SOURCE_CONTRACT = CsvSourceContract(
 
 CLOCK_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=CLOCK_SAMPLE_SOURCE_NAMESPACE,
-    relative_path_pattern=r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/clock_samples\.csv",
+    relative_path_pattern=r"clock_samples\.csv",
     ordered_headers=CLOCK_SAMPLE_V1_HEADERS,
     required_headers=frozenset(CLOCK_SAMPLE_V1_HEADERS),
     # Clock rows carry neither run_id nor symbol; manifest scope authorizes them.
@@ -302,10 +302,7 @@ CLOCK_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
 
 COMPLETED_BAR_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=COMPLETED_BAR_SOURCE_NAMESPACE,
-    relative_path_pattern=(
-        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/"
-        r"bars_XAUUSD_(?:PERIOD_M1|PERIOD_M5|PERIOD_M15|PERIOD_H1|PERIOD_H4)_[0-9]{8}\.csv"
-    ),
+    relative_path_pattern=r"bars_XAUUSD_(?:PERIOD_M1|PERIOD_M5|PERIOD_M15|PERIOD_H1|PERIOD_H4)_[0-9]{8}\.csv",
     ordered_headers=COMPLETED_BAR_V1_HEADERS,
     required_headers=frozenset(COMPLETED_BAR_V1_HEADERS),
     run_id_field=None,
@@ -315,9 +312,7 @@ COMPLETED_BAR_SOURCE_CONTRACT = CsvSourceContract(
 
 FORMING_BAR_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
-    relative_path_pattern=(
-        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/forming_bars\.csv"
-    ),
+    relative_path_pattern=r"forming_bars\.csv",
     ordered_headers=FORMING_BAR_SAMPLE_V1_HEADERS,
     required_headers=frozenset(FORMING_BAR_SAMPLE_V1_HEADERS),
     run_id_field=None,
@@ -328,9 +323,7 @@ FORMING_BAR_SAMPLE_SOURCE_CONTRACT = CsvSourceContract(
 
 SESSIONS_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=SESSIONS_SOURCE_NAMESPACE,
-    relative_path_pattern=(
-        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/sessions\.csv"
-    ),
+    relative_path_pattern=r"sessions\.csv",
     ordered_headers=SESSIONS_V1_HEADERS,
     required_headers=frozenset(SESSIONS_V1_HEADERS),
     run_id_field=None,
@@ -340,9 +333,7 @@ SESSIONS_SOURCE_CONTRACT = CsvSourceContract(
 
 SYMBOL_SPECIFICATION_SOURCE_CONTRACT = CsvSourceContract(
     source_namespace=SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
-    relative_path_pattern=(
-        r"JollaResearch/HFM/LIVE/HFMarketsKE-Live2/[A-Za-z0-9_.-]+/symbols\.csv"
-    ),
+    relative_path_pattern=r"symbols\.csv",
     ordered_headers=SYMBOL_SPECIFICATION_V1_HEADERS,
     required_headers=frozenset(SYMBOL_SPECIFICATION_V1_HEADERS),
     run_id_field=None,
@@ -404,40 +395,26 @@ def validate_source_key(key: SourcePathKey) -> tuple[str, CsvSourceContract]:
         raise SourceContractError(
             f"source path does not match the {contract.source_namespace!r} filename contract"
         )
+    # The raw archive catalogue stores relative_path from run_dir, not
+    # from the Common Files/HFM root. The catalogue reader separately binds
+    # this run-local filename to runs.source_path and the scoped run_id.
     expected_run_relative_path = {
         MANIFEST_HISTORY_SOURCE_NAMESPACE: "manifest.csv",
         CLOCK_SAMPLE_SOURCE_NAMESPACE: "clock_samples.csv",
         SESSIONS_SOURCE_NAMESPACE: "sessions.csv",
         SYMBOL_SPECIFICATION_SOURCE_NAMESPACE: "symbols.csv",
     }.get(contract.source_namespace)
-    if expected_run_relative_path is not None:
-        expected_path = (
-            "JollaResearch",
-            "HFM",
-            EXPECTED_MODE,
-            EXPECTED_SERVER,
-            source_run_id,
-            expected_run_relative_path,
+    if expected_run_relative_path is not None and path.parts != (expected_run_relative_path,):
+        raise SourceContractError(
+            "source path must be the exact run-local filename for its source family"
         )
-        if path.parts != expected_path:
-            raise SourceContractError(
-                "source path must be the exact run-local path for the source run ID"
-            )
     if contract.source_namespace in {
         COMPLETED_BAR_SOURCE_NAMESPACE,
         FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
-    }:
-        expected_parent = (
-            "JollaResearch",
-            "HFM",
-            EXPECTED_MODE,
-            EXPECTED_SERVER,
-            source_run_id,
+    } and len(path.parts) != 1:
+        raise SourceContractError(
+            "bar source path must be a filename relative to the exact source run directory"
         )
-        if len(path.parts) != 6 or path.parts[:-1] != expected_parent:
-            raise SourceContractError(
-                "bar source path must be directly inside the exact source run folder"
-            )
         if contract.source_namespace == FORMING_BAR_SAMPLE_SOURCE_NAMESPACE:
             if path.name != "forming_bars.csv":
                 raise SourceContractError("forming-bar source path must be forming_bars.csv")

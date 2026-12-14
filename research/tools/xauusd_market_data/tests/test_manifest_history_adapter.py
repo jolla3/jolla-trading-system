@@ -131,10 +131,7 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         self.archive_root.mkdir()
         self.db = duckdb.connect(str(self.root / "manifest-test.duckdb"))
         initialize_source_family_storage(self.db)
-        self.relative_path = (
-            "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/"
-            f"{SOURCE_RUN_ID}/manifest.csv"
-        )
+        self.relative_path = "manifest.csv"
 
     def tearDown(self) -> None:
         self.db.close()

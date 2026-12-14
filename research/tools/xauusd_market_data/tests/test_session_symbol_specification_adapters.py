@@ -154,11 +154,8 @@ class SessionSymbolSpecificationAdapterTests(unittest.TestCase):
         initialize_source_family_storage(self.db)
         self.run = "session-specification-test"
         self.full_run_id = RUN_ID_PREFIX + self.run
-        self.run_root = (
-            "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/" + self.run + "/"
-        )
-        self.sessions_path = self.run_root + "sessions.csv"
-        self.specifications_path = self.run_root + "symbols.csv"
+        self.sessions_path = "sessions.csv"
+        self.specifications_path = "symbols.csv"
 
     def tearDown(self) -> None:
         self.db.close()

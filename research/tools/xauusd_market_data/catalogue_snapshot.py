@@ -270,9 +270,41 @@ def _validate_key(key: SourcePathKey) -> str:
         )
     return source_run_id
 
+
+def _validate_run_source_path(source_path: Any, key: SourcePathKey) -> None:
+    """Bind a run-local catalogue key to the original HFM source-run directory."""
+    source_run_id = _validate_key(key)
+    if not isinstance(source_path, str) or not source_path:
+        raise CatalogueIntegrityError(
+            "RUN_SOURCE_PATH_INVALID",
+            f"runs.source_path is missing or invalid for {key.run_id!r}",
+        )
+    path = PurePosixPath(source_path)
+    expected_suffix = (
+        "JollaResearch",
+        "HFM",
+        EXPECTED_MODE,
+        EXPECTED_SERVER,
+        source_run_id,
+    )
+    if (
+        not path.is_absolute()
+        or path.as_posix() != source_path
+        or ".." in path.parts
+        or "\\" in source_path
+        or len(path.parts) < len(expected_suffix) + 1
+        or tuple(path.parts[-len(expected_suffix):]) != expected_suffix
+    ):
+        raise CatalogueIntegrityError(
+            "RUN_SOURCE_PATH_IDENTITY_MISMATCH",
+            "runs.source_path does not bind the catalogue run_id to the exact "
+            "JollaResearch/HFM/LIVE/HFMarketsKE-Live2 source run directory",
+        )
+
+
 def _required_schema(connection: sqlite3.Connection) -> None:
     required = {
-        "runs": {"run_id", "account_mode", "server"},
+        "runs": {"run_id", "source_path", "account_mode", "server"},
         "source_path_heads": {
             "run_id", "relative_path", "head_sha256",
             "head_source_object_id", "head_size", "observation_count",
@@ -431,14 +463,14 @@ def read_source_path_inventory_page(
 
         priority_sql = """
             CASE
-                WHEN h.relative_path LIKE '%/manifest.csv' THEN 0
-                WHEN h.relative_path LIKE '%/clock_samples.csv' THEN 1
+                WHEN h.relative_path = 'manifest.csv' THEN 0
+                WHEN h.relative_path = 'clock_samples.csv' THEN 1
                 ELSE 2
             END
         """
         prefix = f"{EXPECTED_MODE}|{EXPECTED_SERVER}|"
         query = f"""
-            SELECT r.run_id, h.relative_path,
+            SELECT r.run_id, r.source_path, h.relative_path,
                    {priority_sql} AS sort_priority
             FROM runs AS r
             INNER JOIN source_path_heads AS h ON h.run_id = r.run_id
@@ -486,6 +518,10 @@ def read_source_path_inventory_page(
             relative_path = row["relative_path"]
             try:
                 namespace = _inventory_source_namespace(relative_path)
+                _validate_run_source_path(
+                    row["source_path"],
+                    SourcePathKey(namespace, run_id, relative_path),
+                )
                 key = SourcePathKey(namespace, run_id, relative_path)
                 validate_source_key(key)
             except (SourceContractError, ValueError) as exc:
@@ -690,7 +726,7 @@ def _read_metadata_snapshot(
         _required_schema(connection)
 
         runs = connection.execute(
-            "SELECT account_mode, server FROM runs WHERE run_id=?",
+            "SELECT source_path, account_mode, server FROM runs WHERE run_id=?",
             (key.run_id,),
         ).fetchall()
         if len(runs) != 1:
@@ -699,6 +735,7 @@ def _read_metadata_snapshot(
                 f"Expected one runs row for {key.run_id!r}, found {len(runs)}",
             )
         account_mode, server = runs[0]["account_mode"], runs[0]["server"]
+        _validate_run_source_path(runs[0]["source_path"], key)
         if account_mode != EXPECTED_MODE or server != EXPECTED_SERVER:
             raise CatalogueIntegrityError(
                 "RUN_SCOPE_MISMATCH",

@@ -148,12 +148,8 @@ class ClockSamplesAdapterTests(unittest.TestCase):
         self.archive_root.mkdir()
         self.db = duckdb.connect(str(self.root / "clock-test.duckdb"))
         initialize_source_family_storage(self.db)
-        base = (
-            "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/"
-            f"{SOURCE_RUN_ID}/"
-        )
-        self.manifest_path = base + "manifest.csv"
-        self.clock_path = base + "clock_samples.csv"
+        self.manifest_path = "manifest.csv"
+        self.clock_path = "clock_samples.csv"
 
     def tearDown(self) -> None:
         self.db.close()
@@ -408,7 +404,7 @@ class ClockSamplesAdapterTests(unittest.TestCase):
         observed = tuple(re.findall(r'header\[\d+\]="([^"]+)";', body))
         self.assertEqual(observed, CLOCK_SAMPLE_V1_HEADERS)
 
-    def test_source_key_requires_exact_live_server_clock_filename_and_run_folder(self) -> None:
+    def test_source_key_requires_exact_live_server_and_run_local_clock_filename(self) -> None:
         source_run_id, contract = validate_source_key(
             SourcePathKey(CLOCK_SAMPLE_SOURCE_NAMESPACE, RUN_ID, self.clock_path)
         )
@@ -432,15 +428,6 @@ class ClockSamplesAdapterTests(unittest.TestCase):
                     self.clock_path.replace("clock_samples.csv", "nested/clock_samples.csv"),
                 )
             )
-        with self.assertRaises(SourceContractError):
-            validate_source_key(
-                SourcePathKey(
-                    CLOCK_SAMPLE_SOURCE_NAMESPACE,
-                    RUN_ID,
-                    self.clock_path.replace(SOURCE_RUN_ID, "different-run"),
-                )
-            )
-
     def test_catalogue_verifier_accepts_clock_path_identity_without_row_run_id_or_symbol(self) -> None:
         raw = csv_bytes(CLOCK_SAMPLE_V1_HEADERS, [clock_row()])
         digest = hashlib.sha256(raw).hexdigest()

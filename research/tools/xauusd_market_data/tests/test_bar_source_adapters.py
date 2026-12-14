@@ -143,16 +143,10 @@ class BarSourceAdapterTests(unittest.TestCase):
         self.temp.cleanup()
 
     def completed_path(self, run: str, timeframe: str = "PERIOD_M1", date: str = "20261119") -> str:
-        return (
-            "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/"
-            f"{run}/bars_XAUUSD_{timeframe}_{date}.csv"
-        )
+        return f"bars_XAUUSD_{timeframe}_{date}.csv"
 
     def forming_path(self, run: str) -> str:
-        return (
-            "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/"
-            f"{run}/forming_bars.csv"
-        )
+        return "forming_bars.csv"
 
     def make_source(
         self,
