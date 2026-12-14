@@ -322,7 +322,7 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
                 SourcePathKey(
                     MANIFEST_HISTORY_SOURCE_NAMESPACE,
                     RUN_ID,
-                    self.relative_path.replace(SOURCE_RUN_ID, "different-run"),
+                    f"JollaResearch/HFM/LIVE/{EXPECTED_SERVER}/{SOURCE_RUN_ID}/manifest.csv",
                 )
             )
 
