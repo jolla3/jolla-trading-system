@@ -146,10 +146,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
         root = root or self.root
         run_id = f"{EXPECTED_MODE}|{EXPECTED_SERVER}|{source_run_id}"
         filename = "ticks_XAUUSD_20261118_1000.csv"
-        relative_path = (
-            f"JollaResearch/HFM/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
-            f"{source_run_id}/{filename}"
-        )
+        relative_path = filename
         # The inventory adapter requires the collector's identity fields, but
         # the transactional tick archive writer validates the complete ordered
         # 25-column v1 contract. Keep this end-to-end fixture on that canonical
@@ -208,7 +205,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 """,
                 (
                     run_id,
-                    "/synthetic/immutable-catalogue-fixture",
+                    str(root / "JollaResearch" / "HFM" / EXPECTED_MODE / EXPECTED_SERVER / source_run_id),
                     EXPECTED_MODE,
                     EXPECTED_SERVER,
                     now,
@@ -284,7 +281,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 """,
                 (
                     run_id,
-                    "/synthetic/immutable-multi-family-worker-fixture",
+                    str(self.root / "JollaResearch" / "HFM" / EXPECTED_MODE / EXPECTED_SERVER / source_run_id),
                     EXPECTED_MODE,
                     EXPECTED_SERVER,
                     now,
@@ -292,10 +289,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                 ),
             )
             for filename, headers, rows in sources:
-                relative_path = (
-                    f"JollaResearch/HFM/{EXPECTED_MODE}/{EXPECTED_SERVER}/"
-                    f"{source_run_id}/{filename}"
-                )
+                relative_path = filename
                 buffer = io.StringIO(newline="")
                 writer = csv.writer(buffer, lineterminator="\n")
                 writer.writerow(headers)
