@@ -664,14 +664,7 @@ def get_verified_xauusd_manifest_scope(
         checkpoint_sha256,
         checkpoint_record_count,
     ) = rows[0]
-    if PurePosixPath(relative_path).parts != (
-        "JollaResearch",
-        "HFM",
-        EXPECTED_MODE,
-        EXPECTED_SERVER,
-        source_run_id,
-        "manifest.csv",
-    ):
+    if PurePosixPath(relative_path).parts != ("manifest.csv",):
         return None
     if not (
         isinstance(epoch_id, str)
