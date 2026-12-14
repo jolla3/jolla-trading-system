@@ -32,7 +32,6 @@ from source_admission import (
 
 
 RUN_ID = "LIVE|HFMarketsKE-Live2|run-1"
-RUN_ROOT = "JollaResearch/HFM/LIVE/HFMarketsKE-Live2/run-1"
 
 
 class CsvInventoryTests(unittest.TestCase):
@@ -52,10 +51,10 @@ class CsvInventoryTests(unittest.TestCase):
                 db, "LIVE|OtherServer|other-run", "LIVE", "OtherServer"
             )
             for relative in (
-                f"{RUN_ROOT}/ticks_XAUUSD_20261120_1000.csv",
-                f"{RUN_ROOT}/quote_snapshots.csv",
-                f"{RUN_ROOT}/clock_samples.csv",
-                f"{RUN_ROOT}/manifest.csv",
+                "ticks_XAUUSD_20261120_1000.csv",
+                "quote_snapshots.csv",
+                "clock_samples.csv",
+                "manifest.csv",
             ):
                 self._insert_head(db, RUN_ID, relative)
             self._insert_head(
@@ -84,7 +83,13 @@ class CsvInventoryTests(unittest.TestCase):
                  first_seen_utc, last_ingested_utc)
             VALUES (?, ?, ?, ?, '2026-11-20T00:00:00Z', '2026-11-20T00:00:00Z')
             """,
-            (run_id, "/synthetic/catalogue-fixture", mode, server),
+            (
+                run_id,
+                "/synthetic/JollaResearch/HFM/"
+                f"{mode}/{server}/{run_id.split('|', 2)[2]}",
+                mode,
+                server,
+            ),
         )
 
     @staticmethod
@@ -139,7 +144,7 @@ class CsvInventoryTests(unittest.TestCase):
     def test_inventory_rejects_unregistered_paths_in_exact_run_scope(self) -> None:
         db = catalogue.connect_catalogue(self.catalogue_path)
         try:
-            self._insert_head(db, RUN_ID, f"{RUN_ROOT}/unknown.csv")
+            self._insert_head(db, RUN_ID, "unknown.csv")
             db.commit()
         finally:
             db.close()
@@ -164,7 +169,7 @@ class AdmissionStateReaderTests(unittest.TestCase):
         self.key = SourcePathKey(
             "hfm-mt5-ticks-v1",
             RUN_ID,
-            f"{RUN_ROOT}/ticks_XAUUSD_20261120_1000.csv",
+            "ticks_XAUUSD_20261120_1000.csv",
         )
 
     def tearDown(self) -> None:
@@ -267,7 +272,7 @@ class AdmissionStateReaderTests(unittest.TestCase):
         clock_key = SourcePathKey(
             CLOCK_SAMPLE_SOURCE_NAMESPACE,
             RUN_ID,
-            f"{RUN_ROOT}/clock_samples.csv",
+            "clock_samples.csv",
         )
         result = csv_inventory.apply_catalogue_integrity_failure(
             self.db,
@@ -293,7 +298,7 @@ class AdmissionStateReaderTests(unittest.TestCase):
         clock_key = SourcePathKey(
             CLOCK_SAMPLE_SOURCE_NAMESPACE,
             RUN_ID,
-            f"{RUN_ROOT}/clock_samples.csv",
+            "clock_samples.csv",
         )
         with self.assertRaises(TypeError):
             csv_inventory.apply_catalogue_integrity_failure(
@@ -312,7 +317,7 @@ class AdmissionStateReaderTests(unittest.TestCase):
         unsupported = SourcePathKey(
             CLOCK_SAMPLE_SOURCE_NAMESPACE,
             RUN_ID,
-            f"{RUN_ROOT}/not-a-clock-file.csv",
+            "not-a-clock-file.csv",
         )
         result = csv_inventory.apply_catalogue_integrity_failure(
             self.db,
