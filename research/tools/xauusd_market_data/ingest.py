@@ -57,6 +57,45 @@ REQUIRED_HEADERS: dict[str, set[str]] = {
     "tick_poll_metrics.csv": {"run_id", "poll_sequence", "symbol", "requested_from_msc", "requested_count", "started_monotonic_us", "finished_monotonic_us", "duration_us", "returned_count", "copy_error", "api_status", "boundary_status", "outcome"},
 }
 
+# The collector appends lifecycle transitions under this key.  All other
+# manifest keys are singleton facts, including identity/admission keys.  This
+# is intentionally a closed classification: a newly introduced repeated key
+# fails validation until its writer semantics are reviewed.
+REPEATABLE_MANIFEST_FIELDS = frozenset({"run_status"})
+
+APPROVED_RUN_IDS = frozenset({
+    "20261116_125446_93500228",
+    "20261116_125554_93567973",
+    "20261118_215514_99190",
+    "20261118_215906_331088",
+    "20261119_114955_50180016",
+    "20261119_184903_179736",
+    "20261127_203034_38833531",
+    "20261207_222820_108564573",
+    "20261210_195054_10760995",
+})
+EXPECTED_ACCOUNT = "HFM"
+EXPECTED_MODE = "LIVE"
+EXPECTED_SERVER = "HFMarketsKE-Live2"
+EXPECTED_SYMBOL = "XAUUSD"
+EXPECTED_COLLECTOR_NAME = "JollaGoldReadOnlyCollector"
+SUPPORTED_COLLECTOR_VERSIONS = frozenset({"1.05", "1.06"})
+EVENT_SYMBOL_LABELS = frozenset({
+    "XAUUSD_PERIOD_M1",
+    "XAUUSD_PERIOD_M5",
+    "XAUUSD_PERIOD_M15",
+    "XAUUSD_PERIOD_H1",
+    "XAUUSD_PERIOD_H4",
+})
+EXPECTED_SCOPE = (EXPECTED_MODE, EXPECTED_SERVER)
+
+
+
+@dataclass(frozen=True)
+class ManifestOccurrence:
+    field: str
+    value: str
+    line_number: int
 
 
 @dataclass(frozen=True)
@@ -66,6 +105,7 @@ class CsvInspection:
     issues: tuple[str, ...]
     symbols: tuple[str, ...]
     manifest: dict[str, str]
+    manifest_occurrences: dict[str, tuple[ManifestOccurrence, ...]]
 
 
 @dataclass(frozen=True)
@@ -110,8 +150,11 @@ def inspect_csv(path: Path) -> CsvInspection:
     issues: list[str] = []
     headers, rows = read_csv_rows(path)
     if not headers:
-        return CsvInspection((), 0, ("missing_header",), (), {})
+        return CsvInspection((), 0, ("missing_header",), (), {}, {})
 
+    for header in headers:
+        if "\x00" in header:
+            issues.append(f"nul_byte_in_header:{header!r}")
     if len(headers) != len(set(headers)):
         issues.append("duplicate_header_names")
 
@@ -133,6 +176,7 @@ def inspect_csv(path: Path) -> CsvInspection:
             issues.append("missing_headers:" + ",".join(missing))
 
     manifest: dict[str, str] = {}
+    manifest_occurrences: dict[str, list[ManifestOccurrence]] = {}
     symbols: set[str] = set()
     row_count = 0
     previous_tick_msc: int | None = None
@@ -157,6 +201,17 @@ def inspect_csv(path: Path) -> CsvInspection:
                 f"surplus_csv_fields:{line_number}:{len(row.surplus_fields)}"
             )
 
+        for field, value in row.items():
+            if isinstance(field, str) and "\x00" in field:
+                issues.append(f"nul_byte_in_field_name:{line_number}:{field!r}")
+            if isinstance(value, str) and "\x00" in value:
+                issues.append(f"nul_byte_in_value:{line_number}:{field}")
+        for surplus_index, value in enumerate(row.surplus_fields):
+            if "\x00" in value:
+                issues.append(
+                    f"nul_byte_in_surplus_value:{line_number}:{surplus_index}"
+                )
+
         malformed_row = (
             None in row or any(value is None for value in row.values())
         )
@@ -173,12 +228,30 @@ def inspect_csv(path: Path) -> CsvInspection:
 
         symbol = row.get("symbol")
         if symbol:
-            symbols.add(symbol)
+            allowed_symbols = (
+                {EXPECTED_SYMBOL} | EVENT_SYMBOL_LABELS
+                if path.name == "events.csv"
+                else {EXPECTED_SYMBOL}
+            )
+            if symbol not in allowed_symbols:
+                issues.append(f"unexpected_symbol:{line_number}:{symbol}")
+            elif symbol == EXPECTED_SYMBOL:
+                symbols.add(symbol)
 
         if path.name == "manifest.csv":
             key = row.get("field", "")
             if key:
-                manifest[key] = row.get("value", "")
+                occurrence = ManifestOccurrence(key, row.get("value", ""), line_number)
+                occurrences = manifest_occurrences.setdefault(key, [])
+                if len(occurrences) == 1 and key not in REPEATABLE_MANIFEST_FIELDS:
+                    issues.append(f"duplicate_manifest_field:{key}")
+                occurrences.append(occurrence)
+                # AppendManifest() writes history rows; the last row is the
+                # collector's effective value. Singleton fields retain their
+                # first value and are rejected above, rather than silently
+                # overwritten.
+                if key not in manifest or key in REPEATABLE_MANIFEST_FIELDS:
+                    manifest[key] = occurrence.value
 
         if path.name.startswith("ticks_"):
             try:
@@ -284,7 +357,8 @@ def inspect_csv(path: Path) -> CsvInspection:
                 issues.append(f"negative_bar_volume_or_spread:{line_number}")
 
     return CsvInspection(
-        tuple(headers), row_count, tuple(issues), tuple(sorted(symbols)), manifest
+        tuple(headers), row_count, tuple(issues), tuple(sorted(symbols)), manifest,
+        {key: tuple(values) for key, values in manifest_occurrences.items()},
     )
 
 
@@ -439,6 +513,74 @@ def parse_run_metadata(run_dir: Path) -> tuple[str, dict[str, str]]:
     manifest = inspection.manifest
     run_id = manifest.get("run_id") or run_dir.name
     return run_id, manifest
+
+
+def validate_approved_run(
+    run_dir: Path, metadata: dict[str, str], source_root: Path | None = None
+) -> None:
+    """Validate the immutable admission identity for an approved source run."""
+    validation_root = source_root
+    if validation_root is None:
+        try:
+            validation_root = run_dir.resolve().parents[2]
+        except IndexError as exc:
+            raise ValueError(f"run directory has no HFM source root: {run_dir}") from exc
+    try:
+        relative = run_dir.resolve().relative_to(validation_root.resolve())
+    except ValueError as exc:
+        raise ValueError(
+            f"run directory is outside HFM source root {validation_root}: {run_dir}"
+        ) from exc
+    if (
+        validation_root.name != EXPECTED_ACCOUNT
+        or relative.parts[:2] != (EXPECTED_MODE, EXPECTED_SERVER)
+        or len(relative.parts) != 3
+    ):
+        raise ValueError(
+            f"run directory is not beneath exact source hierarchy "
+            f"{EXPECTED_ACCOUNT}/{EXPECTED_MODE}/{EXPECTED_SERVER}: {run_dir}"
+        )
+    if run_dir.name not in APPROVED_RUN_IDS:
+        raise ValueError(f"run ID is not approved: {run_dir.name}")
+    if metadata.get("run_id") != run_dir.name:
+        raise ValueError(
+            f"manifest run_id mismatch for {run_dir}: "
+            f"expected {run_dir.name!r}, found {metadata.get('run_id')!r}"
+        )
+    if metadata.get("account_mode") != EXPECTED_MODE:
+        raise ValueError(
+            f"manifest account_mode mismatch for {run_dir}: "
+            f"expected {EXPECTED_MODE!r}, found {metadata.get('account_mode')!r}"
+        )
+    if metadata.get("server") != EXPECTED_SERVER:
+        raise ValueError(
+            f"manifest server mismatch for {run_dir}: "
+            f"expected {EXPECTED_SERVER!r}, found {metadata.get('server')!r}"
+        )
+    configured_symbols = metadata.get("configured_symbols")
+    if configured_symbols != EXPECTED_SYMBOL:
+        raise ValueError(
+            f"manifest configured_symbols mismatch for {run_dir}: "
+            f"expected {EXPECTED_SYMBOL!r}, found {configured_symbols!r}"
+        )
+    if metadata.get("collector_name") != EXPECTED_COLLECTOR_NAME:
+        raise ValueError(
+            f"manifest collector_name mismatch for {run_dir}: "
+            f"expected {EXPECTED_COLLECTOR_NAME!r}, "
+            f"found {metadata.get('collector_name')!r}"
+        )
+    if metadata.get("collector_version") not in SUPPORTED_COLLECTOR_VERSIONS:
+        raise ValueError(
+            f"manifest collector_version is not supported for {run_dir}: "
+            f"expected one of {sorted(SUPPORTED_COLLECTOR_VERSIONS)!r}, "
+            f"found {metadata.get('collector_version')!r}"
+        )
+    account = metadata.get("account")
+    if account is not None and account != EXPECTED_ACCOUNT:
+        raise ValueError(
+            f"manifest account mismatch for {run_dir}: "
+            f"expected {EXPECTED_ACCOUNT!r}, found {account!r}"
+        )
 
 
 def relative_archive_path(
@@ -685,6 +827,30 @@ def filter_run_directories(
         ):
             selected.append(run_dir)
     return selected
+
+
+def filter_approved_run_directories(
+    source_root: Path,
+    run_directories: list[Path],
+    requested_run_ids: list[str] | None,
+) -> list[Path]:
+    """Select approved names/layouts without opening unrelated manifests."""
+    requested = set(requested_run_ids) if requested_run_ids else APPROVED_RUN_IDS
+    selected: list[Path] = []
+    for run_dir in run_directories:
+        try:
+            relative = run_dir.resolve().relative_to(source_root.resolve())
+        except ValueError:
+            continue
+        if (
+            source_root.name == EXPECTED_ACCOUNT
+            and len(relative.parts) == 3
+            and relative.parts[:2] == (EXPECTED_MODE, EXPECTED_SERVER)
+            and run_dir.name in APPROVED_RUN_IDS
+            and run_dir.name in requested
+        ):
+            selected.append(run_dir)
+    return sorted(selected)
 
 
 def validate_run_scope(
@@ -1108,6 +1274,13 @@ def main() -> int:
     parser.add_argument("--server",
                         help="Select one exact broker server; must be paired with --account-mode")
     parser.add_argument(
+        "--run-id",
+        action="append",
+        dest="run_ids",
+        metavar="RUN_ID",
+        help="Select an approved source run; may be repeated",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help=(
@@ -1124,6 +1297,18 @@ def main() -> int:
         if args.account_mode is not None and args.server is not None
         else None
     )
+    if expected_scope is not None and expected_scope != EXPECTED_SCOPE:
+        parser.error(
+            f"only the exact source scope {EXPECTED_MODE}/{EXPECTED_SERVER} is admitted"
+        )
+    if args.run_ids and len(args.run_ids) != len(set(args.run_ids)):
+        parser.error("--run-id must not be repeated with the same value")
+    if args.run_ids:
+        unknown_run_ids = sorted(set(args.run_ids) - APPROVED_RUN_IDS)
+        if unknown_run_ids:
+            parser.error(
+                "unapproved --run-id value(s): " + ",".join(unknown_run_ids)
+            )
 
     source_root = args.source.expanduser().resolve()
     archive_root = args.archive.expanduser().resolve()
@@ -1138,17 +1323,23 @@ def main() -> int:
         return 2
 
     discovered_runs = find_run_directories(source_root)
-    runs = filter_run_directories(source_root, discovered_runs, expected_scope)
+    runs = filter_approved_run_directories(source_root, discovered_runs, args.run_ids)
+    if args.run_ids and len(runs) != len(args.run_ids):
+        missing = sorted(set(args.run_ids) - {run.name for run in runs})
+        print(
+            "ERROR: requested approved run directory not found: " + ",".join(missing),
+            file=sys.stderr,
+        )
+        return 2
     if not runs:
-        if expected_scope is not None:
-            print(
-                f"ERROR: no collector runs found for selected scope "
-                f"{expected_scope[0]}/{expected_scope[1]} beneath {source_root}",
-                file=sys.stderr,
-            )
-            return 2
-        print(f"No collector run directories found beneath {source_root}")
-        return 0
+        print(
+            "ERROR: no approved HFM LIVE/HFMarketsKE-Live2 source runs "
+            f"found beneath {source_root}",
+            file=sys.stderr,
+        )
+        return 2
+    if expected_scope is None:
+        expected_scope = EXPECTED_SCOPE
 
     total_archived = total_skipped = total_issues = 0
     total_stable_csv = total_unstable_csv = 0
@@ -1158,6 +1349,7 @@ def main() -> int:
             try:
                 run_id, metadata = parse_run_metadata(run_dir)
                 validate_run_scope(run_dir, metadata, expected_scope)
+                validate_approved_run(run_dir, metadata, source_root)
                 csv_files = sorted(
                     path for path in run_dir.rglob("*.csv") if path.is_file()
                 )
@@ -1191,6 +1383,7 @@ def main() -> int:
             try:
                 _, metadata = parse_run_metadata(run_dir)
                 validate_run_scope(run_dir, metadata, expected_scope)
+                validate_approved_run(run_dir, metadata, source_root)
             except (OSError, ValueError, sqlite3.Error, RuntimeError, CatalogueCrash) as exc:
                 print(f"ERROR preflight run={run_dir}: {exc}", file=sys.stderr)
                 preflight_errors += 1
@@ -1198,6 +1391,16 @@ def main() -> int:
             print(
                 f"REFUSING ARCHIVE WRITE: selected_scope={expected_scope[0]}/{expected_scope[1]} "
                 f"selected_runs={len(runs)} preflight_errors={preflight_errors}",
+                file=sys.stderr,
+            )
+            return 1
+        if (
+            len(runs) != len(APPROVED_RUN_IDS)
+            or {run.name for run in runs} != APPROVED_RUN_IDS
+        ):
+            print(
+                "REFUSING ARCHIVE WRITE: non-dry-run ingestion requires exactly "
+                f"the nine approved run IDs; selected={','.join(run.name for run in runs)}",
                 file=sys.stderr,
             )
             return 1

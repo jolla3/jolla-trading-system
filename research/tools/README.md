@@ -124,20 +124,37 @@ PYTHONDONTWRITEBYTECODE=1 "$HOME/.venvs/jolla-xauusd-research/bin/python" -B -m 
 
 Source: \`xauusd_market_data/ingest.py\`
 
-It is standard-library-only and reads from the MT5 Common Files folder. It never deletes/edits source files. It skips files that changed recently or while a copy is being made, hashes source bytes, creates immutable gzip copies, and indexes run/chunk/symbol-spec/quality-event metadata in SQLite. This is the raw archive/catalogue path; it does not yet create or update the selected normalized DuckDB research database. It validates tick sequences across stable hourly chunks per run/symbol and persists run-level quality issues; affected symbol chunks are degraded. It accepts v1.04 tick files as legacy/unclassified while validating v1.05 batch metadata and poll metrics. Changed CSV revisions receive new content-addressed archive objects and observed source-head transitions. The legacy quality_events table retains its historical content-fingerprint deduplication behavior; the hardening migration adds quality_event_occurrences with stable path-and-record identity, reconstructed from verified archived events.csv objects. Do not use the legacy table as the authoritative occurrence ledger.
+It is standard-library-only and reads from the MT5 Common Files folder. It never deletes/edits source files. It skips files that changed recently or while a copy is being made, hashes source bytes, creates immutable gzip copies, and indexes run/chunk/symbol-spec/quality-event metadata in SQLite. This is the raw archive/catalogue path; it does not yet create or update the selected normalized DuckDB research database. It validates tick sequences across stable hourly chunks per run/symbol and persists run-level quality issues; affected symbol chunks are degraded. It accepts v1.04 tick files as legacy/unclassified while validating v1.05 batch metadata and poll metrics. Changed CSV revisions receive new content-addressed archive objects and observed source-head transitions. Manifest parsing preserves ordered occurrences: `run_status` is append-only lifecycle history whose effective value is the final occurrence; every other manifest field is singleton and a repeated field is a validation error. The legacy quality_events table retains its historical content-fingerprint deduplication behavior; the hardening migration adds quality_event_occurrences with stable path-and-record identity, reconstructed from verified archived events.csv objects. Do not use the legacy table as the authoritative occurrence ledger.
 
-Example dry run:
+Historical six-run example (retained for provenance only; it is not the current
+admission authority and does not authorize archival or normalized ingestion):
 
 \`\`\`bash
-python3 research/tools/xauusd_market_data/ingest.py \\
+PY="$HOME/.venvs/jolla-xauusd-research/bin/python"
+"$PY" research/tools/xauusd_market_data/ingest.py \\
   --source "$HOME/.mt5-wine10/drive_c/users/jolla/AppData/Roaming/MetaQuotes/Terminal/Common/Files/JollaResearch/HFM" \\
   --archive "$HOME/jolla-market-research/archive" \\
   --account-mode LIVE \\
   --server HFMarketsKE-Live2 \\
+  --run-id 20261116_125446_93500228 \\
+  --run-id 20261116_125554_93567973 \\
+  --run-id 20261118_215514_99190 \\
+  --run-id 20261118_215906_331088 \\
+  --run-id 20261119_114955_50180016 \\
+  --run-id 20261119_184903_179736 \\
   --dry-run
 \`\`\`
 
-After checking destination disk capacity, remove \`--dry-run\` to archive stable files. Keep the archive on a local Linux filesystem if possible; do not assume that an NTFS mount provides the locking/fsync behaviour needed by a future execution ledger. The archive is independent of the trading execution ledger.
+This historical dry run does **not** authorize ingestion or create/modify the
+archive. It only reports stable and unstable source files after validating the
+selected manifests. Do not reuse this six-run command to authorize archival.
+The current authority is the exact nine-run allowlist in **Nine-run raw
+archival milestone (2026-12-10)** below; any archival action must use that
+allowlist with no omissions or duplicates and receive its own authorization.
+After a separate authorization and destination-capacity review, keep the
+archive on a local Linux filesystem if possible; do not assume that an NTFS
+mount provides the locking/fsync behaviour needed by a future execution ledger.
+The archive is independent of the trading execution ledger.
 
 Run unit tests:
 
@@ -1004,3 +1021,300 @@ The operator pulled branch HEAD `0e7deedf862d77033d47bce76e5030d740bd7cae` and v
 The recovery assertion path passed exact DB1→DB2 comparison for all 29 tables / 464 rows, plus canonical DB1→DB3 and DB2→DB3 comparisons for all 29 tables / 464 rows. It passed writer→reader→writer handoff for source/imported/rebuilt databases, ten CSV NOOP + one JSON NOOP on each, four deliberate fact/provenance/quality/JSON-child drift probes, damaged-export rejection and semantic schema-constraint drift rejection. Source catalogue/archive hashes were unchanged and the temporary scratch tree was cleaned. Schema version remains 2; the pinned v2 fingerprint was not rewritten.
 
 This is synthetic software acceptance only. The clean rebuild uses the same worker/adapter implementation as the source build, so it proves reproducibility from immutable source inputs, not independent parser correctness. No market observations were used. Do not derive cadence/freshness SLOs from these synthetic measurements. No LIVE ingestion, production database, Common Files access, scheduler, reporting or trading authorization follows.
+
+## Nine-run raw archival milestone (2026-12-10)
+
+The prior six-run example is historical and superseded for this milestone.
+The only admitted IDs are:
+
+```text
+20261116_125446_93500228
+20261116_125554_93567973
+20261118_215514_99190
+20261118_215906_331088
+20261119_114955_50180016
+20261119_184903_179736
+20261127_203034_38833531
+20261207_222820_108564573
+20261210_195054_10760995
+```
+
+The one-shot archival run selected these IDs with repeated `--run-id`
+arguments. Preflight found 1,142 stable CSVs totaling 566,370,934 bytes,
+with no deferred files or conflicts. It published 883 NEW objects and
+skipped 259 paths; exit code 1 represented 64 quality findings. Post-audit
+verified 1,154 source objects and 10 snapshot objects, with 1,138 UNCHANGED,
+4 verified APPEND_ONLY, zero integrity failures and zero true orphans.
+Five December 10 paths changed while the collector continued writing.
+RUNNING remains RUNNING_PARTIAL; raw archival is not analytical eligibility.
+
+Python 3.14.4, SQLite 3.46.1, DuckDB 2.0.0 and jsonschema 4.26.0 were used.
+`py_compile` exited 0; focused tests passed 39/39, 10/10 and 7/7; the
+complete warning-visible suite passed 589/589 in 73.917 seconds, exit 0,
+without ResourceWarning. SQLite integrity and foreign-key checks passed.
+No `research.duckdb` or normalized facts were created.
+
+## Current archive delta and normalized-worker gate — 2026-12-11
+
+The nine approved runs were preserved. The supported dry-run reported 1,140
+stable and 2 unstable CSV files with zero errors. Two supported replays each
+added three immutable objects; no raw object was rewritten or deleted.
+Final verification measured 1,160 source objects, 10 snapshot objects, 1,138
+UNCHANGED relationships, zero archive integrity failures, zero missing objects
+and zero true orphans. SQLite integrity was `ok`, foreign-key check was empty,
+and free space was approximately 3.8 GiB.
+
+Current APPEND_ONLY candidates, all in run `20261210_195054_10760995`, are:
+M1 bars (`42f1dd8b...`), `clock_samples.csv` (`7548a954...`),
+`forming_bars.csv` (`f12be098...`) and `quote_snapshots.csv`
+(`6bbe4b21...`). Forming bars and quotes changed during a bounded five-second
+observation; their previous revisions remain immutable. RUNNING remains
+RUNNING_PARTIAL.
+
+The normalized worker reads only immutable archive objects and the SQLite
+catalogue. It dispatches all ten CSV families and JSON. Exact-prefix admission
+and suffix-only `(source_epoch_id, data_record_ordinal)` writes prevent
+cumulative CSV replay duplication; occurrence-quality rows retain malformed
+and degraded evidence. Focused tests passed 39/39, 10/10 and 26/26; the
+complete suite passed 589/589 without ResourceWarning; `py_compile` passed.
+
+No production `research.duckdb` exists. The docs specify the logical name but
+not a canonical filesystem path. The worker requires an existing schema-v2
+file and has no initialization or dry-run CLI, so real normalized ingestion
+was not attempted. Next: explicitly authorize the path, initialize schema v2,
+recheck disk, and run worker acceptance.
+
+### Canonical normalized-store preflight (2026-12-11)
+
+The only production target is `$HOME/jolla-market-research/research.duckdb`;
+it was absent and was not created. Read-only measurements were 1,160 CSV
+source objects, 10 JSON snapshots, 567,130,369 uncompressed CSV bytes,
+43,874,661 compressed CSV bytes, and 2,938,549 CSV logical records. SQLite
+integrity and foreign-key checks passed, as did streamed hash/size/EOF/CRC
+verification of every catalogue-referenced gzip object.
+
+The two previously unstable paths were
+`20261210_195054_10760995/forming_bars.csv` and
+`20261210_195054_10760995/quote_snapshots.csv`. Only immutable archive
+revisions were inspected. The capacity gate stopped before initialization:
+3.8 GiB remained on ext4, and the existing 22.8 MiB/464-row synthetic profile
+cannot defensibly project the real workload plus temporary/spill space and
+the required 1 GiB reserve. No real ingestion, acceptance, replay, database,
+raw archive, or catalogue mutation occurred.
+
+### Canonical normalized database initialized (2026-12-11)
+
+The canonical path is `/mnt/storage/AI/jolla-market-research/research.duckdb`.
+Its parent is on `/mnt/storage` (`/dev/nvme0n1p6`, `ntfs3`). The target was
+absent before the operation. A disposable pinned-DuckDB 2.0.0 storage test
+passed commit/reopen, update/delete, CHECKPOINT, second-writer rejection and
+cleanup in 1.222 seconds; free space remained above 42.5 GB throughout.
+
+The existing `initialize_normalized_store()` initializer created the
+798,720-byte file. Repository preflight verified schema version 2, fingerprint
+`094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`, all 29
+required tables and constraints, zero normalized rows, and close/reopen plus
+CHECKPOINT/post-checkpoint reopen. The complete `test_m11_prerequisites.py`
+module passed 16/16
+and `py_compile` passed for the schema and worker modules. Remaining free
+space is 42,508,812,288 bytes.
+
+This operation did not run normalized ingestion, archive ingestion, analysis,
+reporting, benchmarking, workers, schedulers or model training. Worker
+acceptance/replay and downstream analytical gates remain open.
+
+### M11.5 exact-object normalized-worker selection (2026-12-11)
+
+The normalized worker now requires one explicit execution mode:
+
+* `--selection-manifest PATH` selects exact immutable CSV source heads and/or
+  JSON snapshot objects.
+* `--full-catalogue` is the only complete-catalogue mode.
+* `--plan-only` is valid only with `--selection-manifest`; it resolves the same
+  catalogue identity, archive verification and source-admission decisions using
+  a read-only DuckDB connection and performs no DuckDB writes.
+
+The required manifest is JSON version `1`:
+
+```json
+{
+  "manifest_version": 1,
+  "scope": {"account_mode": "LIVE", "server": "HFMarketsKE-Live2", "symbol": "XAUUSD"},
+  "csv": [{
+    "object_id": "<64 lowercase hex>",
+    "source_namespace": "<allow-listed family>",
+    "run_id": "LIVE|HFMarketsKE-Live2|<source-run>",
+    "relative_path": "<catalogue-relative POSIX path>",
+    "sha256": "<64 lowercase hex>",
+    "original_size": 123,
+    "archive_path": "runs/...",
+    "observation_id": 1,
+    "observation_count": 1,
+    "relationship": "FIRST_SEEN"
+  }],
+  "json": [{
+    "object_id": "<64 lowercase hex>",
+    "snapshot_id": "<catalogued snapshot ID>",
+    "run_id": null,
+    "account_mode": "real",
+    "server": "HFMarketsKE-Live2",
+    "sha256": "<64 lowercase hex>",
+    "original_size": 123,
+    "archive_path": "snapshots/real/HFMarketsKE-Live2/...",
+    "schema_version": "xauusd.market-state.v1"
+  }]
+}
+```
+
+The selector rejects empty, malformed, duplicate, unknown, stale or
+metadata-substituted entries; non-STOPPED CSV runs; non-current heads;
+ineligible/degraded/quarantined sources; incomplete or unsafe APPEND_ONLY
+history; and any archive hash/size/EOF/CRC failure. Invalid or partially
+resolved manifests fail before execution and never fall back to a global
+sweep. Existing CSV cumulative-prefix/suffix-only admission, per-object CSV
+transactions, JSON parent/child transactions, replay NOOP behavior and
+quarantine rules are unchanged. The selector does not initialize or migrate
+DuckDB, repair the archive, write SQLite, reconcile quarantine, or bypass
+source-family admission.
+
+The versioned schema has 28 normalized data/state tables in `REQUIRED_TABLES`
+plus the physical `normalized_store_schema` marker table, for 29 physical
+tables. This marker is the additional table; the schema fingerprint remains
+`094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`.
+
+### M11.5 real selection audit and plan-only gate (2026-12-11)
+
+The canonical production database is
+`/mnt/storage/AI/jolla-market-research/research.duckdb`. The read-only
+catalogue remains `/home/jolla/jolla-market-research/archive/index.sqlite3`
+with archive root `/home/jolla/jolla-market-research/archive`.
+
+All four effective STOPPED runs were compared. The leading candidate
+`20261207_222820_108564573` is STOPPED with exact LIVE /
+HFMarketsKE-Live2 / XAUUSD identity, 125 current heads, all current
+catalogued objects `valid`, and no run-level quality findings. Its 125
+heads were independently checked against the immutable archive; four
+current heads passed the current source-path contract and full streamed
+hash/size/EOF/CRC plus CSV validation:
+
+* ticks: `0ac1fca0133b2bbaaad1e2cad0b3ddccd0def2341385e4d64c81151906911939`,
+  `ticks_XAUUSD_20261207_21.csv`;
+* poll metrics: `33dd0efbc6171b5e6afd1998cc3ddecae7bcf9396e08fc62b44811922adbbe4a`,
+  `tick_poll_metrics.csv`;
+* events: `2352dde1ceccb91289c93e087a48e59d45495d6993b81a672c390c6f8feae234`,
+  `events.csv`;
+* quote snapshots: `1ea51acaf7934b7982df1c914c9f632a501ba29c85b6be9b969c6024ea19df49`,
+  `quote_snapshots.csv`.
+
+The remaining six CSV families are present in the catalogue, but their
+catalogued relative paths are bare filenames. The current admission contract
+requires the full `JollaResearch/HFM/LIVE/HFMarketsKE-Live2/<run>/...` path
+for manifest, clock, completed-bar, forming-bar, sessions and symbol
+specification families. They were therefore rejected fail-closed; no path
+was rewritten and no admission rule was relaxed. The other STOPPED runs have
+the same path-contract limitation (and one has quality findings).
+
+All ten JSON snapshots independently passed object identity, catalogue
+identity, archive path, gzip integrity, decoded JSON/schema and lineage
+validation, but all ten have `data_quality_status=degraded`; none is eligible
+for normalized ingestion. JSON real-data ingestion is explicitly deferred.
+
+The candidate manifest is preserved outside the archive, catalogue and
+DuckDB at `/tmp/opencode/real_selection_manifest_20261211.json`, schema
+version 1, with four CSV entries and no JSON entries. Immediate
+revalidation preceded its creation. The actual worker command was:
+
+```text
+PYTHONPATH=research/tools/xauusd_market_data uv run --with duckdb==2.0.0 --with jsonschema python3 research/tools/xauusd_market_data/normalized_ingestion_worker.py --catalogue /home/jolla/jolla-market-research/archive/index.sqlite3 --archive-root /home/jolla/jolla-market-research/archive --database /mnt/storage/AI/jolla-market-research/research.duckdb --selection-manifest /tmp/opencode/real_selection_manifest_20261211.json --plan-only
+```
+
+Plan-only completed successfully: schema version 2, selected CSV count 4,
+selected JSON count 0, rejected selected objects 0, integrity/retryable/
+fatal failures 0, and exit status 0. The worker used a read-only DuckDB
+connection; syscall tracing showed the production database opened with
+`O_RDONLY` only. Before/after SHA-256, size and timestamps were unchanged
+for the production DuckDB, SQLite catalogue and all four selected archive
+objects. No ingestion, checkpoint, analysis, reporting or benchmark ran.
+
+### First real normalized-ingestion attempt (2026-12-11; blocked)
+
+The authorized first real write was attempted exactly once on the canonical
+database `/mnt/storage/AI/jolla-market-research/research.duckdb` for run
+`LIVE|HFMarketsKE-Live2|20261207_222820_108564573`, using the durable manifest
+`/mnt/storage/AI/jolla-market-research/selections/first-real-ingestion-20261211.json`
+(SHA-256
+`d9feb21cee4cfb863ea4199ce23cfc360240a6362bd5eff8d34d4a6450ee07de`).
+The four authorized source object IDs were:
+
+* ticks:
+  `0ac1fca0133b2bbaaad1e2cad0b3ddccd0def2341385e4d64c81151906911939`
+* tick_poll_metrics:
+  `33dd0efbc6171b5e6afd1998cc3ddecae7bcf9396e08fc62b44811922adbbe4a`
+* events:
+  `2352dde1ceccb91289c93e087a48e59d45495d6993b81a672c390c6f8feae234`
+* quote_snapshots:
+  `1ea51acaf7934b7982df1c914c9f632a501ba29c85b6be9b969c6024ea19df49`
+
+The worker returned exit code 1 before processing any selected candidate:
+`CATALOGUE_INTEGRITY` for the unselected path
+`bars_XAUUSD_PERIOD_H1_20261015.csv`, which does not resolve to exactly one
+allow-listed XAUUSD CSV family. Records inserted by family: none. Quality,
+checkpoint, admission, fact and lineage rows inserted: none. The canonical
+database remains schema version 2 with fingerprint
+`094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`; all
+normalized tables remain empty and the database matches the pre-write backup
+byte-for-byte. Replay was not run because the first execution failed.
+
+The pre-write backup is
+`/mnt/storage/AI/jolla-market-research/backups/research.pre-first-ingestion-20261211.duckdb`
+(SHA-256
+`dc9a080dfab1c5075fe496dbdfddd6e1a81389f32e5c4bb485b4b40c497a29e7`;
+798,720 bytes). Execution logs are under
+`/mnt/storage/AI/jolla-market-research/logs/` with base
+`first-real-ingestion-20261211-20261210T215411Z`. The database was 798,720 bytes after
+verification, with 42,507,997,184 bytes free and no WAL sidecar. The
+catalogue and raw archive were read-only inputs and remain unchanged; the
+four selected archive objects revalidated with matching decoded hashes and
+sizes. This is real-data execution evidence, not synthetic acceptance.
+
+### First real normalized-ingestion acceptance (2026-12-11; completed)
+
+The minimal worker fix isolates selection-manifest runs from unrelated
+catalogue inventory paths: the manifest's four resolved CSV objects are
+validated and processed directly, while the existing global inventory sweep
+is retained for explicit `--full-catalogue` runs. The regression test covers
+the unrelated `bars_XAUUSD_PERIOD_H1_20261015.csv` failure; malformed
+selection objects remain rejected. Focused selection, worker, admission,
+CSV-record and JSON-replay tests passed.
+
+The durable manifest selected exactly four real objects and zero JSON objects:
+ticks
+`0ac1fca0133b2bbaaad1e2cad0b3ddccd0def2341385e4d64c81151906911939`,
+tick_poll_metrics
+`33dd0efbc6171b5e6afd1998cc3ddecae7bcf9396e08fc62b44811922adbbe4a`,
+events
+`2352dde1ceccb91289c93e087a48e59d45495d6993b81a672c390c6f8feae234`, and
+quote_snapshots
+`1ea51acaf7934b7982df1c914c9f632a501ba29c85b6be9b969c6024ea19df49`.
+
+The real plan-only run exited 0 with 4 CSV candidates, 0 JSON candidates,
+zero rejected/integrity/retryable/fatal work, and no database hash change.
+The one authorized production run exited 0 and admitted four BASELINE
+objects. It inserted 4,626 `tick_facts`, 357 `tick_poll_metrics`, 10
+`collector_events` and 36 `quote_snapshots`. Quality occurrences were
+4,626 (ticks: 887 ACCEPTED, 3,739 DEGRADED), 357, 10 and 36 respectively;
+no object was deferred or rejected. Each checkpoint is ACTIVE with one
+FIRST_SEEN observation and provenance restricted to the four IDs. The
+database remained schema v2 with fingerprint
+`094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`.
+
+The exact selection replay exited 0 with four CSV NOOP results, zero JSON
+work, no duplicate facts/lineage/quality occurrences and no checkpoint
+advancement. The pre-write backup
+`/mnt/storage/AI/jolla-market-research/backups/research.pre-first-ingestion-20261211.duckdb`
+was not overwritten and matched the pre-write database hash
+`dc9a080dfab1c5075fe496dbdfddd6e1a81389f32e5c4bb485b4b40c497a29e7`.
+The final database size was 9,449,472 bytes with 42,499,330,048 bytes free.
+The SQLite catalogue and raw archive objects remained unchanged. This is
+real-data acceptance for four CSV families only; it is not JSON ingestion or
+ten-family coverage.

@@ -4247,3 +4247,129 @@ This is raw evidence archival only. It does not normalize facts, create or modif
 Plan challenge: do not assume matching sizes mean unchanged bytes; do not infer APPEND_ONLY without prefix verification; do not treat a stable RUNNING manifest as STOPPED; do not interpret timeframe event labels as market symbols; do not repair or omit malformed source records; do not select all runs merely because the account/server matches. Keep the 27 November changing source excluded.
 
 Disk state observed during the audit: 8.2 GB free on a 99 GB filesystem at 92% use. Recheck capacity immediately before any archive write; no arbitrary compression ratio or free-space estimate is accepted as a measurement.
+
+## 17.81 Nine-run XAUUSD raw archival milestone — completed (2026-12-10)
+
+This supersedes the original six-run batch for this milestone. The fixed IDs
+are `20261116_125446_93500228`, `20261116_125554_93567973`,
+`20261118_215514_99190`, `20261118_215906_331088`,
+`20261119_114955_50180016`, `20261119_184903_179736`,
+`20261127_203034_38833531`, `20261207_222820_108564573`,
+`20261210_195054_10760995`.
+
+The existing ingestor ran once with strict repeated `--run-id` selection.
+Preflight resolved 9 runs, 1,142 stable CSVs and 566,370,934 bytes; zero
+files were deferred and zero conflicts remained. Free space was
+4,033,011,712 bytes versus 1,103,241,846 required. The process returned 1
+because 64 quality findings were recorded, not because of archive-integrity
+failure. It published 883 NEW objects and skipped 259 existing paths.
+
+Post-audit verified 1,154 source objects and 10 snapshot objects, with zero
+missing/corrupt objects, integrity failures or true orphans. Relationships
+are 1,138 UNCHANGED and 4 verified APPEND_ONLY. Five December 10 paths
+changed while the collector continued writing, so no global source-tree
+snapshot is claimed. RUNNING remains RUNNING_PARTIAL; STOPPED was never
+manufactured. One malformed events record at logical ordinal 3 and five NUL
+records at logical ordinals 1190, 238, 39732, 177216 and 39732 remain
+preserved, separately from analytical eligibility.
+
+Validation used Python 3.14.4, SQLite 3.46.1, DuckDB 2.0.0 and jsonschema
+4.26.0. `py_compile` exited 0; focused tests passed 39/39, 10/10 and 7/7;
+the complete warning-visible suite passed 589/589 in 73.917 seconds, exit 0,
+with no ResourceWarning. SQLite integrity was `ok` and foreign-key check was
+ empty. No `research.duckdb`, normalized facts, report or SLO was created.
+
+## 17.82 Archive delta and normalized-ingestion gate — 2026-12-11
+
+The nine-run allowlist was preserved. The supported dry-run selected all nine
+runs and reported 1,140 stable CSV files, 2 unstable files and zero errors.
+Two supported replays each added three immutable objects; both returned exit
+code 1 for preserved quality findings, not archive-integrity failure. No raw
+object was rewritten or deleted.
+
+Final verification measured 1,160 source objects and 10 snapshot objects,
+1,138 UNCHANGED relationships, zero archive integrity failures, zero missing
+objects and zero true orphans. SQLite integrity was `ok`; foreign-key check
+was empty; free space was approximately 3.8 GiB.
+
+The current APPEND_ONLY candidates are all in run
+`20261210_195054_10760995`: M1 bars
+(`42f1dd8bb40c1bc69324323fbc3e3d774d238a6e94f3907732089e2b585f9848`),
+`clock_samples.csv`
+(`7548a954c506d21a7fd1eabe4a2274cb8d57c53101c92e4fe8b3a68a4fc97b97`),
+`forming_bars.csv`
+(`f12be0982af36ba35f10886a4d12f27d5fb0d1b8dc6844b8b1c863876119d26d`) and
+`quote_snapshots.csv`
+(`6bbe4b2170c66d4dee07999ea281a5c681b6d211f5f74677bb20b772609c3b5b`).
+Forming bars and quotes changed during a bounded five-second check; previous
+immutable revisions remain preserved. RUNNING remains RUNNING_PARTIAL.
+
+The worker covers all ten CSV families plus JSON. Exact accepted byte-prefix
+validation and suffix-only `(source_epoch_id, data_record_ordinal)` writes
+prevent cumulative replay duplication in the tested contract; quality
+occurrences retain degraded and malformed evidence. Focused tests passed
+39/39, 10/10 and 26/26; `py_compile` passed; the complete suite passed
+589/589 without ResourceWarning.
+
+No production DuckDB file exists. The docs name `research.duckdb` but do not
+specify a canonical filesystem path. The worker refuses missing databases and
+has no initialization or dry-run CLI. Real normalized ingestion was therefore
+not executed or accepted. The next gate is explicit path/database
+authorization, schema-v2 initialization, disk recheck and worker acceptance.
+
+### 17.81 Canonical normalized-store preflight — 2026-12-11
+
+Canonical target: `$HOME/jolla-market-research/research.duckdb`; it was
+absent and was not created. Read-only preflight measured 1,160 CSV source
+objects, 10 JSON snapshot objects, 567,130,369 uncompressed CSV bytes,
+43,874,661 compressed CSV bytes, and 2,938,549 CSV logical records. SQLite
+integrity and foreign-key checks passed, and all catalogue-referenced gzip
+objects passed streamed hash, size and EOF/CRC verification.
+
+The two previously unstable paths were
+`.../20261210_195054_10760995/forming_bars.csv` and
+`.../20261210_195054_10760995/quote_snapshots.csv`. Only immutable archived
+revisions were inspected; RUNNING/STOPPED lifecycle values were unchanged.
+
+The capacity gate failed closed before database creation. The ext4 root
+filesystem had 3.8 GiB available. The synthetic profile measured 22.8 MiB for
+464 rows, but that fixed-overhead fixture cannot defensibly project the real
+2,938,549-row quality/lineage workload plus temporary/spill space. The
+required 1 GiB completion reserve therefore cannot be demonstrated; the exact
+shortfall is intentionally undetermined rather than guessed. Schema v2,
+real ingestion, normalized acceptance, and idempotent replay did not execute.
+Next: measured scale/storage profiling or additional capacity, then canonical
+initialization and worker acceptance.
+
+## 17.83 Canonical schema initialization — 2026-12-11
+
+The authorized canonical target is
+`/mnt/storage/AI/jolla-market-research/research.duckdb`. The target and
+checked sidecars were absent before initialization. Its parent storage
+resolves to `/mnt/storage`, backed by `/dev/nvme0n1p6` with filesystem type
+`ntfs3`.
+
+The pinned research interpreter reported DuckDB 2.0.0. The disposable
+DuckDB filesystem test passed all required checks: transactional
+create/insert/commit, separate-process exact-value reopen, update/delete
+durability, CHECKPOINT durability, second-writer rejection while the first
+writer held a transaction, post-lock reopen, and removal after all
+connections closed. It completed in 1.222 seconds. Free space was
+42,509,611,008 bytes before and after disposable cleanup.
+
+Using `initialize_normalized_store()` (not hand-written DDL), the canonical
+database was initialized and verified. It is 798,720 bytes. Repository
+preflight reports schema version 2, fingerprint
+`094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`, all 29
+required tables and their exact schema-v2 constraints, zero rows in every
+normalized fact/lineage table, successful close/reopen, CHECKPOINT and
+post-checkpoint reopen. Free space after initialization is
+42,508,812,288 bytes.
+
+Verification tests passed: the complete `test_m11_prerequisites.py` module
+passed 16/16, and
+`py_compile` passed for `normalized_store_schema.py` and
+`normalized_ingestion_worker.py`. Normalized ingestion, archive ingestion,
+analysis, reporting, benchmarking, workers, schedulers and model training
+were not run. Remaining gates include the separately authorized real worker
+acceptance/replay run and downstream analytical/reporting acceptance.

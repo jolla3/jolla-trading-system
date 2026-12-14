@@ -23,6 +23,7 @@ import duckdb
 import catalogue_snapshot as csv_catalogue
 import json_snapshot_storage as json_storage
 import publish_snapshots as publisher
+import selection_manifest as selection
 from clock_samples_storage import (
     ClockManifestEpochChangedError,
     ClockManifestScopeError,
@@ -65,6 +66,9 @@ class WorkerConfig:
     catalogue_path: Path
     archive_root: Path
     database_path: Path
+    selection_manifest_path: Path | None = None
+    plan_only: bool = False
+    full_catalogue: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,6 +111,8 @@ def _base_summary() -> dict[str, Any]:
         "failure_samples": [],
         "elapsed_ms": 0,
         "not_global_snapshot": True,
+        "plan_only": False,
+        "selection_manifest": None,
         "exit_status": EXIT_FATAL,
     }
 
@@ -239,6 +245,7 @@ def _run_csv_stream(
     archive_root: Path,
     summary: dict[str, Any],
     hooks: Any = None,
+    selected: selection.ResolvedSelection | None = None,
 ) -> bool:
     """Run the bounded CSV keyset sweep; return False only for a fatal stop."""
     cursor = None
@@ -246,12 +253,29 @@ def _run_csv_stream(
     current_run_id: str | None = None
     current_manifest_gate = False
 
+    # Selection resolution has already established the exact catalogue
+    # identities and archive descriptors for every selected object.  Do not
+    # page the global inventory here: inventory-page validation is deliberately
+    # strict and an unrelated catalogue path must not participate in a bounded
+    # run.  Full-catalogue mode retains the global keyset sweep below.
+    bounded_page = (
+        csv_catalogue.SourcePathInventoryPage(
+            tuple(item.key for item in selected.csv), None, False
+        )
+        if selected is not None
+        else None
+    )
+
     while True:
         try:
-            page = csv_catalogue.read_source_path_inventory_page(
-                catalogue_path,
-                after=cursor,
-            )
+            if bounded_page is not None:
+                page = bounded_page
+                bounded_page = None
+            else:
+                page = csv_catalogue.read_source_path_inventory_page(
+                    catalogue_path,
+                    after=cursor,
+                )
         except csv_catalogue.CatalogueUnavailableError as exc:
             summary["csv"]["stopped_reason"] = "CATALOGUE_UNAVAILABLE"
             _record_retryable(summary, stream="csv", detail=str(exc))
@@ -271,6 +295,8 @@ def _run_csv_stream(
 
         summary["csv"]["pages"] += 1
         for key in page.keys:
+            if selected is not None and key not in selected.csv_keys:
+                continue
             summary["csv"]["candidates"] += 1
             candidate = _candidate_name(key)
 
@@ -401,6 +427,23 @@ def _run_csv_stream(
                 )
                 summary["csv"]["stopped_reason"] = "SNAPSHOT_BUILD_FAILURE"
                 return False
+
+            if selected is not None:
+                chosen = next(item for item in selected.csv if item.key == key)
+                if (
+                    bundle.snapshot.head.source_object_id != chosen.object_id
+                    or bundle.snapshot.head.sha256 != chosen.sha256
+                    or bundle.snapshot.head.original_size != chosen.original_size
+                    or bundle.verified_tick_source.archive_relative_path != chosen.archive_path
+                ):
+                    summary["csv"]["stopped_reason"] = "SELECTION_STALE"
+                    _record_integrity(
+                        summary,
+                        stream="csv",
+                        detail="selected object is no longer the current catalogue head",
+                        candidate=candidate,
+                    )
+                    return False
 
             def fact_writer(connection, context):
                 written = write_source_family_facts(connection, context)
@@ -559,6 +602,7 @@ def _run_json_stream(
     archive_root: Path,
     summary: dict[str, Any],
     hooks: Any = None,
+    selected: selection.ResolvedSelection | None = None,
 ) -> bool:
     """Run the bounded JSON sweep; return False only for a fatal stop."""
     cursor: tuple[str, str] | None = None
@@ -585,7 +629,20 @@ def _run_json_stream(
 
         summary["json"]["pages"] += 1
         for row in page.rows:
+            if selected is not None and row.snapshot_object_id not in selected.json_ids:
+                continue
             summary["json"]["candidates"] += 1
+            if selected is not None:
+                chosen = next(item for item in selected.json if item.row.snapshot_object_id == row.snapshot_object_id)
+                if row != chosen.row:
+                    summary["json"]["stopped_reason"] = "SELECTION_STALE"
+                    _record_integrity(
+                        summary,
+                        stream="json",
+                        detail="selected snapshot catalogue identity changed",
+                        candidate=row.snapshot_object_id,
+                    )
+                    return False
             candidate = row.snapshot_id
             try:
                 if schema_validator is None:
@@ -770,33 +827,71 @@ def run_worker(config: WorkerConfig, *, hooks: Any = None) -> WorkerResult:
     transaction boundaries. No environment-variable or CLI failpoint exists.
     """
     summary = _base_summary()
+    summary["plan_only"] = bool(config.plan_only)
     started = time.monotonic()
 
     try:
         catalogue_path, archive_root, database_path = _validate_input_paths(config)
-        with locked_duckdb_connection(database_path) as db:
-            schema_info = preflight_normalized_store(db)
-            summary["schema_version"] = schema_info.schema_version
-
-            if not _run_csv_stream(
-                db,
-                catalogue_path=catalogue_path,
-                archive_root=archive_root,
-                summary=summary,
-                hooks=hooks,
-            ):
-                result = WorkerResult(summary=summary, exit_code=EXIT_FATAL)
-                summary["elapsed_ms"] = round((time.monotonic() - started) * 1000)
-                summary["exit_status"] = result.exit_code
-                return result
-
-            _run_json_stream(
-                db,
-                catalogue_path=catalogue_path,
-                archive_root=archive_root,
-                summary=summary,
-                hooks=hooks,
+        if config.selection_manifest_path is None and not config.full_catalogue:
+            raise ValueError(
+                "one explicit selection manifest is required; use --full-catalogue for a complete sweep"
             )
+        if config.selection_manifest_path is not None and config.full_catalogue:
+            raise ValueError("--selection-manifest and --full-catalogue are mutually exclusive")
+
+        selected = None
+        if config.selection_manifest_path is not None:
+            selected = selection.resolve_selection(
+                config.selection_manifest_path,
+                catalogue_path=catalogue_path,
+                archive_root=archive_root,
+            )
+            summary["selection_manifest"] = str(Path(config.selection_manifest_path).expanduser().resolve())
+
+        if config.plan_only:
+            db = duckdb.connect(str(database_path), read_only=True)
+            try:
+                schema_info = preflight_normalized_store(db)
+                summary["schema_version"] = schema_info.schema_version
+                if selected is None:
+                    raise ValueError("--plan-only requires --selection-manifest")
+                selection.validate_csv_admission_without_writes(
+                    selected, db, catalogue_path, archive_root
+                )
+                summary["csv"]["candidates"] = len(selected.csv)
+                summary["csv"]["pages"] = 1
+                summary["csv"]["complete"] = True
+                summary["json"]["candidates"] = len(selected.json)
+                summary["json"]["pages"] = 1
+                summary["json"]["complete"] = True
+            finally:
+                db.close()
+        else:
+            with locked_duckdb_connection(database_path) as db:
+                schema_info = preflight_normalized_store(db)
+                summary["schema_version"] = schema_info.schema_version
+
+                if not _run_csv_stream(
+                    db,
+                    catalogue_path=catalogue_path,
+                    archive_root=archive_root,
+                    summary=summary,
+                    hooks=hooks,
+                    selected=selected,
+                ):
+                    result = WorkerResult(summary=summary, exit_code=EXIT_FATAL)
+                    summary["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+                    summary["exit_status"] = result.exit_code
+                    return result
+
+                _run_json_stream(
+                    db,
+                    catalogue_path=catalogue_path,
+                    archive_root=archive_root,
+                    summary=summary,
+                    hooks=hooks,
+                    selected=selected,
+                )
     except (ValueError, NormalizedStoreSchemaError, OSError, duckdb.Error) as exc:
         _record_fatal(
             summary,
@@ -826,6 +921,18 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--catalogue", required=True, type=Path)
     parser.add_argument("--archive-root", required=True, type=Path)
     parser.add_argument("--database", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--selection-manifest", type=Path)
+    mode.add_argument(
+        "--full-catalogue",
+        action="store_true",
+        help="explicitly authorize the complete catalogue sweep",
+    )
+    parser.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="resolve and admit the selection read-only; requires --selection-manifest",
+    )
     return parser
 
 
@@ -852,6 +959,9 @@ def main(argv: list[str] | None = None) -> int:
             catalogue_path=args.catalogue,
             archive_root=args.archive_root,
             database_path=args.database,
+            selection_manifest_path=args.selection_manifest,
+            plan_only=args.plan_only,
+            full_catalogue=args.full_catalogue,
         )
     )
     print(json.dumps(result.summary, sort_keys=True, separators=(",", ":")))

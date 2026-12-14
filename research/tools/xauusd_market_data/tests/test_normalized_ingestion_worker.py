@@ -82,6 +82,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
             catalogue_path=root / "index.sqlite3",
             archive_root=root / "archive",
             database_path=root / "research.duckdb",
+            full_catalogue=True,
         )
 
     @staticmethod
@@ -536,7 +537,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
                         pause()
 
             result = run_worker(
-                WorkerConfig(catalogue, archive_root, database),
+                WorkerConfig(catalogue, archive_root, database, full_catalogue=True),
                 hooks=Hooks(),
             )
             print(result.exit_code)
@@ -721,6 +722,7 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
             "--catalogue", str(self.catalogue_path),
             "--archive-root", str(self.archive_root),
             "--database", str(self.database_path),
+            "--full-catalogue",
         )
         self.assertEqual(complete.returncode, worker.EXIT_COMPLETE, complete.stderr)
         output = json.loads(complete.stdout)

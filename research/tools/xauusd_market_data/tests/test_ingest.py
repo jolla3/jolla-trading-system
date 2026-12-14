@@ -135,6 +135,7 @@ class IngestTests(unittest.TestCase):
                 ["server", "HFMarketsKE-Live2"],
                 ["broker_company", "HFM Investments Ltd"],
                 ["account_currency", "KES"],
+                ["collector_name", "JollaGoldReadOnlyCollector"],
                 ["collector_version", "1.04"],
                 ["run_status", "STOPPED"],
             ],
@@ -254,6 +255,7 @@ class IngestTests(unittest.TestCase):
             ["server", "HFMarketsKE-Live2"],
             ["broker_company", "HFM Investments Ltd"],
             ["account_currency", "KES"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
             ["collector_version", "1.05"],
             ["run_status", "RUNNING"],
         ])
@@ -339,6 +341,7 @@ class IngestTests(unittest.TestCase):
             ["server", "HFMarketsKE-Live2"],
             ["broker_company", "HFM Investments Ltd"],
             ["account_currency", "KES"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
             ["collector_version", "1.05"],
             ["run_status", "STOPPED"],
         ]
@@ -367,11 +370,11 @@ class IngestTests(unittest.TestCase):
                 (run_id, source_path, account_mode, server, broker_company,
                  account_currency, collector_version, run_status,
                  first_seen_utc, last_ingested_utc)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id, str(run_dir), "LIVE", "HFMarketsKE-Live2",
-                    "HFM Investments Ltd", "KES", "1.05", "STOPPED", "t", "t",
+                     "HFM Investments Ltd", "KES", "1.05", "STOPPED", "t", "t",
                 ),
             )
             db.execute(
@@ -469,7 +472,8 @@ class IngestTests(unittest.TestCase):
         run_dir = source_root / "DEMO" / "HFMarketsKE-Demo2" / "run-gap"
         self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
             ["run_id", "run-gap"], ["account_mode", "DEMO"],
-            ["server", "HFMarketsKE-Demo2"], ["collector_version", "1.05"],
+            ["server", "HFMarketsKE-Demo2"],
+            ["collector_name", "JollaGoldReadOnlyCollector"], ["collector_version", "1.05"],
         ])
         headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
                    "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"]
@@ -543,7 +547,8 @@ class IngestTests(unittest.TestCase):
         run_dir = source_root / "DEMO" / "HFMarketsKE-Demo2" / "run-pending"
         self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
             ["run_id", "run-pending"], ["account_mode", "DEMO"],
-            ["server", "HFMarketsKE-Demo2"], ["collector_version", "1.05"],
+            ["server", "HFMarketsKE-Demo2"],
+            ["collector_name", "JollaGoldReadOnlyCollector"], ["collector_version", "1.05"],
         ])
         headers = ["symbol", "run_id", "batch_sequence", "tick_sequence",
                    "tick_time_server", "tick_time_msc_server", "flags", "bid", "ask"]
@@ -582,7 +587,8 @@ class IngestTests(unittest.TestCase):
         run_dir = source_root / "DEMO" / "HFMarketsKE-Demo2" / "run-api-error"
         self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
             ["run_id", "run-api-error"], ["account_mode", "DEMO"],
-            ["server", "HFMarketsKE-Demo2"], ["collector_version", "1.05"],
+            ["server", "HFMarketsKE-Demo2"],
+            ["collector_name", "JollaGoldReadOnlyCollector"], ["collector_version", "1.05"],
         ])
         metric_headers = [
             "run_id", "poll_sequence", "symbol", "batch_sequence",
@@ -635,16 +641,18 @@ class IngestTests(unittest.TestCase):
 
     def test_filter_run_directories_excludes_demo_before_manifest_parsing(self) -> None:
         source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
-        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "live-run"
+        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "20261116_125446_93500228"
         demo_run = source_root / "DEMO" / "HFMarketsKE-Demo2" / "demo-run"
         live_run.mkdir(parents=True)
         demo_run.mkdir(parents=True)
         (live_run / "manifest.csv").write_text(
             "\n".join([
                 "field,value",
-                "run_id,live-run",
+                "run_id,20261116_125446_93500228",
                 "account_mode,LIVE",
                 "server,HFMarketsKE-Live2",
+                "broker_company,HFM",
+                "configured_symbols,XAUUSD",
             ]) + "\n",
             encoding="utf-8",
         )
@@ -658,12 +666,16 @@ class IngestTests(unittest.TestCase):
 
     def test_scoped_dry_run_ignores_malformed_demo_and_does_not_create_archive(self) -> None:
         source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
-        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "live-run"
+        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "20261116_125446_93500228"
         demo_run = source_root / "DEMO" / "HFMarketsKE-Demo2" / "demo-run"
         self.write_csv(live_run / "manifest.csv", ["field", "value"], [
-            ["run_id", "live-run"],
+            ["run_id", "20261116_125446_93500228"],
             ["account_mode", "LIVE"],
             ["server", "HFMarketsKE-Live2"],
+            ["broker_company", "HFM"],
+            ["configured_symbols", "XAUUSD"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
+            ["collector_version", "1.05"],
             ["run_status", "STOPPED"],
         ])
         demo_run.mkdir(parents=True)
@@ -682,17 +694,15 @@ class IngestTests(unittest.TestCase):
             ):
                 with contextlib.redirect_stdout(output):
                     result = ingest.main()
-            result = ingest.main()
-
         self.assertEqual(result, 0)
-        self.assertIn("LIVE|HFMarketsKE-Live2|live-run", output.getvalue())
+        self.assertIn("LIVE|HFMarketsKE-Live2|20261116_125446_93500228", output.getvalue())
         self.assertNotIn("DEMO|", output.getvalue())
         self.assertIn("DRY_RUN_SUMMARY selected_runs=1 stable_csv_files=1", output.getvalue())
         self.assertFalse(archive_root.exists())
 
     def test_selected_dry_run_manifest_error_returns_nonzero(self) -> None:
         source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
-        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "broken-live-run"
+        live_run = source_root / "LIVE" / "HFMarketsKE-Live2" / "20261116_125554_93567973"
         live_run.mkdir(parents=True)
         (live_run / "manifest.csv").write_bytes(bytes([0xFF, 0xFE]))
         archive_root = self.root / "archive"
@@ -707,8 +717,6 @@ class IngestTests(unittest.TestCase):
         with mock.patch.object(sys, "argv", argv):
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
                 result = ingest.main()
-            result = ingest.main()
-
         self.assertEqual(result, 1)
         self.assertIn("errors=1", output.getvalue())
         self.assertIn("ERROR run=", errors.getvalue())
@@ -716,9 +724,9 @@ class IngestTests(unittest.TestCase):
 
     def test_scoped_archive_preflight_rejects_manifest_path_mismatch_without_creating_db(self) -> None:
         source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
-        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "mismatch-run"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "20261118_215514_99190"
         self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
-            ["run_id", "mismatch-run"],
+            ["run_id", "20261118_215514_99190"],
             ["account_mode", "DEMO"],
             ["server", "HFMarketsKE-Demo2"],
         ])
@@ -754,7 +762,7 @@ class IngestTests(unittest.TestCase):
             result = ingest.main()
 
         self.assertEqual(result, 2)
-        self.assertIn("no collector runs found for selected scope", errors.getvalue())
+        self.assertIn("no approved HFM LIVE/HFMarketsKE-Live2 source runs", errors.getvalue())
         self.assertFalse(archive_root.exists())
 
     def test_account_mode_and_server_must_be_paired(self) -> None:
@@ -778,6 +786,7 @@ class IngestTests(unittest.TestCase):
             ["run_id", "run-overwide-events"],
             ["account_mode", "LIVE"],
             ["server", "HFMarketsKE-Live2"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
             ["collector_version", "1.05"],
             ["run_status", "STOPPED"],
         ])
@@ -858,11 +867,15 @@ class IngestTests(unittest.TestCase):
 
     def test_main_adopts_matching_preexisting_gzip_before_orphan_recovery(self) -> None:
         source_root = self.root / "Common" / "Files" / "JollaResearch" / "HFM"
-        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / "retry-run"
+        run_id = "20261116_125446_93500228"
+        run_dir = source_root / "LIVE" / "HFMarketsKE-Live2" / run_id
         self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
-            ["run_id", "retry-run"],
+            ["run_id", run_id],
             ["account_mode", "LIVE"],
             ["server", "HFMarketsKE-Live2"],
+            ["broker_company", "HFM"],
+            ["configured_symbols", "XAUUSD"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
             ["collector_version", "1.05"],
             ["run_status", "STOPPED"],
         ])
@@ -879,13 +892,27 @@ class IngestTests(unittest.TestCase):
 
         archive_root = self.root / "archive"
         relative = ingest.relative_archive_path(
-            "LIVE", "HFMarketsKE-Live2", "retry-run", Path("events.csv"), digest
+            "LIVE", "HFMarketsKE-Live2", run_id, Path("events.csv"), digest
         )
         existing_object = archive_root / relative
         ingest.gzip_copy_immutable(
             events_path, existing_object, archive_root=archive_root,
             expected_sha256=digest,
         )
+        for other_run_id in sorted(ingest.APPROVED_RUN_IDS - {run_id}):
+            self.write_csv(
+                source_root / "LIVE" / "HFMarketsKE-Live2" / other_run_id / "manifest.csv",
+                ["field", "value"],
+                [
+                    ["run_id", other_run_id],
+                    ["account_mode", "LIVE"],
+                    ["server", "HFMarketsKE-Live2"],
+                    ["broker_company", "HFM"],
+                    ["configured_symbols", "XAUUSD"],
+                    ["collector_name", "JollaGoldReadOnlyCollector"],
+                    ["collector_version", "1.05"],
+                ],
+            )
 
         argv = [
             "ingest.py", "--source", str(source_root), "--archive", str(archive_root),
@@ -897,12 +924,12 @@ class IngestTests(unittest.TestCase):
             result = ingest.main()
 
         self.assertEqual(result, 0, output.getvalue())
-        self.assertIn("RUN retry-run: archived=2", output.getvalue())
+        self.assertIn(f"RUN {run_id}: archived=2", output.getvalue())
 
         db = sqlite3.connect(f"file:{archive_root / 'index.sqlite3'}?mode=ro", uri=True)
         try:
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM source_objects").fetchone()[0], 2
+                db.execute("SELECT COUNT(*) FROM source_objects").fetchone()[0], 10
             )
             self.assertEqual(
                 db.execute(
@@ -924,6 +951,283 @@ class IngestTests(unittest.TestCase):
         path.write_text("", encoding="utf-8")
         result = ingest.inspect_csv(path)
         self.assertIn("missing_header", result.issues)
+
+    def test_manifest_duplicate_singleton_and_nul_bytes_are_validation_issues(self) -> None:
+        path = self.root / "manifest.csv"
+        path.write_bytes(
+            b"field,value\n"
+            b"run_id,approved\n"
+            b"run_id,overwritten\n"
+            b"account_mode,LIVE\n"
+            b"configured_symbols,XAU" + bytes([0]) + b"USD\n"
+        )
+        result = ingest.inspect_csv(path)
+        self.assertIn("duplicate_manifest_field:run_id", result.issues)
+        self.assertIn("nul_byte_in_value:5:value", result.issues)
+        self.assertEqual(result.manifest["run_id"], "approved")
+        self.assertEqual(
+            [(item.line_number, item.value) for item in result.manifest_occurrences["run_id"]],
+            [(2, "approved"), (3, "overwritten")],
+        )
+
+    def test_manifest_singleton_repeated_three_times_reports_one_issue(self) -> None:
+        path = self.root / "manifest.csv"
+        original = (
+            b"field,value\n"
+            b"run_id,first\n"
+            b"run_id,second\n"
+            b"run_id,third\n"
+        )
+        path.write_bytes(original)
+
+        result = ingest.inspect_csv(path)
+
+        self.assertEqual(result.issues.count("duplicate_manifest_field:run_id"), 1)
+        self.assertEqual(
+            [(item.value, item.line_number)
+             for item in result.manifest_occurrences["run_id"]],
+            [("first", 2), ("second", 3), ("third", 4)],
+        )
+        self.assertEqual(result.manifest["run_id"], "first")
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_manifest_run_status_is_ordered_append_only_history(self) -> None:
+        path = self.root / "manifest.csv"
+        original = (
+            b"field,value\r\n"
+            b"run_id,r1\r\n"
+            b"account_mode,LIVE\r\n"
+            b"server,HFMarketsKE-Live2\r\n"
+            b"configured_symbols,XAUUSD\r\n"
+            b"run_status,STARTING\r\n"
+            b"run_status,RUNNING\r\n"
+            b"run_status,STOPPED\r\n"
+        )
+        path.write_bytes(original)
+
+        result = ingest.inspect_csv(path)
+
+        self.assertEqual(result.issues, ())
+        self.assertEqual(result.manifest["run_status"], "STOPPED")
+        self.assertEqual(
+            [(item.line_number, item.value)
+             for item in result.manifest_occurrences["run_status"]],
+            [(6, "STARTING"), (7, "RUNNING"), (8, "STOPPED")],
+        )
+        run_dir = self.root / "r1"
+        run_dir.mkdir()
+        (run_dir / "manifest.csv").write_bytes(original)
+        self.assertEqual(ingest.parse_run_metadata(run_dir)[1]["run_status"], "STOPPED")
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_manifest_duplicate_identity_and_admission_fields_are_rejected_once(self) -> None:
+        fields = ["run_id", "account_mode", "server", "configured_symbols", "account"]
+        rows = ["field,value"]
+        for field in fields:
+            rows.extend([f"{field},first", f"{field},second"])
+        path = self.root / "manifest.csv"
+        original = ("\n".join(rows) + "\n").encode("utf-8")
+        path.write_bytes(original)
+
+        result = ingest.inspect_csv(path)
+
+        for field in fields:
+            self.assertEqual(
+                result.issues.count(f"duplicate_manifest_field:{field}"), 1
+            )
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_manifest_unknown_duplicate_is_rejected_once(self) -> None:
+        path = self.root / "manifest.csv"
+        original = (
+            b"field,value\n"
+            b"future_field,one\n"
+            b"future_field,two\n"
+        )
+        path.write_bytes(original)
+
+        result = ingest.inspect_csv(path)
+
+        self.assertEqual(
+            result.issues.count("duplicate_manifest_field:future_field"), 1
+        )
+        self.assertEqual(
+            [(item.value, item.line_number)
+             for item in result.manifest_occurrences["future_field"]],
+            [("one", 2), ("two", 3)],
+        )
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_nul_in_surplus_csv_value_is_reported_and_bytes_are_unchanged(self) -> None:
+        path = self.root / "events.csv"
+        original = (
+            b"symbol,code\n"
+            b"XAUUSD,ok,extra-" + bytes([0]) + b"-value\n"
+        )
+        path.write_bytes(original)
+
+        result = ingest.inspect_csv(path)
+
+        self.assertIn("surplus_csv_fields:2:1", result.issues)
+        self.assertIn("nul_byte_in_surplus_value:2:0", result.issues)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_approved_run_requires_exact_hfm_hierarchy_and_manifest_account(self) -> None:
+        run_id = "20261116_125446_93500228"
+        source = self.root / "HFM"
+        correct = source / "LIVE" / ingest.EXPECTED_SERVER / run_id
+        correct_metadata = {
+            "run_id": run_id,
+            "account_mode": "LIVE",
+            "server": ingest.EXPECTED_SERVER,
+            "configured_symbols": "XAUUSD",
+            "collector_name": ingest.EXPECTED_COLLECTOR_NAME,
+            "collector_version": "1.05",
+        }
+        ingest.validate_approved_run(correct, correct_metadata, source)
+
+        wrong_account_dir = (
+            self.root / "OTHER" / "LIVE" / ingest.EXPECTED_SERVER / run_id
+        )
+        with self.assertRaisesRegex(ValueError, "exact source hierarchy"):
+            ingest.validate_approved_run(wrong_account_dir, correct_metadata, self.root / "OTHER")
+
+        incorrect_manifest_account = dict(correct_metadata, account="HFM-LIVE")
+        with self.assertRaisesRegex(ValueError, "manifest account mismatch"):
+            ingest.validate_approved_run(correct, incorrect_manifest_account, source)
+
+    def test_symbol_scope_allows_only_event_timeframe_labels(self) -> None:
+        path = self.root / "events.csv"
+        self.write_csv(
+            path,
+            ["symbol", "code"],
+            [["XAUUSD", "ok"], ["XAUUSD_PERIOD_M15", "collector"], ["EURUSD", "bad"]],
+        )
+        result = ingest.inspect_csv(path)
+        self.assertIn("unexpected_symbol:4:EURUSD", result.issues)
+        self.assertEqual(result.symbols, ("XAUUSD",))
+
+        ordinary = self.root / "symbols.csv"
+        self.write_csv(ordinary, ["symbol"], [["XAUUSD"], ["XAUUSD_PERIOD_M15"]])
+        self.assertIn("unexpected_symbol:3:XAUUSD_PERIOD_M15", ingest.inspect_csv(ordinary).issues)
+
+    def test_approved_run_filter_ignores_unrelated_directories_without_parsing(self) -> None:
+        source = self.root / "HFM"
+        approved = source / "LIVE" / ingest.EXPECTED_SERVER / "20261116_125446_93500228"
+        unrelated = source / "DEMO" / "not-a-server" / "20261127_203034_38833531"
+        approved.mkdir(parents=True)
+        unrelated.mkdir(parents=True)
+        (approved / "manifest.csv").write_text("not csv", encoding="utf-8")
+        (unrelated / "manifest.csv").write_bytes(bytes([0xFF, 0xFE]))
+        selected = ingest.filter_approved_run_directories(
+            source, ingest.find_run_directories(source), None
+        )
+        self.assertEqual(selected, [approved])
+
+    def test_cli_run_id_selection_missing_and_duplicate_requests(self) -> None:
+        source = self.root / "HFM"
+        selected_id = "20261116_125446_93500228"
+        unrelated_id = "20261116_125554_93567973"
+        selected = source / "LIVE" / ingest.EXPECTED_SERVER / selected_id
+        unrelated = source / "LIVE" / ingest.EXPECTED_SERVER / unrelated_id
+        malformed = source / "DEMO" / "not-a-server" / "not-approved"
+        self.write_csv(selected / "manifest.csv", ["field", "value"], [
+            ["run_id", selected_id], ["account_mode", "LIVE"],
+            ["server", ingest.EXPECTED_SERVER], ["configured_symbols", "XAUUSD"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
+            ["collector_version", "1.05"],
+        ])
+        self.write_csv(unrelated / "manifest.csv", ["field", "value"], [
+            ["run_id", unrelated_id], ["account_mode", "LIVE"],
+            ["server", ingest.EXPECTED_SERVER], ["configured_symbols", "XAUUSD"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
+            ["collector_version", "1.05"],
+        ])
+        malformed.mkdir(parents=True)
+        (malformed / "manifest.csv").write_bytes(bytes([0xFF, 0xFE]))
+        archive = self.root / "archive"
+
+        def run(*run_ids: str) -> tuple[int, str, str]:
+            argv = [
+                "ingest.py", "--source", str(source), "--archive", str(archive),
+                "--account-mode", "LIVE", "--server", ingest.EXPECTED_SERVER,
+                "--dry-run", "--settle-seconds", "0",
+            ]
+            for run_id in run_ids:
+                argv.extend(["--run-id", run_id])
+            output, errors = io.StringIO(), io.StringIO()
+            with mock.patch.object(sys, "argv", argv):
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    result = ingest.main()
+            return result, output.getvalue(), errors.getvalue()
+
+        with mock.patch.object(ingest, "stable_stat", side_effect=lambda path, _: path.stat()):
+            result, output, errors = run(selected_id)
+        self.assertEqual(result, 0, errors)
+        self.assertIn(f"selected_runs=1", output)
+        self.assertIn(f"|{selected_id} ", output)
+        self.assertNotIn(unrelated_id, output)
+        self.assertNotIn("not-approved", output)
+
+        result, _output, errors = run("20261118_215514_99190")
+        self.assertEqual(result, 2)
+        self.assertIn("requested approved run directory not found", errors)
+
+        with self.assertRaises(SystemExit) as raised:
+            run(selected_id, selected_id)
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_duplicate_manifest_singleton_blocks_selected_run_preflight(self) -> None:
+        source = self.root / "HFM"
+        run_id = "20261116_125446_93500228"
+        run_dir = source / "LIVE" / ingest.EXPECTED_SERVER / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "manifest.csv").write_text(
+            "field,value\n"
+            f"run_id,{run_id}\n"
+            f"run_id,{run_id}\n"
+            "account_mode,LIVE\n"
+            f"server,{ingest.EXPECTED_SERVER}\n"
+            "configured_symbols,XAUUSD\n",
+            encoding="utf-8",
+        )
+        archive = self.root / "archive"
+        argv = [
+            "ingest.py", "--source", str(source), "--archive", str(archive),
+            "--account-mode", "LIVE", "--server", ingest.EXPECTED_SERVER,
+            "--run-id", run_id, "--dry-run",
+        ]
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", argv):
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                result = ingest.main()
+        self.assertEqual(result, 1)
+        self.assertIn("duplicate_manifest_field:run_id", errors.getvalue())
+        self.assertIn("errors=1", output.getvalue())
+        self.assertFalse(archive.exists())
+
+    def test_non_dry_run_rejects_incomplete_approved_set_before_archive_creation(self) -> None:
+        source = self.root / "HFM"
+        run_id = "20261116_125446_93500228"
+        run_dir = source / "LIVE" / ingest.EXPECTED_SERVER / run_id
+        self.write_csv(run_dir / "manifest.csv", ["field", "value"], [
+            ["run_id", run_id], ["account_mode", "LIVE"],
+            ["server", ingest.EXPECTED_SERVER], ["broker_company", "HFM"],
+            ["configured_symbols", "XAUUSD"],
+            ["collector_name", "JollaGoldReadOnlyCollector"],
+            ["collector_version", "1.05"],
+        ])
+        archive = self.root / "archive"
+        argv = [
+            "ingest.py", "--source", str(source), "--archive", str(archive),
+            "--account-mode", "LIVE", "--server", ingest.EXPECTED_SERVER,
+        ]
+        errors = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(errors):
+            result = ingest.main()
+        self.assertEqual(result, 1)
+        self.assertIn("exactly the nine approved run IDs", errors.getvalue())
+        self.assertFalse(archive.exists())
 
 
 if __name__ == "__main__":

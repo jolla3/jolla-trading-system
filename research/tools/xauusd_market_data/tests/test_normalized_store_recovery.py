@@ -920,6 +920,7 @@ def _run_worker_in_process(
             catalogue_path=catalogue_path,
             archive_root=archive_root,
             database_path=database_path,
+            full_catalogue=True,
         )
     )
 
@@ -945,6 +946,7 @@ def _run_worker_cli(
             str(archive_root),
             "--database",
             str(database_path),
+            "--full-catalogue",
         ],
         cwd=str(TOOL_DIR),
         env=env,

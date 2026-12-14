@@ -4135,3 +4135,107 @@ Synthetic tests must prove exact allowlist enforcement, account/server/symbol id
 The source audit observed 415,008,041 bytes across 737 files, with 8.2 GB free at the time of inspection. Capacity must be checked again immediately before the write. Do not infer compression space requirements from source size.
 
 No LIVE source write occurs as part of implementation tests. After pinned-host tests pass, any raw archive operation remains a separately invoked and explicitly selected operator action. This design does not authorize normalized LIVE fact ingestion, a production research.duckdb, a worker/service/scheduler, reporting, SLO acceptance, model training or trading.
+
+## 16.8.87 Nine-run raw archive publication (2026-12-10)
+
+The six-run admission plan is superseded by the exact nine IDs:
+`20261116_125446_93500228`, `20261116_125554_93567973`,
+`20261118_215514_99190`, `20261118_215906_331088`,
+`20261119_114955_50180016`, `20261119_184903_179736`,
+`20261127_203034_38833531`, `20261207_222820_108564573`,
+`20261210_195054_10760995`.
+
+The existing raw ingestor ran once. Preflight found 1,142 stable CSVs,
+566,370,934 bytes, zero deferred files and zero conflicts. It published 883
+NEW immutable objects and skipped 259 paths; exit code 1 represented 64
+quality findings. Post-audit verified 1,154 source objects and 10 snapshot
+objects, 1,138 UNCHANGED and 4 verified APPEND_ONLY relationships, zero
+integrity failures and zero true orphans.
+
+Five December 10 paths changed while the collector continued writing; the
+audit is not a global source snapshot. RUNNING manifests remain
+RUNNING_PARTIAL, while stable files were archived without manufacturing
+STOPPED. Malformed and NUL evidence remains byte-preserved and analytically
+separate. No source or existing archive object was modified.
+
+Pinned validation used Python 3.14.4, SQLite 3.46.1, DuckDB 2.0.0 and
+jsonschema 4.26.0. `py_compile` exit 0; focused tests 39/39, 10/10 and 7/7;
+complete warning-visible suite 589/589 in 73.917 seconds, exit 0, no
+ResourceWarning. SQLite integrity passed and foreign-key check was empty.
+Normalization and analytical-quality gates remain open.
+
+## 16.8.88 Archive delta and normalized-store gate — 2026-12-11
+
+The nine-run allowlist was unchanged. The supported dry-run measured 1,140
+stable and 2 unstable CSV files with zero errors. Two supported replays each
+added three immutable objects; no raw object was replaced or deleted.
+
+Final checks measured 1,160 source objects and 10 snapshot objects, 1,138
+UNCHANGED relationships, zero archive integrity failures, zero missing
+objects and zero true orphans. SQLite integrity was `ok`, foreign-key check
+was empty, and free space was approximately 3.8 GiB.
+
+The current four APPEND_ONLY heads are in
+`20261210_195054_10760995`: M1 bars (`42f1dd8b...`),
+`clock_samples.csv` (`7548a954...`), `forming_bars.csv` (`f12be098...`)
+and `quote_snapshots.csv` (`6bbe4b21...`). The forming and quote files
+changed during a five-second check; previous immutable revisions remain
+authoritative. No RUNNING manifest was promoted.
+
+Schema-v2 worker inspection confirmed all ten CSV-family writers and JSON
+lineage. Exact-prefix admission and suffix-only
+`(source_epoch_id, data_record_ordinal)` writes prevent cumulative replay
+duplication; quality occurrences retain malformed/degraded metadata. Focused
+tests passed 39/39, 10/10 and 26/26; `py_compile` passed; the full suite
+passed 589/589 without ResourceWarning.
+
+No production DuckDB exists. The docs specify only the logical name and the
+worker refuses a missing database without an initialization or dry-run CLI.
+Real ingestion remains blocked pending explicit canonical-path/database
+authorization, schema-v2 initialization, disk recheck and worker acceptance.
+
+### 16.8.89 Canonical normalized-store capacity gate — 2026-12-11
+
+The canonical target is `$HOME/jolla-market-research/research.duckdb` and
+was absent throughout preflight. Read-only measurements were 1,160 CSV source
+objects, 10 JSON snapshot objects, 567,130,369 uncompressed CSV bytes,
+43,874,661 compressed CSV bytes, and 2,938,549 CSV logical records. SQLite
+integrity, foreign-key checks, and streamed catalogue-referenced gzip
+hash/size/EOF/CRC checks passed. No source or snapshot object changed.
+
+The two historical unstable paths were the December 10
+`.../20261210_195054_10760995/forming_bars.csv` and
+`.../20261210_195054_10760995/quote_snapshots.csv` paths; no Common Files
+reads were used. The capacity gate stopped before initialization: only
+3.8 GiB was free on ext4. The existing synthetic 22.8 MiB/464-row profile is
+not a defensible scale model for the real quality/lineage workload and
+temporary/spill overhead, so the mandatory 1 GiB completion reserve cannot be
+proven. No speculative size or partial ingestion was attempted. Schema v2,
+real ingestion, and replay acceptance remain unexecuted.
+
+### 16.8.90 Canonical normalized schema initialization (2026-12-11)
+
+The canonical normalized DuckDB path is
+`/mnt/storage/AI/jolla-market-research/research.duckdb`. Before creation, the
+path and checked sidecars were absent. The parent resolves to `/mnt/storage`
+on `/dev/nvme0n1p6`, filesystem `ntfs3`.
+
+The pinned DuckDB 2.0.0 disposable storage test passed in 1.222 seconds:
+commit/reopen exact values, update/delete commit and reopen, CHECKPOINT and
+reopen, exclusive second-writer rejection, rollback/reopen, and cleanup
+after all connections closed. Free space remained 42,509,611,008 bytes
+through disposable cleanup.
+
+The repository's `initialize_normalized_store()` initialized the canonical
+file; no DDL was duplicated. Exact repository preflight then verified schema
+version 2, fingerprint
+`094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`, all 29
+required tables and constraints, and zero normalized fact or source-lineage
+rows. Close/reopen, CHECKPOINT and post-checkpoint reopen all passed. The
+file size is 798,720 bytes and remaining free space is 42,508,812,288 bytes.
+
+The complete `test_m11_prerequisites.py` module passed 16/16; `py_compile` passed for both
+affected normalized-store modules. This is schema/storage initialization
+only. No normalized ingestion or other worker, archive, analysis, reporting,
+benchmarking, scheduler or model-training operation was run. Real worker
+acceptance, replay and downstream analytical gates remain open.

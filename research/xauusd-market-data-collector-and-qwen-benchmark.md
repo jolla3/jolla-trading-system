@@ -2197,3 +2197,122 @@ Realized volatility v1 is unannualized event-time realized volatility: (r_i=ln(P
 The next volatility research candidate is a separately versioned fixed-grid midquote realized-variance calculation: last valid quote at or before each broker-server grid time, only within an explicit max-age threshold and a single verified interval; stale/missing/invalid samples break the chain. Compare 1 s, 5 s, 15 s and 60 s grids and, if warranted, a realized-kernel benchmark. Do not overwrite v1, annualize without an explicit horizon convention, or select the sampling frequency solely because it produces a favorable number.
 
 Clock v1's endpoint drift remains an estimate vulnerable to endpoint outliers. A robust slope such as Theil-Sen is a candidate only after sufficient accepted clock observations and an explicit outlier policy. Formula changes require new version IDs, test fixtures and real-source sensitivity review. No new formula has been implemented in this section.
+
+## 11.49 Archive delta and real-ingestion gate — 2026-12-11
+
+The nine-run allowlist remained unchanged. The supported dry-run measured
+1,140 stable and 2 unstable CSV files with zero errors. Two supported replays
+each added three immutable objects; both exit codes were 1 only because
+quality findings are reported. No raw object was rewritten or deleted.
+
+Final read-only reconciliation measured 1,160 source objects and 10 snapshot
+objects, 1,138 UNCHANGED relationships, zero archive integrity failures,
+zero missing objects and zero true orphans. SQLite integrity was `ok`,
+foreign-key check was empty, and free space was approximately 3.8 GiB.
+Current APPEND_ONLY heads are M1 bars
+(`42f1dd8bb40c1bc69324323fbc3e3d774d238a6e94f3907732089e2b585f9848`),
+`clock_samples.csv`
+(`7548a954c506d21a7fd1eabe4a2274cb8d57c53101c92e4fe8b3a68a4fc97b97`),
+`forming_bars.csv`
+(`f12be0982af36ba35f10886a4d12f27d5fb0d1b8dc6844b8b1c863876119d26d`) and
+`quote_snapshots.csv`
+(`6bbe4b2170c66d4dee07999ea281a5c681b6d211f5f74677bb20b772609c3b5b`), all
+in run `20261210_195054_10760995`. Forming bars and quotes changed during a
+five-second check; previous immutable revisions remain preserved.
+
+The worker/schema inspection confirms ten CSV-family routes and JSON lineage.
+Exact accepted-prefix validation plus suffix-only
+`(source_epoch_id, data_record_ordinal)` writes prevents cumulative CSV
+replay duplication in the tested implementation. Quality rows retain
+malformed/degraded evidence. Focused tests passed 39/39, 10/10 and 26/26;
+`py_compile` passed; the full suite passed 589/589.
+
+No production DuckDB exists. Documentation names `research.duckdb` but does
+not specify a canonical filesystem path; the worker refuses missing or
+uninitialized databases and exposes no initialization/dry-run CLI. Real
+normalized ingestion was therefore not executed or accepted. The blocker is
+explicit canonical-path/database authorization, schema-v2 initialization,
+disk recheck and the real worker acceptance run. Analysis and Qwen
+benchmarking remain downstream.
+
+### 11.50 Canonical normalized-store capacity preflight — 2026-12-11
+
+The authorized target is `$HOME/jolla-market-research/research.duckdb`; it
+was absent and was not created. Read-only preflight measured 1,160 CSV source
+objects, 10 snapshot objects, 567,130,369 uncompressed CSV bytes, 43,874,661
+compressed CSV bytes, and 2,938,549 logical CSV records. SQLite integrity and
+foreign-key checks passed; every catalogue-referenced gzip object passed
+streamed SHA-256, size and EOF/CRC verification.
+
+The two previously unstable paths were
+`20261210_195054_10760995/forming_bars.csv` and
+`20261210_195054_10760995/quote_snapshots.csv`; no live Common Files were
+accessed. The capacity gate stopped before initialization because only
+3.8 GiB was available. The 22.8 MiB/464-row synthetic profile cannot
+defensibly project the real quality/lineage workload plus temporary/spill
+overhead and the required 1 GiB reserve. Real ingestion, acceptance and
+idempotent replay therefore remain unexecuted.
+
+### 11.51 Canonical normalized schema initialization — 2026-12-11
+
+The canonical target is `/mnt/storage/AI/jolla-market-research/research.duckdb`.
+The target and checked sidecars were absent. The parent resolves to
+`/mnt/storage` on `/dev/nvme0n1p6`, filesystem `ntfs3`.
+
+The pinned DuckDB 2.0.0 disposable test passed transaction commit/reopen,
+update/delete durability, CHECKPOINT/reopen, exclusive writer locking and
+cleanup in 1.222 seconds. Free space was 42,509,611,008 bytes before and
+after that test.
+
+The repository initializer `initialize_normalized_store()` created the
+canonical database, without duplicated DDL. Repository preflight verified
+schema version 2, fingerprint
+`094dc86a4ae251d82c428da8acdbdd065b801a018089c56a0fe8d783daf2e208`, all 29
+required tables and constraints, and no normalized facts or source-lineage
+rows. Close/reopen, CHECKPOINT and post-checkpoint reopen passed. The file
+is 798,720 bytes; free space after initialization is 42,508,812,288 bytes.
+
+The complete `test_m11_prerequisites.py` module passed 16/16 and `py_compile` passed for
+`normalized_store_schema.py` and `normalized_ingestion_worker.py`. No
+normalized ingestion, archive ingestion, analysis, reporting, benchmarking,
+worker, scheduler or model-training operation was performed. Real worker
+acceptance/replay and downstream analytical gates remain open.
+
+### 11.52 First real normalized ingestion and replay acceptance — 2026-12-11
+
+The worker defect was selection isolation: bounded runs paged the global CSV
+inventory before applying the manifest filter, so an unrelated malformed H1
+bars path aborted a valid selection. The minimal fix processes the manifest's
+already resolved object set directly; explicit `--full-catalogue` behavior is
+unchanged. Regression coverage proves the unrelated path is ignored while
+malformed selections still fail closed.
+
+Using the durable manifest, pinned Python environment and authorized run
+`LIVE|HFMarketsKE-Live2|20261207_222820_108564573`, plan-only exited 0 with
+exactly four CSV objects and zero JSON objects. The single production
+execution exited 0 and inserted:
+
+| family/table | rows |
+| --- | ---: |
+| ticks / `tick_facts` | 4,626 |
+| tick_poll_metrics / `tick_poll_metrics` | 357 |
+| events / `collector_events` | 10 |
+| quote_snapshots / `quote_snapshots` | 36 |
+
+Quality occurrence rows reconciled one-for-one with facts: ticks had 887
+ACCEPTED and 3,739 DEGRADED rows; poll metrics had 357 ACCEPTED, events 10
+ACCEPTED and quotes 36 ACCEPTED. No deferred, quarantined, rejected or
+retryable selected object occurred. Four ACTIVE checkpoints and four
+`BASELINE_ACCEPTED` lineage events each reference only the authorized object
+IDs; observation IDs were 1027 (ticks), 1026 (poll metrics), 1020 (events)
+and 1023 (quotes), all generation 1.
+
+The exact replay exited 0 with four NOOP results. Fact, lineage and quality
+counts remained unchanged and checkpoints did not advance. Schema version 2,
+the required fingerprint, catalogue SQLite integrity/foreign-key checks and
+close/reopen verification all passed. Final database size was 9,449,472 bytes
+and free capacity was 42,499,330,048 bytes. The pre-write backup remained
+untouched and matched the baseline database hash; the SQLite catalogue and
+four raw archive objects were unchanged. This is a real four-family CSV
+acceptance, distinct from synthetic tests, and makes no JSON or ten-family
+coverage claim.
