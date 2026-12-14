@@ -18,6 +18,14 @@ if str(TOOL_DIR) not in sys.path:
 import catalogue_snapshot as adapter
 import duckdb
 from archive_catalogue import header_fingerprint, source_object_id
+from collector_csv_contracts import (
+    CLOCK_SAMPLE_SOURCE_NAMESPACE,
+    COMPLETED_BAR_SOURCE_NAMESPACE,
+    FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
+    MANIFEST_HISTORY_SOURCE_NAMESPACE,
+    SESSIONS_SOURCE_NAMESPACE,
+    SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
+)
 from source_admission import (
     AcceptedCheckpoint,
     AdmissionAction,
@@ -236,12 +244,12 @@ class CatalogueSnapshotTests(unittest.TestCase):
 
     def test_run_local_auxiliary_names_resolve_to_exact_families(self) -> None:
         cases = (
-            ("manifest.csv", adapter.MANIFEST_HISTORY_SOURCE_NAMESPACE),
-            ("clock_samples.csv", adapter.CLOCK_SAMPLE_SOURCE_NAMESPACE),
-            ("bars_XAUUSD_PERIOD_H1_20261207.csv", adapter.COMPLETED_BAR_SOURCE_NAMESPACE),
-            ("forming_bars.csv", adapter.FORMING_BAR_SAMPLE_SOURCE_NAMESPACE),
-            ("sessions.csv", adapter.SESSIONS_SOURCE_NAMESPACE),
-            ("symbols.csv", adapter.SYMBOL_SPECIFICATION_SOURCE_NAMESPACE),
+            ("manifest.csv", MANIFEST_HISTORY_SOURCE_NAMESPACE),
+            ("clock_samples.csv", CLOCK_SAMPLE_SOURCE_NAMESPACE),
+            ("bars_XAUUSD_PERIOD_H1_20261207.csv", COMPLETED_BAR_SOURCE_NAMESPACE),
+            ("forming_bars.csv", FORMING_BAR_SAMPLE_SOURCE_NAMESPACE),
+            ("sessions.csv", SESSIONS_SOURCE_NAMESPACE),
+            ("symbols.csv", SYMBOL_SPECIFICATION_SOURCE_NAMESPACE),
         )
         for relative_path, expected_namespace in cases:
             with self.subTest(relative_path=relative_path):
