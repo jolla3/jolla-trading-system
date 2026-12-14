@@ -302,8 +302,8 @@ class BarSourceAdapterTests(unittest.TestCase):
             validate_source_key(
                 SourcePathKey(
                     FORMING_BAR_SAMPLE_SOURCE_NAMESPACE,
-                    RUN_ID_PREFIX + "other-run",
-                    self.forming_path("contract-run"),
+                    RUN_ID_PREFIX + "contract-run",
+                    "nested/forming_bars.csv",
                 )
             )
 
