@@ -613,7 +613,6 @@ def get_verified_xauusd_manifest_scope(
     parts = run_id.split("|", 2)
     if len(parts) != 3 or parts[0] != EXPECTED_MODE or parts[1] != EXPECTED_SERVER:
         return None
-    source_run_id = parts[2]
     rows = db.execute(
         f"""
         SELECT
