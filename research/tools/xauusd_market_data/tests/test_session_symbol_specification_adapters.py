@@ -392,8 +392,8 @@ class SessionSymbolSpecificationAdapterTests(unittest.TestCase):
             self.assertEqual(selected, contract)
 
             for bad_path in (
-                path.replace(self.run + "/", "another-run/"),
-                path.replace("/" + path.split("/")[-1], "/nested/" + path.split("/")[-1]),
+                f"another-run/{path}",
+                f"nested/{path}",
             ):
                 with self.subTest(namespace=namespace, bad_path=bad_path):
                     with self.assertRaises(SourceContractError):
@@ -410,18 +410,22 @@ class SessionSymbolSpecificationAdapterTests(unittest.TestCase):
                 )
             )
 
-    def test_catalogue_key_validator_applies_the_same_direct_run_folder_binding(self) -> None:
+    def test_catalogue_run_directory_binding_is_separate_from_run_local_filename(self) -> None:
         for namespace, path in (
-            (SESSIONS_SOURCE_NAMESPACE, self.sessions_path.replace(self.run, "other-run")),
-            (
-                SYMBOL_SPECIFICATION_SOURCE_NAMESPACE,
-                self.specifications_path.replace("symbols.csv", "nested/symbols.csv"),
-            ),
+            (SESSIONS_SOURCE_NAMESPACE, self.sessions_path),
+            (SYMBOL_SPECIFICATION_SOURCE_NAMESPACE, self.specifications_path),
         ):
+            key = SourcePathKey(namespace, self.full_run_id, path)
+            catalogue_snapshot._validate_key(key)
+            catalogue_snapshot._validate_run_source_path(
+                f"/synthetic/JollaResearch/HFM/LIVE/HFMarketsKE-Live2/{self.run}",
+                key,
+            )
             with self.subTest(namespace=namespace):
                 with self.assertRaises(CatalogueIntegrityError):
-                    catalogue_snapshot._validate_key(
-                        SourcePathKey(namespace, self.full_run_id, path)
+                    catalogue_snapshot._validate_run_source_path(
+                        "/synthetic/JollaResearch/HFM/LIVE/HFMarketsKE-Live2/other-run",
+                        key,
                     )
 
     def test_session_converter_preserves_midnight_end_without_inventing_next_day(self) -> None:
