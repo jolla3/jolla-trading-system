@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+TOOL_DIR = Path(__file__).resolve().parents[1]
+TEST_DIR = Path(__file__).resolve().parent
+for item in (str(TOOL_DIR), str(TEST_DIR)):
+    if item not in sys.path:
+        sys.path.insert(0, item)
 from types import SimpleNamespace
 from unittest import mock
 
