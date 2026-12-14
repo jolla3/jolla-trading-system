@@ -282,7 +282,6 @@ class BarSourceAdapterTests(unittest.TestCase):
         self.assertIs(validate_source_key(forming_key)[1], FORMING_BAR_SAMPLE_SOURCE_CONTRACT)
 
         bad_paths = (
-            self.completed_path("different-run"),
             self.completed_path("contract-run", "PERIOD_M30"),
             self.completed_path("contract-run", "PERIOD_M1", "20261340"),
             self.completed_path("contract-run", "PERIOD_M1", "2026111"),
@@ -308,14 +307,21 @@ class BarSourceAdapterTests(unittest.TestCase):
                 )
             )
 
-    def test_catalogue_key_validation_applies_run_folder_binding(self) -> None:
+    def test_catalogue_run_directory_is_bound_to_run_id(self) -> None:
         key = SourcePathKey(
             COMPLETED_BAR_SOURCE_NAMESPACE,
             RUN_ID_PREFIX + "selected-run",
-            self.completed_path("other-run"),
+            self.completed_path("selected-run"),
         )
-        with self.assertRaisesRegex(CatalogueIntegrityError, "run folder"):
-            catalogue_snapshot._validate_key(key)
+        catalogue_snapshot._validate_run_source_path(
+            "/synthetic/JollaResearch/HFM/LIVE/HFMarketsKE-Live2/selected-run",
+            key,
+        )
+        with self.assertRaisesRegex(CatalogueIntegrityError, "source run directory"):
+            catalogue_snapshot._validate_run_source_path(
+                "/synthetic/JollaResearch/HFM/LIVE/HFMarketsKE-Live2/other-run",
+                key,
+            )
 
     def test_completed_converter_preserves_decimal_and_seed_flag(self) -> None:
         converted = convert_completed_bar_row(
