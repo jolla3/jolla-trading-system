@@ -4514,3 +4514,70 @@ or write to the canonical `research.duckdb`.
 The 301-path v1.05 full archive sweep remains the next gate. Do not build or
 resolve the v1.05 selection manifest, or start normalized batch ingestion,
 until that sweep output has been reviewed and every anomaly dispositioned.
+
+## 17.86 Quality-preserving STOPPED-run normalized-ingestion decision — 2026-12-16
+
+This decision supersedes the run-wide completeness exclusion in §§17.84–17.85.
+It does not relax immutable archive verification, exact source selection,
+source-path admission, manifest identity, or row-level converter validation.
+A STOPPED run with an absent or degraded source family does not invalidate
+otherwise verifiable source paths from that run.
+
+The corrected read-only sweep revision
+`20261216-r3-exact-malformed-event-row-remap` scanned **301/301** current
+v1.05 path heads. Catalogue integrity was `ok`, unexpected structural
+findings were zero, and the only structural anomaly was the exact
+SHA-256-bound 16/15-field record at ordinal 3 of
+`20261116_125446_93500228/events.csv`
+(`c97e99acba49bb1f0e8074f887f08ee8df82bd3b31cbd150e7fa60a52ad3d86a)).
+The existing adapter retains that one occurrence as `REJECTED` with no fact;
+the other 19 event records are processed normally. Raw archive bytes remain
+unchanged.
+
+### Per-run capture evidence
+
+- `20261116_125446_93500228`: 126 heads, one tick file and 4,438 tick
+  records. Its single poll was `PARTIAL_API_ERROR_PAUSED`, copy error 4403,
+  boundary `INITIAL_WINDOW`; events explicitly say partial copy and paused
+  cursor, so continuity is unproven. Retain the ticks and all quality evidence.
+- `20261118_215514_99190`: 33 heads, no tick file, one `API_ERROR` poll
+  (4022), returned -1 and persisted 0. Retain all 33 available paths and their
+  facts/occurrences. No tick fact is expected or synthesized.
+- `20261118_215906_331088`: 142 heads, 14 tick files and 280,037 tick rows.
+  Its 97,319 poll sequences are unique and contiguous; all outcomes/API
+  statuses are `OK`, copy errors are zero, and boundaries are 97,318
+  `VERIFIED` plus one `INITIAL_WINDOW`. Returned total 377,358 and
+  persisted total 280,037 reconcile per poll: returned-minus-persisted
+  differences (0:1, 1:97,315, 2:3) exactly match cursor occurrence counts
+  before each call, consistent with cursor-overlap deduplication. Preserve
+  the disconnect/reconnect events and 46,677 ms timer lag.
+
+The STOPPED v1.06 run `20261207_222820_108564573` contributes 125 heads.
+The bounded set is therefore **four STOPPED runs / 426 current CSV heads**.
+The five RUNNING runs remain excluded under the separate partial-snapshot
+policy.
+
+### Admission and scratch-profile policy
+
+Select all current CSV heads from those four STOPPED runs. Missing families
+are coverage metadata, not a run-wide rejection rule; they create no
+placeholder facts. For every selected source path, still require exact
+catalogue-head identity, immutable archive SHA/size/gzip EOF+CRC, strict CSV
+and header validation, complete observation/prefix history, and normal
+source-admission approval.
+
+Resolve the exact operator-reviewed selection and run worker `--plan-only`
+against a new isolated schema-v2 scratch database. Any `QUARANTINE`,
+`BLOCKED` or `REJECTED_SCOPE` path remains a blocker and must be reviewed,
+never bypassed or silently omitted. Only after plan-only passes, run ordinary
+converters: keep valid facts as `ACCEPTED` or `DEGRADED`; keep invalid
+occurrences as `REJECTED` with issue codes and source-object/ordinal lineage,
+without a fact. Preserve raw archive bytes and all poll, cursor, boundary,
+timer-lag and missing-family evidence.
+
+Build a new combined scratch profile. Preserve the existing v1.06 scratch
+profile and canonical `research.duckdb` unchanged. Audit fact totals,
+quality/issue distributions, source lineage, the exact rejected event, the
+zero-tick run, tick/poll reconciliation and idempotent replay. This authorizes
+scratch validation only, not RUNNING ingestion, canonical promotion, trading,
+model training, SLO acceptance or complete-history claims.
