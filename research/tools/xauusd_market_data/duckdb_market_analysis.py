@@ -521,7 +521,10 @@ def _build_verified_intervals(
             and after is not None
         )
         if qualifies:
-            if anchor is None or before != anchor:
+            if anchor is None:
+                summary["unqualified_polls"] += 1
+                continue
+            if before != anchor:
                 anchor = None
                 summary["cursor_chain_breaks"] += 1
                 continue
