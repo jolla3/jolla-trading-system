@@ -4486,3 +4486,31 @@ a distinct promotion decision.
   plan-only validation, real converters in a new isolated scratch database,
   provenance/quality checks and exact preservation of all pre-existing
   canonical rows. RUNNING policy and canonical promotion remain separate gates.
+
+## 17.85 v1.05 adapter implementation verification — 2026-12-16
+
+Implementation is committed as `3ad3523f668ba875147e83b6135351d468339686`
+(`feat: support version-bound v1.05 normalized archives`). The implementation
+binds catalogue `runs.collector_version` to the immutable verified source
+descriptor, requires manifest/version equality, supports v1.05 scope projection
+without synthesizing v1.06 tick-stream telemetry, and records only the exact
+known v1.05 over-wide event occurrence as `REJECTED` with no event fact.
+
+Focused regression validation ran against a clean clone of this commit using
+Python 3.13.18 and DuckDB 2.0.0. Seven suites passed, 160/160 tests:
+
+- catalogue snapshot: 36;
+- manifest-history adapter: 26;
+- auxiliary collector CSV adapters: 19;
+- normalized ingestion worker: 26;
+- source admission: 31;
+- source-family dispatch: 6;
+- M11 prerequisites: 16.
+
+These tests used temporary test databases and archives. They did not ingest the
+user's archive, modify raw archive objects, create a v1.05 selection manifest,
+or write to the canonical `research.duckdb`.
+
+The 301-path v1.05 full archive sweep remains the next gate. Do not build or
+resolve the v1.05 selection manifest, or start normalized batch ingestion,
+until that sweep output has been reviewed and every anomaly dispositioned.

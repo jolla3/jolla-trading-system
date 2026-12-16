@@ -4335,3 +4335,31 @@ source provenance, rollback, and NOOP replay without duplication.
 Implement and validate only in a new isolated scratch profile. Do not modify
 raw archive objects, the active collector or the canonical DuckDB. Canonical
 promotion and RUNNING snapshot admission are independent, unapproved gates.
+
+## 16.8.92 v1.05 adapter implementation and regression result — 2026-12-16
+
+Commit `3ad3523f668ba875147e83b6135351d468339686` implements catalogue-bound
+collector-version metadata, exact manifest/version matching, version-aware
+manifest projection, and one run/path/ordinal-locked `REJECTED` event occurrence
+with no fact row. No DuckDB schema migration was required.
+
+Regression tests ran on a clean clone with Python 3.13.18 and DuckDB 2.0.0:
+
+| Suite | Passed |
+|---|---:|
+| `test_catalogue_snapshot.py` | 36 |
+| `test_manifest_history_adapter.py` | 26 |
+| `test_auxiliary_collector_csv_adapters.py` | 19 |
+| `test_normalized_ingestion_worker.py` | 26 |
+| `test_source_admission.py` | 31 |
+| `test_source_family_dispatch.py` | 6 |
+| `test_m11_prerequisites.py` | 16 |
+| **Total** | **160/160** |
+
+All tests used temporary fixtures. No user archive object, canonical DuckDB or
+selection manifest was read or modified during this validation.
+
+The comprehensive 301-path v1.05 archive sweep is still pending. Passing unit
+and regression suites does not establish the contents or eligibility of all
+301 archived source objects. Hold v1.05 selection resolution and all normalized
+batch ingestion until the full sweep and anomaly review pass.

@@ -1225,3 +1225,14 @@ or ingest the 301 v1.05 paths until their full sweep and anomaly disposition
 pass. Five RUNNING runs remain excluded pending a separate partial-snapshot
 policy. Validate in a new isolated scratch database; do not change raw archive
 or canonical DuckDB.
+
+## 91. v1.05 adapter verification — 2026-12-16
+
+Implementation commit: `3ad3523f668ba875147e83b6135351d468339686`.
+Catalogue-version binding, v1.05/v1.06 manifest matching, no fabricated v1.06
+telemetry, and the exact one-row REJECTED event policy are implemented.
+
+Focused regression: **160/160 passed across 7 suites**, Python 3.13.18 and
+DuckDB 2.0.0. Tests used temporary fixtures only; no user archive or canonical
+DuckDB was ingested or modified. The comprehensive v1.05 301-path archive
+sweep remains mandatory before selection resolution or batch ingestion.
