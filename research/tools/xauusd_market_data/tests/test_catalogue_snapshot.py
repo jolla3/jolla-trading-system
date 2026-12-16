@@ -221,6 +221,73 @@ class CatalogueSnapshotTests(unittest.TestCase):
             accepted_observation_count=head.observation_count,
         )
 
+    def test_exact_v105_malformed_event_object_verifies_only_with_allowlist(self) -> None:
+        from collector_csv_contracts import (
+            COLLECTOR_EVENTS_SOURCE_CONTRACT,
+            COLLECTOR_EVENTS_V1_HEADERS,
+        )
+
+        run_id = "LIVE|HFMarketsKE-Live2|20261116_125446_93500228"
+        suffix = run_id.rsplit("|", 1)[-1]
+        lines = [",".join(COLLECTOR_EVENTS_V1_HEADERS)]
+        for ordinal in range(1, 21):
+            values = [
+                "2026.11.16 11:54:47", "2026.11.14 15:53:19",
+                "2026.11.16 09:54:47", "2026.11.16 12:54:47",
+                "7200", "158488000", "calculated_only", str(ordinal),
+                "TICK_CURSOR_PAUSED_COPY_ERROR" if ordinal == 3 else "COLLECTOR_STARTED",
+                "XAUUSD" if ordinal == 3 else "",
+                "Rows were preserved" if ordinal == 3 else "",
+                suffix, "1", "1794613499938", "1794614399938",
+            ]
+            if ordinal == 3:
+                values[11] = (
+                    " but CopyTicks reported an error; continuity is unproven so cursor will not advance"
+                )
+                values[12] = suffix
+                values[13] = "1"
+                values[14] = "1794613499938"
+                values.append("1794614399938")
+            lines.append(",".join(values))
+        data = ("\\n".join(lines) + "\\n").encode("utf-8")
+        digest = hashlib.sha256(data).hexdigest()
+        archive_path = self.archive_root / "known-v105-events.csv.gz"
+        archive_path.write_bytes(gzip.compress(data, mtime=0))
+        metadata = adapter._ObjectMetadata(
+            source_object_id="known-v105-event-object",
+            run_id=run_id,
+            relative_path="events.csv",
+            sha256=digest,
+            original_size=len(data),
+            archive_path="known-v105-events.csv.gz",
+            record_count=20,
+            header_fingerprint=header_fingerprint(COLLECTOR_EVENTS_V1_HEADERS),
+            chunk_row_count=20,
+            chunk_archive_path="known-v105-events.csv.gz",
+            chunk_validation_status="valid",
+        )
+
+        with patch.object(adapter, "KNOWN_V105_MALFORMED_EVENT_SHA256", digest):
+            verified = adapter._parse_tick_csv(
+                archive_path, metadata, suffix,
+                allow_incomplete_tail=False,
+                ends_with_line_terminator=True,
+                contract=COLLECTOR_EVENTS_SOURCE_CONTRACT,
+                allow_known_malformed_event_row=True,
+            )
+        self.assertEqual(verified.record_count, 20)
+        self.assertEqual(verified.observed_row_count, 20)
+
+        with patch.object(adapter, "KNOWN_V105_MALFORMED_EVENT_SHA256", "0" * 64):
+            with self.assertRaises(adapter.CatalogueIntegrityError):
+                adapter._parse_tick_csv(
+                    archive_path, metadata, suffix,
+                    allow_incomplete_tail=False,
+                    ends_with_line_terminator=True,
+                    contract=COLLECTOR_EVENTS_SOURCE_CONTRACT,
+                    allow_known_malformed_event_row=True,
+                )
+
     def test_catalogue_run_source_path_is_bound_to_run_id(self) -> None:
         self._add_revision(self._first_data(), "FIRST_SEEN", None)
         bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
