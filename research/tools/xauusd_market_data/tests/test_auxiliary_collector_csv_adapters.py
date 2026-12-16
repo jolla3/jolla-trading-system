@@ -1020,7 +1020,10 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             expected_end=20,
             run_id="LIVE|HFMarketsKE-Live2|20261116_125446_93500228",
         )
-        replay = self.run_in_transaction(write_collector_events_archive_facts, noop_context)
+        with patch("collector_events_storage.KNOWN_V105_MALFORMED_EVENT_SHA256", source.sha256), patch(
+            "auxiliary_csv_writer.KNOWN_V105_MALFORMED_EVENT_SHA256", source.sha256
+        ):
+            replay = self.run_in_transaction(write_collector_events_archive_facts, noop_context)
         self.assertEqual((replay.occurrence_count, replay.fact_count, replay.rejected_count), (0, 0, 0))
         self.assertEqual(
             self.db.execute(
@@ -1042,7 +1045,7 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             COLLECTOR_EVENTS_V1_HEADERS,
             [event_row(run_id="20261116_125446_93500228") for _ in range(3)],
         )
-        _, context = self._allowlisted_v105_event_context(
+        source, context = self._allowlisted_v105_event_context(
             raw=raw,
             epoch="v105-allowlist-no-longer-matches-epoch",
             complete_records=3,
