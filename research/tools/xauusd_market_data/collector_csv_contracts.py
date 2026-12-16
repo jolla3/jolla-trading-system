@@ -21,6 +21,18 @@ EXPECTED_SERVER = "HFMarketsKE-Live2"
 EXPECTED_SYMBOL = "XAUUSD"
 SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS = frozenset({"1.05", "1.06"})
 
+# One immutable v1.05 events.csv object contains an unquoted comma in detail.
+# This exact-object policy is shared by archive verification and event writing.
+KNOWN_V105_MALFORMED_EVENT_RUN_ID = "LIVE|HFMarketsKE-Live2|20261116_125446_93500228"
+KNOWN_V105_MALFORMED_EVENT_PATH = "events.csv"
+KNOWN_V105_MALFORMED_EVENT_ORDINAL = 3
+KNOWN_V105_MALFORMED_EVENT_SHA256 = "c97e99acba49bb1f0e8074f887f08ee8df82bd3b31cbd150e7fa60a52ad3d86a"
+KNOWN_V105_MALFORMED_EVENT_RUN_ID_FIELD = (
+    " but CopyTicks reported an error; continuity is unproven so cursor will not advance"
+)
+KNOWN_V105_MALFORMED_EVENT_DETAIL_PREFIX = "Rows were preserved"
+KNOWN_V105_MALFORMED_EVENT_SURPLUS_FIELD = "1794614399938"
+
 TICK_SOURCE_NAMESPACE = "hfm-mt5-ticks-v1"
 POLL_METRICS_SOURCE_NAMESPACE = "hfm-mt5-poll-metrics-v1"
 COLLECTOR_EVENTS_SOURCE_NAMESPACE = "hfm-mt5-collector-events-v1"
