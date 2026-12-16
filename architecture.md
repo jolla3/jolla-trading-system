@@ -4239,3 +4239,91 @@ affected normalized-store modules. This is schema/storage initialization
 only. No normalized ingestion or other worker, archive, analysis, reporting,
 benchmarking, scheduler or model-training operation was run. Real worker
 acceptance, replay and downstream analytical gates remain open.
+
+## 16.8.91 Version-bound v1.05 normalized admission and malformed-event policy — 2026-12-16
+
+### Evidence and scope
+
+A read-only full sweep validated all 301 current CSV path heads across the three
+STOPPED v1.05 runs `20261116_125446_93500228` (126 paths),
+`20261118_215514_99190` (33), and `20261118_215906_331088` (142). Each
+catalogue head/object ID, SHA-256, original size, single-observation lineage,
+gzip payload, UTF-8-SIG decode and CSV parse passed. All ten source families
+matched their registered ordered/required-header contract. There were no NUL
+rows, missing headers, parse errors, unknown families or archive integrity
+failures. One event row is over-wide: `events.csv`, run
+`20261116_125446_93500228`, logical ordinal 3, 16 fields rather than 15; its
+other 19 rows have the expected width.
+
+The three manifests each have 30 field/value records, 28 unique fields and a
+three-entry `STARTING` → `RUNNING` → `STOPPED` history. Their identity is
+`JollaGoldReadOnlyCollector` / `1.05` / exact run ID / LIVE /
+HFMarketsKE-Live2 / XAUUSD. v1.05 has no v1.06 per-symbol tick-stream
+transition/final-state fields.
+
+### Version binding
+
+The normalized catalogue snapshot must read `runs.collector_version` inside
+the same read-only SQLite metadata snapshot as run scope and source-object
+metadata. Only explicitly supported normalized versions `1.05` and `1.06` are
+accepted. Carry the catalogued version on `VerifiedTickSource`; do not trust a
+version supplied by the operator's selection JSON or infer it from filenames.
+
+The manifest row converter must require its singleton `collector_version` to
+equal the verified catalogue version, in addition to the existing collector
+name, run ID, account mode and server checks. The run-scope projection must
+reconfirm the same equality. A missing/unsupported catalogue value or any
+manifest mismatch is structural/integrity failure, not a DEGRADED scope.
+
+Keep the common ten-family CSV contracts that passed the full v1.05 sweep.
+The manifest schema remains an append-only two-column `field,value` history.
+For v1.05, missing v1.06-specific tick telemetry is expected and no tick state
+or final cursor value may be synthesized. For v1.06, retain the current
+transition sequencing, symbol binding, final status/cursor pairing and
+consistency checks. Preserve all original manifest occurrences and unknown
+extension-field quality behavior.
+
+### Occurrence-level malformed event handling
+
+Schema v2 already represents `ACCEPTED`, `DEGRADED` and `REJECTED` occurrence
+quality, and the writer's persisted-range verifier requires a rejected
+occurrence to have no fact. Use this existing contract without a schema
+migration.
+
+Add an explicit, event-family-only policy for exactly one surplus field at
+logical ordinal 3, and activate it only for run
+`LIVE|HFMarketsKE-Live2|20261116_125446_93500228` / `events.csv`. The row is
+passed through the event converter so catalogue run identity is still checked;
+its result is then recorded as `REJECTED` with a deterministic surplus-field
+issue and `fact_values=None`. Do not emit a `collector_events` row for ordinal
+3. Count the rejected row in the complete occurrence ledger and continue with
+later valid rows. Require the allowlisted ordinal to be observed with exactly
+one surplus field; do not silently consume the exception if it is absent.
+
+Every other surplus row, multiple surplus fields, any missing/blank row,
+structural identity failure, CSV syntax error, invalid UTF-8, gzip CRC/hash/size
+mismatch or checkpoint-prefix mismatch must retain the current fail-closed
+behavior. The exception is not a generic permissive CSV mode. Raw bytes are
+never changed; the occurrence links back to the exact immutable source object
+and ordinal.
+
+### Admission boundary and plan challenge
+
+The selected batch is the four STOPPED runs only: 301 v1.05 paths plus 125
+v1.06 paths, 426 current paths total. The five RUNNING runs, including all
+revision observations, remain outside normalized admission until a separately
+reviewed partial-snapshot contract exists. Existing quality statuses such as
+DEGRADED are retained as evidence and must not be confused with automatic
+ineligibility or data deletion.
+
+Challenge the implementation against four failure modes: a manifest claiming
+1.05 while the catalogue says 1.06; a manifest claiming an unsupported version;
+a future malformed event row outside the exact allowlist; and an allowlisted
+ordinal that is no longer over-wide. Each must fail closed. Tests must also
+prove v1.05 scope verification without invented telemetry, v1.06 behavior
+unchanged, one rejected event occurrence/no fact, 19 valid event facts, exact
+source provenance, rollback, and NOOP replay without duplication.
+
+Implement and validate only in a new isolated scratch profile. Do not modify
+raw archive objects, the active collector or the canonical DuckDB. Canonical
+promotion and RUNNING snapshot admission are independent, unapproved gates.

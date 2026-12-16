@@ -1201,3 +1201,24 @@ close/reopen plus CHECKPOINT/post-checkpoint reopen. Free space is
 The complete `test_m11_prerequisites.py` verification module passed 16/16 and both normalized modules
 passed `py_compile`. No normalized ingestion occurred. Real worker/replay
 acceptance and downstream analysis/reporting remain separate gates.
+
+## 90. Version-bound v1.05 normalized admission — 2026-12-16
+
+Read-only sweep passed 301/301 current CSV objects across the three STOPPED
+v1.05 XAUUSD runs: archive hash/size, gzip, CSV parse and all ten family header
+contracts passed. One anomaly remains explicit: `events.csv` in
+`20261116_125446_93500228`, logical row 3, has 16 rather than 15 fields; the
+other 19 event rows are valid. Each v1.05 manifest has 30 records / 28 unique
+fields and the exact LIVE / HFMarketsKE-Live2 / XAUUSD / collector 1.05
+identity.
+
+Decision: support v1.05 and v1.06 only when `runs.collector_version` from the
+read-only catalogue exactly matches the manifest's singleton version. Do not
+synthesize v1.06-only tick telemetry for v1.05. Preserve the one malformed
+v1.05 event as a `REJECTED` quality occurrence with no fact, only for the exact
+run/path/ordinal 3 and exactly one surplus field. All other structural errors
+remain fail-closed; schema v2 already supports this without migration.
+
+Next batch: four STOPPED runs / 426 current CSV paths. Five RUNNING runs remain
+excluded pending a separate partial-snapshot policy. Validate in a new isolated
+scratch database; do not change raw archive or canonical DuckDB.

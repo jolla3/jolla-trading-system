@@ -4373,3 +4373,107 @@ passed 16/16, and
 analysis, reporting, benchmarking, workers, schedulers and model training
 were not run. Remaining gates include the separately authorized real worker
 acceptance/replay run and downstream analytical/reporting acceptance.
+
+## 17.84 Versioned v1.05 normalized-admission decision — 2026-12-16
+
+A complete read-only sweep examined the 301 current CSV source-path heads in
+these three exact STOPPED runs, all catalogued as LIVE / HFMarketsKE-Live2 /
+XAUUSD / collector 1.05:
+
+- `20261116_125446_93500228` — 126 paths;
+- `20261118_215514_99190` — 33 paths;
+- `20261118_215906_331088` — 142 paths.
+
+For every path, the sweep verified the catalogue head/object identity, SHA-256,
+original size, observation count, archive-root containment, gzip decompression,
+UTF-8-SIG decoding, CSV parsing, source-family header contract and row widths.
+It examined all 301 current objects, not one sample per family. Results:
+
+- 301/301 archive objects passed decompressed-size and SHA-256 verification;
+- 301/301 paths mapped to one of the ten registered CSV families;
+- zero ordered-header or required-header mismatches;
+- zero NUL-containing rows, missing headers, CSV parse errors or unknown
+  families;
+- exactly one structural anomaly: `events.csv` in run
+  `20261116_125446_93500228`, logical data-record ordinal 3, has 16 fields
+  against the 15-field event contract. The other 19 records in that file have
+  the expected width.
+
+The malformed record remains part of the immutable archived object. It is not
+repaired, truncated, shifted, reserialized or converted into an event fact.
+
+All three v1.05 `manifest.csv` objects passed catalogue integrity and manifest
+identity checks. Each contains 30 field/value records and 28 unique field names;
+`run_status` occurs three times with the exact history
+`STARTING`, `RUNNING`, `STOPPED`. The singleton identity values are
+`JollaGoldReadOnlyCollector`, collector version `1.05`, the exact catalogue run
+ID, `LIVE`, `HFMarketsKE-Live2`, and configured symbol `XAUUSD`. The v1.05 field
+set does not contain the later per-symbol tick-stream transition/final-state
+telemetry. Its absence is a versioned schema fact, not permission to synthesize
+those values.
+
+### Decision
+
+Support both collector versions `1.05` and `1.06` in normalized CSV admission,
+with the version obtained from the SQLite catalogue `runs.collector_version`
+field and carried by the verified source descriptor. The manifest's singleton
+`collector_version` must exactly equal that catalogued value. Unsupported
+versions, missing/invalid catalogue versions, and catalogue/manifest
+mismatches fail closed. The selection JSON does not override or supply this
+identity.
+
+The ten v1.05 CSV families use the same header/required-field contracts that
+passed the complete 301-file sweep. Manifest projection remains version-aware:
+existing v1.06 tick-stream transition/final-state validation remains intact;
+v1.05 does not gain fabricated v1.06 telemetry or inferred final tick states.
+The run's collector version and all original manifest field/value occurrences
+remain preserved.
+
+The one known malformed event row receives a narrowly scoped occurrence-level
+rejection, not a source-file bypass. Only this combination is eligible for the
+special handling: run `LIVE|HFMarketsKE-Live2|20261116_125446_93500228`, path
+`events.csv`, logical data-record ordinal 3, exactly one surplus field. The
+normal event converter still checks the row's run identity against the
+catalogued run. The writer records a `REJECTED` event-quality occurrence with a
+surplus-field issue and no matching `collector_events` fact. The source epoch,
+source object ID/hash and ordinal preserve its provenance. The other 19 rows
+are converted under the ordinary event contract. Any other surplus row, any
+short/blank row, identity failure, invalid CSV quoting/encoding, or archive
+integrity failure retains the existing fail-closed behavior and transaction
+rollback.
+
+This uses the existing schema-v2 `REJECTED` occurrence state and its invariant
+that rejected occurrences have no fact row. No schema migration or relaxed
+source-wide parser is authorized by this decision.
+
+### Selection and remaining boundaries
+
+The initial normalized selection remains the four STOPPED runs only: the three
+v1.05 runs above plus STOPPED v1.06 run `20261207_222820_108564573`, for 426
+current CSV paths. The five RUNNING runs remain outside this selection. Their
+immutable observations and revisions stay archived, but a separate reviewed
+partial-snapshot policy is required before normalized admission; no RUNNING
+status is promoted or inferred as STOPPED.
+
+This decision authorizes implementation and isolated scratch-profile
+validation only. It does not authorize ingestion into or replacement of the
+canonical `research.duckdb`, changes to the raw archive, live MT5 collection,
+trading, model training, or downstream analytical claims. Existing v1.06
+scratch evidence and the canonical database remain separate and unchanged until
+a distinct promotion decision.
+
+### Plan challenge
+
+- Do not merely replace the v1.06 constant with an allowed-version set. Bind
+  catalogue `runs.collector_version` to every verified source and require the
+  manifest value to match it exactly.
+- Do not infer the four v1.06-only tick-stream telemetry fields for v1.05.
+- Do not silently drop the entire 20-row event file or reinterpret its
+  over-wide row. Persist one rejected occurrence and no fact, under the exact
+  run/path/ordinal/width allowlist above.
+- Do not generalize the exception to other event files or source families.
+- Do not call a structural sweep normalized acceptance. Acceptance still
+  requires focused version/rejection/replay tests, selection resolution,
+  plan-only validation, real converters in a new isolated scratch database,
+  provenance/quality checks and exact preservation of all pre-existing
+  canonical rows. RUNNING policy and canonical promotion remain separate gates.
