@@ -4363,3 +4363,43 @@ The comprehensive 301-path v1.05 archive sweep is still pending. Passing unit
 and regression suites does not establish the contents or eligibility of all
 301 archived source objects. Hold v1.05 selection resolution and all normalized
 batch ingestion until the full sweep and anomaly review pass.
+
+## 16.8.93 Quality-preserving STOPPED-run normalized-ingestion policy — 2026-12-16
+
+This decision supersedes the run-wide completeness exclusion in §§16.8.91–.92
+only insofar as it blocked otherwise verifiable source paths from STOPPED
+runs. The corrected v1.05 sweep passed **301/301** current path heads with
+catalogue integrity `ok`, zero unexpected structural findings and one
+SHA-bound 16/15-field `events.csv` occurrence at ordinal 3 of
+`20261116_125446_93500228`. Its existing adapter retains one `REJECTED`
+occurrence/no fact; raw bytes are unchanged.
+
+The three STOPPED v1.05 runs are retained as separate quality populations:
+(1) 126 heads, 4,438 tick rows and a partial API error 4403 with
+`INITIAL_WINDOW`/cursor-pause evidence; (2) 33 heads, no tick CSV and one
+API error 4022 with zero persisted ticks; (3) 142 heads, 14 tick files,
+280,037 ticks and 97,319 contiguous successful poll metrics, with 97,318
+verified boundaries plus one initial boundary. The third run's 97,321
+returned/persisted difference exactly matches per-poll cursor overlap counts.
+Its disconnect/reconnect and 46,677 ms timer lag remain recorded evidence.
+
+Include all current heads from the four exact STOPPED runs: 301 v1.05 plus
+125 v1.06 (`20261207_222820_108564573`) = **426 CSV heads**. The five
+RUNNING runs remain excluded. Missing families are coverage facts, not a
+run-wide rejection rule; never synthesize missing facts.
+
+For each selected path, retain exact current-head/catalogue identity, archive
+hash/size/gzip integrity, strict logical CSV/header checks, observation history,
+checkpoint-prefix validation and normal source admission. Resolve an exact
+operator-reviewed manifest and pass worker `--plan-only` against a new
+isolated schema-v2 scratch DB. A path returning `QUARANTINE`, `BLOCKED` or
+`REJECTED_SCOPE` must be reviewed; no bypass or silent omission.
+
+Then use normal converters: facts remain `ACCEPTED` or `DEGRADED` according
+to evidence; rejected occurrences remain `REJECTED` with issue codes and
+source-object/ordinal lineage and no fact. Keep raw bytes unchanged. Audit
+fact/quality counts, provenance, missing tick coverage, tick/poll
+reconciliation, rejected event handling and NOOP replay. Preserve the existing
+v1.06 scratch and canonical database; the new combined profile is scratch
+validation only. RUNNING admission, canonical promotion and complete-history
+claims remain separate decisions.
