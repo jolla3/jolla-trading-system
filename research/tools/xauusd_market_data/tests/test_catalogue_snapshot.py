@@ -249,7 +249,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
                 values[14] = "1794613499938"
                 values.append("1794614399938")
             lines.append(",".join(values))
-        data = ("\\n".join(lines) + "\\n").encode("utf-8")
+        data = ("\n".join(lines) + "\n").encode("utf-8")
         digest = hashlib.sha256(data).hexdigest()
         archive_path = self.archive_root / "known-v105-events.csv.gz"
         archive_path.write_bytes(gzip.compress(data, mtime=0))
