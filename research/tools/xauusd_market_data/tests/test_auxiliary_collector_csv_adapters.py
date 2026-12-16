@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
 if str(TOOL_DIR) not in sys.path:
@@ -943,24 +944,40 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             1,
         )
 
-    def test_v105_allowlisted_surplus_event_is_rejected_with_provenance_and_replays(self) -> None:
-        buffer = io.StringIO(newline="")
-        writer = csv.writer(buffer, lineterminator="\n")
-        writer.writerow(COLLECTOR_EVENTS_V1_HEADERS)
+    def test_v105_allowlisted_shifted_event_is_rejected_with_provenance_and_replays(self) -> None:
+        run_suffix = "20261116_125446_93500228"
+        lines = [",".join(COLLECTOR_EVENTS_V1_HEADERS)]
         for ordinal in range(1, 21):
-            row = event_row(run_id="20261116_125446_93500228", poll_sequence=str(ordinal))
+            row = event_row(
+                run_id=run_suffix,
+                poll_sequence=str(ordinal),
+                code="TICK_CURSOR_PAUSED_COPY_ERROR" if ordinal == 3 else "COLLECTOR_STARTED",
+                symbol="XAUUSD" if ordinal == 3 else "",
+                detail="Rows were preserved" if ordinal == 3 else "",
+            )
             values = [row[name] for name in COLLECTOR_EVENTS_V1_HEADERS]
             if ordinal == 3:
-                values.append("unmapped-extra-value")
-            writer.writerow(values)
-        raw = buffer.getvalue().encode("utf-8")
+                # Reproduce the archived unquoted comma inside detail. The
+                # parser sees the run suffix in batch_sequence, one column late.
+                values[11] = (
+                    " but CopyTicks reported an error; continuity is unproven so cursor will not advance"
+                )
+                values[12] = run_suffix
+                values[13] = "1"
+                values[14] = "1794613499938"
+                values.append("1794614399938")
+            lines.append(",".join(values))
+        raw = ("\n".join(lines) + "\n").encode("utf-8")
         source, context = self._allowlisted_v105_event_context(
             raw=raw,
             epoch="v105-known-malformed-event-epoch",
             complete_records=20,
         )
 
-        result = self.run_in_transaction(write_collector_events_archive_facts, context)
+        with patch("collector_events_storage.KNOWN_V105_MALFORMED_EVENT_SHA256", source.sha256), patch(
+            "auxiliary_csv_writer.KNOWN_V105_MALFORMED_EVENT_SHA256", source.sha256
+        ):
+            result = self.run_in_transaction(write_collector_events_archive_facts, context)
         self.assertEqual(
             (result.occurrence_count, result.accepted_count, result.degraded_count,
              result.rejected_count, result.fact_count),
@@ -1030,8 +1047,11 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             epoch="v105-allowlist-no-longer-matches-epoch",
             complete_records=3,
         )
-        with self.assertRaisesRegex(RuntimeError, "no longer has exactly one surplus field"):
-            self.run_in_transaction(write_collector_events_archive_facts, context)
+        with patch("collector_events_storage.KNOWN_V105_MALFORMED_EVENT_SHA256", source.sha256), patch(
+            "auxiliary_csv_writer.KNOWN_V105_MALFORMED_EVENT_SHA256", source.sha256
+        ):
+            with self.assertRaisesRegex(RuntimeError, "no longer has exactly one surplus field"):
+                self.run_in_transaction(write_collector_events_archive_facts, context)
         self.assertEqual(
             self.db.execute(
                 f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE} WHERE source_epoch_id=?",
