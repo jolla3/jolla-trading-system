@@ -33,6 +33,7 @@ from collector_csv_contracts import (
     SESSIONS_SOURCE_CONTRACT,
     SYMBOL_SPECIFICATION_SOURCE_CONTRACT,
     COLLECTOR_EVENTS_SOURCE_CONTRACT,
+    KNOWN_V105_MALFORMED_EVENT_SHA256,
     MANIFEST_HISTORY_SOURCE_CONTRACT,
     POLL_METRICS_SOURCE_CONTRACT,
     QUOTE_SNAPSHOT_SOURCE_CONTRACT,
@@ -279,6 +280,7 @@ def write_auxiliary_csv_archive_facts(
         or context.key.run_id != "LIVE|HFMarketsKE-Live2|20261116_125446_93500228"
         or context.key.source_relative_path != "events.csv"
         or context.verified_source.catalogued_collector_version != "1.05"
+        or context.verified_source.sha256 != KNOWN_V105_MALFORMED_EVENT_SHA256
         or rejected_surplus_field_ordinals != frozenset({3})
     ):
         raise CollectorCsvWriteError("surplus-row rejection policy is not valid for this exact catalogued event source")
