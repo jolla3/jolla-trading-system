@@ -4376,25 +4376,30 @@ acceptance/replay run and downstream analytical/reporting acceptance.
 
 ## 17.84 Versioned v1.05 normalized-admission decision — 2026-12-16
 
-A complete read-only sweep examined the 301 current CSV source-path heads in
-these three exact STOPPED runs, all catalogued as LIVE / HFMarketsKE-Live2 /
-XAUUSD / collector 1.05:
+A read-only compatibility probe examined representative source files: one
+sample for each of the ten registered CSV families in each of these three
+exact STOPPED runs, all catalogued as LIVE / HFMarketsKE-Live2 / XAUUSD /
+collector 1.05. The 301 current path-head totals are known from the catalogue,
+but the comprehensive all-path sweep has not yet been run:
 
 - `20261116_125446_93500228` — 126 paths;
 - `20261118_215514_99190` — 33 paths;
 - `20261118_215906_331088` — 142 paths.
 
-For every path, the sweep verified the catalogue head/object identity, SHA-256,
-original size, observation count, archive-root containment, gzip decompression,
-UTF-8-SIG decoding, CSV parsing, source-family header contract and row widths.
-It examined all 301 current objects, not one sample per family. Results:
+The probe verified catalogue identity, archive hash/size, gzip decompression,
+UTF-8-SIG decoding, CSV parsing and header/row shape for those representative
+samples. Sampled family headers matched the current adapters, and no NULs were
+found in the sampled files. The complete `events.csv` in the first run was
+examined separately and contains 20 records; exactly one structural anomaly
+was found there: logical data-record ordinal 3 has 16 fields against the
+15-field event contract. The other 19 event records have the expected width.
 
-- 301/301 archive objects passed decompressed-size and SHA-256 verification;
-- 301/301 paths mapped to one of the ten registered CSV families;
-- zero ordered-header or required-header mismatches;
-- zero NUL-containing rows, missing headers, CSV parse errors or unknown
-  families;
-- exactly one structural anomaly: `events.csv` in run
+The comprehensive read-only sweep of all 301 current path heads remains
+pending. Therefore, no claim is made yet that all 301 objects pass archive
+integrity, CSV parsing, NUL checks, row-width checks or family contracts.
+Before creating or resolving the v1.05 selection manifest, rerun the
+comprehensive sweep over all 301 current path heads and disposition every
+anomaly. Exactly one structural anomaly is confirmed in the examined event file:
   `20261116_125446_93500228`, logical data-record ordinal 3, has 16 fields
   against the 15-field event contract. The other 19 records in that file have
   the expected width.
@@ -4422,8 +4427,9 @@ versions, missing/invalid catalogue versions, and catalogue/manifest
 mismatches fail closed. The selection JSON does not override or supply this
 identity.
 
-The ten v1.05 CSV families use the same header/required-field contracts that
-passed the complete 301-file sweep. Manifest projection remains version-aware:
+The sampled v1.05 files show matching family headers against the current
+adapters; the remaining 301-path sweep must confirm this across every object.
+Manifest projection remains version-aware:
 existing v1.06 tick-stream transition/final-state validation remains intact;
 v1.05 does not gain fabricated v1.06 telemetry or inferred final tick states.
 The run's collector version and all original manifest field/value occurrences
@@ -4448,9 +4454,12 @@ source-wide parser is authorized by this decision.
 
 ### Selection and remaining boundaries
 
-The initial normalized selection remains the four STOPPED runs only: the three
-v1.05 runs above plus STOPPED v1.06 run `20261207_222820_108564573`, for 426
-current CSV paths. The five RUNNING runs remain outside this selection. Their
+The planned candidate batch is the four STOPPED runs only: the three v1.05
+runs above plus STOPPED v1.06 run `20261207_222820_108564573`, for 426 current
+CSV path heads. The three-hundred-and-one v1.05 paths are not cleared for
+admission until the pending full sweep passes and all anomalies are explicitly
+dispositioned. No v1.05 selection manifest should be resolved or ingested
+before that gate. The five RUNNING runs remain outside this batch. Their
 immutable observations and revisions stay archived, but a separate reviewed
 partial-snapshot policy is required before normalized admission; no RUNNING
 status is promoted or inferred as STOPPED.

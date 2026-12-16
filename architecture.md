@@ -4244,16 +4244,21 @@ acceptance, replay and downstream analytical gates remain open.
 
 ### Evidence and scope
 
-A read-only full sweep validated all 301 current CSV path heads across the three
-STOPPED v1.05 runs `20261116_125446_93500228` (126 paths),
-`20261118_215514_99190` (33), and `20261118_215906_331088` (142). Each
-catalogue head/object ID, SHA-256, original size, single-observation lineage,
-gzip payload, UTF-8-SIG decode and CSV parse passed. All ten source families
-matched their registered ordered/required-header contract. There were no NUL
-rows, missing headers, parse errors, unknown families or archive integrity
-failures. One event row is over-wide: `events.csv`, run
-`20261116_125446_93500228`, logical ordinal 3, 16 fields rather than 15; its
-other 19 rows have the expected width.
+A read-only compatibility probe examined one representative file for each of
+the ten registered CSV families in each of the three STOPPED v1.05 runs
+`20261116_125446_93500228` (126 paths), `20261118_215514_99190` (33), and
+`20261118_215906_331088` (142). The sampled catalogue identities, hashes/sizes,
+gzip payloads, UTF-8-SIG decoding and CSV parsing passed; sampled headers
+matched the current family adapters, and no NULs were found in sampled files.
+The complete `events.csv` in run `20261116_125446_93500228` was examined: it
+has 20 records, with logical ordinal 3 containing 16 fields rather than 15;
+the other 19 records have the expected width.
+
+The comprehensive sweep of all 301 current v1.05 path heads has NOT yet been
+run. Its archive integrity, all-row shape, NUL, CSV parse and family-contract
+results are unknown. This full sweep is a hard gate before resolving a v1.05
+selection manifest or admitting its data. Do not infer all-path cleanliness
+from representative samples.
 
 The three manifests each have 30 field/value records, 28 unique fields and a
 three-entry `STARTING` → `RUNNING` → `STOPPED` history. Their identity is
@@ -4275,8 +4280,9 @@ name, run ID, account mode and server checks. The run-scope projection must
 reconfirm the same equality. A missing/unsupported catalogue value or any
 manifest mismatch is structural/integrity failure, not a DEGRADED scope.
 
-Keep the common ten-family CSV contracts that passed the full v1.05 sweep.
-The manifest schema remains an append-only two-column `field,value` history.
+Keep the common ten-family CSV contracts provisionally supported by the
+representative v1.05 header probe, subject to the pending all-path sweep. The
+manifest schema remains an append-only two-column `field,value` history.
 For v1.05, missing v1.06-specific tick telemetry is expected and no tick state
 or final cursor value may be synthesized. For v1.06, retain the current
 transition sequencing, symbol binding, final status/cursor pairing and
@@ -4309,10 +4315,12 @@ and ordinal.
 
 ### Admission boundary and plan challenge
 
-The selected batch is the four STOPPED runs only: 301 v1.05 paths plus 125
-v1.06 paths, 426 current paths total. The five RUNNING runs, including all
-revision observations, remain outside normalized admission until a separately
-reviewed partial-snapshot contract exists. Existing quality statuses such as
+The planned candidate batch is the four STOPPED runs only: 301 v1.05 path
+heads plus 125 v1.06 path heads, 426 total. The v1.05 portion is not cleared
+for admission until the pending 301-path sweep and anomaly disposition pass.
+The five RUNNING runs, including all revision observations, remain outside
+normalized admission until a separately reviewed partial-snapshot contract
+exists. Existing quality statuses such as
 DEGRADED are retained as evidence and must not be confused with automatic
 ineligibility or data deletion.
 

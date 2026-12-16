@@ -1204,11 +1204,12 @@ acceptance and downstream analysis/reporting remain separate gates.
 
 ## 90. Version-bound v1.05 normalized admission — 2026-12-16
 
-Read-only sweep passed 301/301 current CSV objects across the three STOPPED
-v1.05 XAUUSD runs: archive hash/size, gzip, CSV parse and all ten family header
-contracts passed. One anomaly remains explicit: `events.csv` in
-`20261116_125446_93500228`, logical row 3, has 16 rather than 15 fields; the
-other 19 event rows are valid. Each v1.05 manifest has 30 records / 28 unique
+A representative compatibility probe checked one sample per registered CSV
+family in each of the three STOPPED v1.05 runs. Sampled hashes/sizes, gzip, CSV
+parsing and headers passed, with no sampled NUL rows. The complete `events.csv`
+in `20261116_125446_93500228` has 20 records; ordinal 3 has 16 rather than 15
+fields, and the other 19 records have the expected width. The full 301-path
+sweep is still pending, so no all-path pass is claimed. Each v1.05 manifest has 30 records / 28 unique
 fields and the exact LIVE / HFMarketsKE-Live2 / XAUUSD / collector 1.05
 identity.
 
@@ -1219,6 +1220,8 @@ v1.05 event as a `REJECTED` quality occurrence with no fact, only for the exact
 run/path/ordinal 3 and exactly one surplus field. All other structural errors
 remain fail-closed; schema v2 already supports this without migration.
 
-Next batch: four STOPPED runs / 426 current CSV paths. Five RUNNING runs remain
-excluded pending a separate partial-snapshot policy. Validate in a new isolated
-scratch database; do not change raw archive or canonical DuckDB.
+Planned candidate: four STOPPED runs / 426 current CSV heads. Do not resolve
+or ingest the 301 v1.05 paths until their full sweep and anomaly disposition
+pass. Five RUNNING runs remain excluded pending a separate partial-snapshot
+policy. Validate in a new isolated scratch database; do not change raw archive
+or canonical DuckDB.
