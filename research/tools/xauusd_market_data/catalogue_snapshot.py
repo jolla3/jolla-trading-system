@@ -34,6 +34,15 @@ from source_admission import (
 )
 from collector_csv_contracts import (
     CLOCK_SAMPLE_SOURCE_NAMESPACE,
+    COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+    COLLECTOR_EVENTS_V1_HEADERS,
+    KNOWN_V105_MALFORMED_EVENT_DETAIL_PREFIX,
+    KNOWN_V105_MALFORMED_EVENT_ORDINAL,
+    KNOWN_V105_MALFORMED_EVENT_PATH,
+    KNOWN_V105_MALFORMED_EVENT_RUN_ID,
+    KNOWN_V105_MALFORMED_EVENT_RUN_ID_FIELD,
+    KNOWN_V105_MALFORMED_EVENT_SHA256,
+    KNOWN_V105_MALFORMED_EVENT_SURPLUS_FIELD,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
     SOURCE_CONTRACTS,
     SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS,
@@ -1016,6 +1025,7 @@ def _parse_tick_csv(
     allow_incomplete_tail: bool,
     ends_with_line_terminator: bool,
     contract: CsvSourceContract = TICK_SOURCE_CONTRACT,
+    allow_known_malformed_event_row: bool = False,
 ) -> _VerifiedObject:
     observed_rows = 0
     complete_records = 0
@@ -1043,6 +1053,14 @@ def _parse_tick_csv(
 
             fingerprint = header_fingerprint(headers)
             sentinel = object()
+            exact_malformed_event_object = (
+                allow_known_malformed_event_row
+                and contract.source_namespace == COLLECTOR_EVENTS_SOURCE_NAMESPACE
+                and tuple(headers) == COLLECTOR_EVENTS_V1_HEADERS
+                and metadata.run_id == KNOWN_V105_MALFORMED_EVENT_RUN_ID
+                and metadata.relative_path == KNOWN_V105_MALFORMED_EVENT_PATH
+                and metadata.sha256 == KNOWN_V105_MALFORMED_EVENT_SHA256
+            )
 
             try:
                 for row in records:
@@ -1055,10 +1073,29 @@ def _parse_tick_csv(
                             f"CSV record {row_number} is blank in {path}",
                         )
                     if row.has_surplus_fields:
-                        raise CatalogueIntegrityError(
-                            "CSV_ROW_SHAPE_INVALID",
-                            f"CSV record {row_number} has extra fields in {path}",
+                        exact_malformed_row = (
+                            exact_malformed_event_object
+                            and row.data_record_ordinal == KNOWN_V105_MALFORMED_EVENT_ORDINAL
+                            and len(row.surplus_fields) == 1
+                            and row.surplus_fields[0] == KNOWN_V105_MALFORMED_EVENT_SURPLUS_FIELD
+                            and not row.has_missing_fields
+                            and row.get("code") == "TICK_CURSOR_PAUSED_COPY_ERROR"
+                            and row.get("symbol") == "XAUUSD"
+                            and row.get("detail") == KNOWN_V105_MALFORMED_EVENT_DETAIL_PREFIX
+                            and row.get("run_id") == KNOWN_V105_MALFORMED_EVENT_RUN_ID_FIELD
+                            and row.get("batch_sequence") == source_run_id
+                            and row.get("interval_start_msc") == "1"
+                            and row.get("interval_end_msc") == "1794613499938"
                         )
+                        if not exact_malformed_row:
+                            raise CatalogueIntegrityError(
+                                "CSV_ROW_SHAPE_INVALID",
+                                f"CSV record {row_number} has extra fields in {path}",
+                            )
+                        # Count the complete logical occurrence for provenance. The
+                        # event writer still persists it as REJECTED with no fact.
+                        complete_records += 1
+                        continue
 
                     has_missing_cells = row.has_missing_fields or any(
                         value is None for value in row.values()
@@ -1189,6 +1226,7 @@ def _verify_object(
     source_run_id: str,
     cache: dict[str, _VerifiedObject],
     contract: CsvSourceContract = TICK_SOURCE_CONTRACT,
+    allow_known_malformed_event_row: bool = False,
 ) -> _VerifiedObject:
     cached = cache.get(metadata.source_object_id)
     if cached is not None:
@@ -1204,6 +1242,7 @@ def _verify_object(
         allow_incomplete_tail=True,
         ends_with_line_terminator=ends_with_line_terminator,
         contract=contract,
+        allow_known_malformed_event_row=allow_known_malformed_event_row,
     )
     cache[metadata.source_object_id] = verified
     return verified
@@ -1299,10 +1338,17 @@ def build_path_snapshot(
     )
     cache: dict[str, _VerifiedObject] = {}
     head_observation = view.head_observation
+    allow_known_malformed_event_row = (
+        view.collector_version == "1.05"
+        and key.run_id == KNOWN_V105_MALFORMED_EVENT_RUN_ID
+        and key.source_relative_path == KNOWN_V105_MALFORMED_EVENT_PATH
+        and contract.source_namespace == COLLECTOR_EVENTS_SOURCE_NAMESPACE
+    )
 
     if reconciliation:
         current_verified = _verify_object(
-            archive_root, head_observation.object, view.source_run_id, cache, contract
+            archive_root, head_observation.object, view.source_run_id, cache, contract,
+            allow_known_malformed_event_row=allow_known_malformed_event_row,
         )
         revisions = tuple(
             _revision(
@@ -1318,7 +1364,8 @@ def build_path_snapshot(
         verified_by_id: dict[str, _VerifiedObject] = {}
         for item in view.observations:
             verified_by_id[item.source_object_id] = _verify_object(
-                archive_root, item.object, view.source_run_id, cache, contract
+                archive_root, item.object, view.source_run_id, cache, contract,
+                allow_known_malformed_event_row=allow_known_malformed_event_row,
             )
         current_verified = verified_by_id[head_observation.source_object_id]
         revisions = tuple(
@@ -1336,7 +1383,8 @@ def build_path_snapshot(
                 "Accepted checkpoint object is missing from the captured SQLite metadata snapshot",
             )
         accepted_verified = _verify_object(
-            archive_root, accepted_metadata, view.source_run_id, cache, contract
+            archive_root, accepted_metadata, view.source_run_id, cache, contract,
+            allow_known_malformed_event_row=allow_known_malformed_event_row,
         )
         if (
             accepted_metadata.source_object_id != checkpoint.source_object_id
@@ -1353,7 +1401,8 @@ def build_path_snapshot(
         verified_by_id: dict[str, _VerifiedObject] = {}
         for item in view.observations:
             verified_by_id[item.source_object_id] = _verify_object(
-                archive_root, item.object, view.source_run_id, cache, contract
+                archive_root, item.object, view.source_run_id, cache, contract,
+                allow_known_malformed_event_row=allow_known_malformed_event_row,
             )
         if head_observation.source_object_id == checkpoint.source_object_id:
             current_verified = accepted_verified
