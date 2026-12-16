@@ -1236,3 +1236,24 @@ Focused regression: **160/160 passed across 7 suites**, Python 3.13.18 and
 DuckDB 2.0.0. Tests used temporary fixtures only; no user archive or canonical
 DuckDB was ingested or modified. The comprehensive v1.05 301-path archive
 sweep remains mandatory before selection resolution or batch ingestion.
+
+## 92. Quality-preserving STOPPED-run ingestion decision — 2026-12-16
+
+The corrected v1.05 sweep passed **301/301** current path heads: zero
+unexpected structural findings and one exact SHA-bound malformed event row.
+Include all current heads from the four STOPPED runs (301 v1.05 + 125 v1.06 =
+**426 CSV heads**) rather than rejecting an entire run because a source family
+is missing or degraded.
+
+Keep verifiable facts as `ACCEPTED` or `DEGRADED`; keep invalid occurrences
+as `REJECTED` with source lineage and no fact. Missing families create no
+synthetic data. The three v1.05 populations retain 4,438 partial-copy ticks,
+33 paths with zero ticks, and 280,037 ticks with successful verified poll
+boundaries and recorded timer-lag evidence. The malformed event remains one
+rejected occurrence/no fact.
+
+Resolve the exact 426-head manifest, pass worker `--plan-only` admission,
+then ingest with ordinary converters into a new isolated combined scratch DB.
+Keep the existing v1.06 scratch and canonical `research.duckdb` unchanged.
+The five RUNNING runs remain excluded; canonical promotion is a later,
+separate decision.
