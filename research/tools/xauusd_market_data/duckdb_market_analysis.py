@@ -597,6 +597,10 @@ def load_run_analysis(db_path: str | Path, run_id: str) -> RunAnalysisInput:
     """Load and validate one exact XAUUSD collector run from a read-only DuckDB."""
     if not isinstance(run_id, str) or not run_id.strip():
         raise DuckDBAnalysisError("run_id must be a nonblank exact collector run identifier")
+    if not run_id.startswith("LIVE|HFMarketsKE-Live2|"):
+        raise DuckDBAnalysisError(
+            "only LIVE|HFMarketsKE-Live2| XAUUSD collector runs are authorized"
+        )
     path = Path(db_path).expanduser()
     if not path.is_file():
         raise DuckDBAnalysisError(f"database file does not exist: {path}")
