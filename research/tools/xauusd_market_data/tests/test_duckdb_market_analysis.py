@@ -407,6 +407,25 @@ class DuckDBAdapterIntegrationTests(unittest.TestCase):
             with self.assertRaises(adapter.DuckDBAnalysisError):
                 adapter.load_run_analysis(db_path, RUN_ID)
 
+    def test_rejected_quality_occurrence_without_fact_is_retained(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            db_path = Path(temporary) / "fixture.duckdb"
+            create_fixture_database(db_path)
+            connection = duckdb.connect(str(db_path))
+            connection.execute(
+                """
+                INSERT INTO tick_occurrence_quality VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "tick-epoch", 99, "tick-object", TICK_SHA,
+                    "REJECTED", '["INVALID_TICK_ROW"]',
+                ),
+            )
+            connection.close()
+            loaded = adapter.load_run_analysis(db_path, RUN_ID)
+            self.assertEqual(loaded.tick_quality["status_counts"]["REJECTED"], 1)
+            self.assertEqual(loaded.tick_quality["issue_code_counts"]["INVALID_TICK_ROW"], 1)
+
     def test_duplicate_quality_occurrence_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             db_path = Path(temporary) / "fixture.duckdb"
