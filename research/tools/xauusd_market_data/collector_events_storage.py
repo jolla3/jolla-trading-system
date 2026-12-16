@@ -8,6 +8,7 @@ import duckdb
 
 from collector_csv_common import (
     CollectorRowConversion,
+    CollectorRowStructuralError,
     conversion,
     optional_text,
     required_text,
@@ -18,15 +19,22 @@ from collector_csv_common import (
 from collector_csv_contracts import (
     COLLECTOR_EVENTS_SOURCE_CONTRACT,
     COLLECTOR_EVENTS_V1_HEADERS,
+    KNOWN_V105_MALFORMED_EVENT_DETAIL_PREFIX,
+    KNOWN_V105_MALFORMED_EVENT_ORDINAL,
+    KNOWN_V105_MALFORMED_EVENT_PATH,
+    KNOWN_V105_MALFORMED_EVENT_RUN_ID,
+    KNOWN_V105_MALFORMED_EVENT_RUN_ID_FIELD,
+    KNOWN_V105_MALFORMED_EVENT_SHA256,
+    KNOWN_V105_MALFORMED_EVENT_SURPLUS_FIELD,
 )
 from source_admission import FactWriteContext, FactWriteResult
 
 EVENT_QUALITY_TABLE = "collector_event_occurrence_quality"
 EVENT_FACT_TABLE = "collector_events"
 _KNOWN_MALFORMED_EVENT_ROW = (
-    "LIVE|HFMarketsKE-Live2|20261116_125446_93500228",
-    "events.csv",
-    3,
+    KNOWN_V105_MALFORMED_EVENT_RUN_ID,
+    KNOWN_V105_MALFORMED_EVENT_PATH,
+    KNOWN_V105_MALFORMED_EVENT_ORDINAL,
 )
 
 COLLECTOR_EVENTS_DDL = f"""
@@ -166,16 +174,56 @@ def write_collector_events_archive_facts(
             context.key.run_id == _KNOWN_MALFORMED_EVENT_ROW[0]
             and context.key.source_relative_path == _KNOWN_MALFORMED_EVENT_ROW[1]
             and context.verified_source.catalogued_collector_version == "1.05"
+            and context.verified_source.sha256 == KNOWN_V105_MALFORMED_EVENT_SHA256
         )
         else frozenset()
     )
+
+    def verified_event_converter(
+        row: Mapping[str, Any],
+        *,
+        data_record_ordinal: int,
+        expected_run_id: str,
+    ) -> CollectorRowConversion:
+        if rejected_surplus_field_ordinals and data_record_ordinal == KNOWN_V105_MALFORMED_EVENT_ORDINAL:
+            surplus = getattr(row, "surplus_fields", ())
+            if not (
+                len(surplus) == 1
+                and surplus[0] == KNOWN_V105_MALFORMED_EVENT_SURPLUS_FIELD
+                and row.get("code") == "TICK_CURSOR_PAUSED_COPY_ERROR"
+                and row.get("symbol") == "XAUUSD"
+                and row.get("detail") == KNOWN_V105_MALFORMED_EVENT_DETAIL_PREFIX
+                and row.get("run_id") == KNOWN_V105_MALFORMED_EVENT_RUN_ID_FIELD
+                and row.get("batch_sequence") == expected_run_id
+                and row.get("interval_start_msc") == "1"
+                and row.get("interval_end_msc") == "1794613499938"
+            ):
+                raise CollectorRowStructuralError(
+                    "the SHA-bound malformed event no longer has its exact shifted identity layout"
+                )
+            # The unquoted comma shifted the CSV run suffix into batch_sequence.
+            # Restore only the identity cell for the ordinary converter check;
+            # the generic writer then forces this occurrence to REJECTED/no-fact.
+            identity_checked_row = dict(row)
+            identity_checked_row["run_id"] = expected_run_id
+            return convert_collector_event_row(
+                identity_checked_row,
+                data_record_ordinal=data_record_ordinal,
+                expected_run_id=expected_run_id,
+            )
+        return convert_collector_event_row(
+            row,
+            data_record_ordinal=data_record_ordinal,
+            expected_run_id=expected_run_id,
+        )
+
     return write_auxiliary_csv_archive_facts(
         db,
         context,
         contract=COLLECTOR_EVENTS_SOURCE_CONTRACT,
         quality_table=EVENT_QUALITY_TABLE,
         fact_table=EVENT_FACT_TABLE,
-        converter=convert_collector_event_row,
+        converter=verified_event_converter,
         batch_size=batch_size,
         rejected_surplus_field_ordinals=rejected_surplus_field_ordinals,
     )
