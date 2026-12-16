@@ -74,8 +74,8 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self.db = sqlite3.connect(self.catalogue_path)
         self.db.execute(
             """
-            INSERT INTO runs (run_id, source_path, account_mode, server)
-            VALUES (?, ?, 'LIVE', 'HFMarketsKE-Live2')
+            INSERT INTO runs (run_id, source_path, account_mode, server, collector_version)
+            VALUES (?, ?, 'LIVE', 'HFMarketsKE-Live2', '1.06')
             """,
             (
                 RUN_ID,
@@ -97,7 +97,7 @@ class CatalogueSnapshotTests(unittest.TestCase):
             """
             CREATE TABLE runs (
                 run_id TEXT PRIMARY KEY, source_path TEXT NOT NULL,
-                account_mode TEXT, server TEXT
+                account_mode TEXT, server TEXT, collector_version TEXT
             );
             CREATE TABLE source_objects (
                 source_object_id TEXT PRIMARY KEY, run_id TEXT, relative_path TEXT,
@@ -301,6 +301,30 @@ class CatalogueSnapshotTests(unittest.TestCase):
         self.assertEqual(verified.observed_record_count, 1)
         self.assertEqual(verified.header_fingerprint, header_fingerprint(HEADERS))
         self.assertTrue(verified.ends_with_line_terminator)
+        self.assertEqual(verified.catalogued_collector_version, "1.06")
+
+    def test_supported_v105_catalogued_version_is_carried_on_verified_source(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
+            db.execute(
+                "UPDATE runs SET collector_version='1.05' WHERE run_id=?",
+                (RUN_ID,),
+            )
+        bundle = adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+        self.assertEqual(bundle.verified_tick_source.catalogued_collector_version, "1.05")
+
+    def test_unsupported_or_missing_catalogued_collector_version_is_integrity_failure(self) -> None:
+        self._add_revision(self._first_data(), "FIRST_SEEN", None)
+        for version in ("1.99", None):
+            with self.subTest(version=version):
+                with contextlib.closing(sqlite3.connect(self.catalogue_path)) as db, db:
+                    db.execute(
+                        "UPDATE runs SET collector_version=? WHERE run_id=?",
+                        (version, RUN_ID),
+                    )
+                with self.assertRaises(adapter.CatalogueIntegrityError) as caught:
+                    adapter.build_path_snapshot(self.catalogue_path, self.archive_root, KEY)
+                self.assertEqual(caught.exception.reason_code, "RUN_COLLECTOR_VERSION_UNSUPPORTED")
 
     def test_global_observation_id_gaps_are_valid(self) -> None:
         data = self._first_data()

@@ -170,6 +170,7 @@ class VerifiedTickSource:
     observed_record_count: int
     header_fingerprint: str
     ends_with_line_terminator: bool
+    catalogued_collector_version: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.archive_root, str) or not Path(self.archive_root).is_absolute():
@@ -203,6 +204,12 @@ class VerifiedTickSource:
             raise ValueError("verified source header fingerprint is required")
         if not isinstance(self.ends_with_line_terminator, bool):
             raise ValueError("ends_with_line_terminator must be boolean")
+        if self.catalogued_collector_version is not None and (
+            not isinstance(self.catalogued_collector_version, str)
+            or not self.catalogued_collector_version
+            or self.catalogued_collector_version != self.catalogued_collector_version.strip()
+        ):
+            raise ValueError("catalogued_collector_version must be non-empty trimmed text when present")
 
 
 @dataclass(frozen=True)

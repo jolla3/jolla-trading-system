@@ -59,11 +59,12 @@ def manifest_rows(
     *,
     configured_symbols: str = "XAUUSD",
     run_statuses: tuple[str, ...] = ("STARTING", "RUNNING"),
+    collector_version: str = "1.06",
     extra: tuple[tuple[str, str], ...] = (),
 ) -> list[tuple[str, str]]:
     rows = [
         ("collector_name", "JollaGoldReadOnlyCollector"),
-        ("collector_version", "1.06"),
+        ("collector_version", collector_version),
         ("run_id", SOURCE_RUN_ID),
         ("account_mode", "LIVE"),
         ("broker_company", "HFM"),
@@ -88,9 +89,10 @@ def manifest_rows(
                 ("start_server_time_calculated", STAMP),
                 ("start_last_quote_server_time", STAMP),
                 ("start_gmt_time", STAMP),
-                ("tick_stream_state_XAUUSD_1", "INITIALIZING"),
             ]
         )
+        if collector_version == "1.06":
+            rows.append(("tick_stream_state_XAUUSD_1", "INITIALIZING"))
     if run_statuses and run_statuses[-1] == "STOPPED":
         rows.extend(
             [
@@ -99,11 +101,16 @@ def manifest_rows(
                 ("stop_last_quote_server_time", STAMP),
                 ("stop_gmt_time", STAMP),
                 ("poll_count", "1"),
-                ("tick_stream_final_status_XAUUSD", "INITIALIZING"),
-                ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
                 ("deinit_local_time", STAMP),
             ]
         )
+        if collector_version == "1.06":
+            rows.extend(
+                [
+                    ("tick_stream_final_status_XAUUSD", "INITIALIZING"),
+                    ("tick_stream_final_cursor_stalled_XAUUSD", "false"),
+                ]
+            )
     rows.extend(extra)
     return rows
 
@@ -142,6 +149,7 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         raw: bytes,
         *,
         complete_records: int,
+        catalogued_collector_version: str = "1.06",
     ) -> VerifiedTickSource:
         digest = hashlib.sha256(raw).hexdigest()
         object_id = source_object_id(RUN_ID, self.relative_path, digest)
@@ -159,6 +167,7 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
             observed_record_count=complete_records,
             header_fingerprint=header_fingerprint(MANIFEST_HISTORY_V1_HEADERS),
             ends_with_line_terminator=raw.endswith((b"\n", b"\r")),
+            catalogued_collector_version=catalogued_collector_version,
         )
 
     def snapshot_for(
@@ -231,9 +240,14 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
         *,
         source_epoch_id: str = "manifest-test-epoch",
         decision_id: str = "manifest-test-baseline",
+        catalogued_collector_version: str = "1.06",
     ):
         raw = csv_bytes(rows)
-        source = self.make_source(raw, complete_records=len(rows))
+        source = self.make_source(
+            raw,
+            complete_records=len(rows),
+            catalogued_collector_version=catalogued_collector_version,
+        )
         snapshot = self.snapshot_for(
             source,
             observation_id=1,
@@ -331,6 +345,7 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
             {"field": "run_id", "value": SOURCE_RUN_ID},
             data_record_ordinal=1,
             expected_run_id=SOURCE_RUN_ID,
+            expected_collector_version="1.06",
         )
         self.assertEqual(converted.quality_status, "ACCEPTED")
         with self.assertRaises(CollectorRowStructuralError):
@@ -338,12 +353,59 @@ class ManifestHistoryAdapterTests(unittest.TestCase):
                 {"field": "run_id", "value": "other-run"},
                 data_record_ordinal=1,
                 expected_run_id=SOURCE_RUN_ID,
+                expected_collector_version="1.06",
             )
         with self.assertRaises(CollectorRowStructuralError):
             convert_manifest_history_row(
                 {"field": "server", "value": "OTHER-SERVER"},
                 data_record_ordinal=1,
                 expected_run_id=SOURCE_RUN_ID,
+                expected_collector_version="1.06",
+            )
+
+    def test_v105_manifest_is_verified_without_v106_tick_telemetry(self) -> None:
+        rows = manifest_rows(
+            collector_version="1.05",
+            run_statuses=("STARTING", "RUNNING", "STOPPED"),
+        )
+        self.assertFalse(any(field.startswith("tick_stream_") for field, _ in rows))
+        result, source, _ = self.admit_baseline(
+            rows,
+            source_epoch_id="manifest-v105-epoch",
+            decision_id="manifest-v105-baseline",
+            catalogued_collector_version="1.05",
+        )
+        self.assertEqual(result.action, AdmissionAction.BASELINE)
+        scope = self.scope_row("manifest-v105-epoch")
+        self.assertEqual(scope[0], "VERIFIED_XAUUSD")
+        self.assertEqual(scope[4], '["STARTING","RUNNING","STOPPED"]')
+        telemetry_count = self.db.execute(
+            f"SELECT COUNT(*) FROM {MANIFEST_FACT_TABLE} "
+            "WHERE source_epoch_id=? AND field LIKE 'tick_stream_%'",
+            ("manifest-v105-epoch",),
+        ).fetchone()[0]
+        self.assertEqual(telemetry_count, 0)
+        version_row = self.db.execute(
+            f"SELECT value FROM {MANIFEST_FACT_TABLE} "
+            "WHERE source_epoch_id=? AND field='collector_version'",
+            ("manifest-v105-epoch",),
+        ).fetchone()
+        self.assertEqual(version_row[0], "1.05")
+
+    def test_manifest_collector_version_must_match_catalogued_version(self) -> None:
+        with self.assertRaises(CollectorRowStructuralError):
+            convert_manifest_history_row(
+                {"field": "collector_version", "value": "1.05"},
+                data_record_ordinal=1,
+                expected_run_id=SOURCE_RUN_ID,
+                expected_collector_version="1.06",
+            )
+        with self.assertRaises(CollectorRowStructuralError):
+            convert_manifest_history_row(
+                {"field": "collector_version", "value": "1.06"},
+                data_record_ordinal=1,
+                expected_run_id=SOURCE_RUN_ID,
+                expected_collector_version="1.99",
             )
 
     def test_partial_starting_manifest_is_preserved_but_does_not_authorize_clocks(self) -> None:

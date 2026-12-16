@@ -140,7 +140,9 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
         self.db.close()
         self.temp.cleanup()
 
-    def add_epoch(self, namespace: str, relative_path: str, epoch_id: str) -> None:
+    def add_epoch(
+        self, namespace: str, relative_path: str, epoch_id: str, *, run_id: str = RUN_ID
+    ) -> None:
         self.db.execute(
             """
             INSERT INTO source_path_epochs (
@@ -149,7 +151,7 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             )
             VALUES (?, ?, ?, ?, 'ACTIVE', ?, current_timestamp)
             """,
-            (epoch_id, namespace, RUN_ID, relative_path, f"open-{epoch_id}"),
+            (epoch_id, namespace, run_id, relative_path, f"open-{epoch_id}"),
         )
 
     def make_source(
@@ -161,9 +163,11 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
         complete_records: int,
         observed_records: int | None = None,
         ends_with_line_terminator: bool | None = None,
+        run_id: str = RUN_ID,
+        catalogued_collector_version: str | None = None,
     ) -> VerifiedTickSource:
         digest = hashlib.sha256(raw).hexdigest()
-        object_id = source_object_id(RUN_ID, relative_path, digest)
+        object_id = source_object_id(run_id, relative_path, digest)
         archive_relative = f"objects/{object_id}.csv.gz"
         archive_path = self.archive_root / archive_relative
         archive_path.parent.mkdir(parents=True, exist_ok=True)
@@ -187,6 +191,7 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             observed_record_count=observed_records,
             header_fingerprint=header_fingerprint(headers),
             ends_with_line_terminator=ends_with_line_terminator,
+            catalogued_collector_version=catalogued_collector_version,
         )
 
     def context(
@@ -201,10 +206,11 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
         previous_hash: str | None,
         expected_start: int,
         expected_end: int,
+        run_id: str = RUN_ID,
     ) -> FactWriteContext:
         return FactWriteContext(
             action="BASELINE" if previous_records == 0 else "APPEND",
-            key=SourcePathKey(namespace, RUN_ID, relative_path),
+            key=SourcePathKey(namespace, run_id, relative_path),
             source_epoch_id=epoch_id,
             verified_source=source,
             previous_accepted_record_count=previous_records,
@@ -213,6 +219,43 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
             expected_ordinal_start=expected_start,
             expected_ordinal_end=expected_end,
         )
+
+    def _allowlisted_v105_event_context(
+        self,
+        *,
+        raw: bytes,
+        epoch: str,
+        complete_records: int,
+    ):
+        run_id = "LIVE|HFMarketsKE-Live2|20261116_125446_93500228"
+        relative = "events.csv"
+        self.add_epoch(
+            COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative,
+            epoch,
+            run_id=run_id,
+        )
+        source = self.make_source(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            raw=raw,
+            complete_records=complete_records,
+            run_id=run_id,
+            catalogued_collector_version="1.05",
+        )
+        context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path=relative,
+            epoch_id=epoch,
+            source=source,
+            previous_records=0,
+            previous_size=0,
+            previous_hash=None,
+            expected_start=1,
+            expected_end=complete_records,
+            run_id=run_id,
+        )
+        return source, context
 
     def run_in_transaction(self, callback, context):
         self.db.execute("BEGIN TRANSACTION")
@@ -898,6 +941,110 @@ class AuxiliaryCollectorCsvAdapterTests(unittest.TestCase):
         self.assertEqual(
             self.db.execute(f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE}").fetchone()[0],
             1,
+        )
+
+    def test_v105_allowlisted_surplus_event_is_rejected_with_provenance_and_replays(self) -> None:
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer, lineterminator="\n")
+        writer.writerow(COLLECTOR_EVENTS_V1_HEADERS)
+        for ordinal in range(1, 21):
+            row = event_row(run_id="20261116_125446_93500228", poll_sequence=str(ordinal))
+            values = [row[name] for name in COLLECTOR_EVENTS_V1_HEADERS]
+            if ordinal == 3:
+                values.append("unmapped-extra-value")
+            writer.writerow(values)
+        raw = buffer.getvalue().encode("utf-8")
+        source, context = self._allowlisted_v105_event_context(
+            raw=raw,
+            epoch="v105-known-malformed-event-epoch",
+            complete_records=20,
+        )
+
+        result = self.run_in_transaction(write_collector_events_archive_facts, context)
+        self.assertEqual(
+            (result.occurrence_count, result.accepted_count, result.degraded_count,
+             result.rejected_count, result.fact_count),
+            (20, 19, 0, 1, 19),
+        )
+        occurrence = self.db.execute(
+            f"SELECT source_object_id, source_sha256, quality_status, issue_codes_json "
+            f"FROM {EVENT_QUALITY_TABLE} WHERE source_epoch_id=? AND data_record_ordinal=3",
+            ("v105-known-malformed-event-epoch",),
+        ).fetchone()
+        self.assertEqual(occurrence[0], source.source_object_id)
+        self.assertEqual(occurrence[1], source.sha256)
+        self.assertEqual(occurrence[2], "REJECTED")
+        self.assertIn("SURPLUS_CSV_FIELDS", occurrence[3])
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE} "
+                "WHERE source_epoch_id=? AND data_record_ordinal=3",
+                ("v105-known-malformed-event-epoch",),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE} WHERE source_epoch_id=?",
+                ("v105-known-malformed-event-epoch",),
+            ).fetchone()[0],
+            19,
+        )
+
+        noop_context = self.context(
+            namespace=COLLECTOR_EVENTS_SOURCE_NAMESPACE,
+            relative_path="events.csv",
+            epoch_id="v105-known-malformed-event-epoch",
+            source=source,
+            previous_records=20,
+            previous_size=len(raw),
+            previous_hash=source.sha256,
+            expected_start=21,
+            expected_end=20,
+            run_id="LIVE|HFMarketsKE-Live2|20261116_125446_93500228",
+        )
+        replay = self.run_in_transaction(write_collector_events_archive_facts, noop_context)
+        self.assertEqual((replay.occurrence_count, replay.fact_count, replay.rejected_count), (0, 0, 0))
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE} WHERE source_epoch_id=?",
+                ("v105-known-malformed-event-epoch",),
+            ).fetchone()[0],
+            20,
+        )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE} WHERE source_epoch_id=?",
+                ("v105-known-malformed-event-epoch",),
+            ).fetchone()[0],
+            19,
+        )
+
+    def test_v105_allowlisted_ordinal_must_remain_one_surplus_field(self) -> None:
+        raw = csv_bytes(
+            COLLECTOR_EVENTS_V1_HEADERS,
+            [event_row(run_id="20261116_125446_93500228") for _ in range(3)],
+        )
+        _, context = self._allowlisted_v105_event_context(
+            raw=raw,
+            epoch="v105-allowlist-no-longer-matches-epoch",
+            complete_records=3,
+        )
+        with self.assertRaisesRegex(RuntimeError, "no longer has exactly one surplus field"):
+            self.run_in_transaction(write_collector_events_archive_facts, context)
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {EVENT_QUALITY_TABLE} WHERE source_epoch_id=?",
+                ("v105-allowlist-no-longer-matches-epoch",),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                f"SELECT COUNT(*) FROM {EVENT_FACT_TABLE} WHERE source_epoch_id=?",
+                ("v105-allowlist-no-longer-matches-epoch",),
+            ).fetchone()[0],
+            0,
         )
 
     def test_short_and_surplus_width_rows_abort_and_roll_back(self) -> None:

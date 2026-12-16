@@ -1,9 +1,9 @@
-"""Typed, ordered and provenance-preserving storage for collector manifest history.
+"""Typed, ordered and provenance-preserving storage for collector manifests.
 
-The v1.06 manifest is an append-only two-column field/value stream. It must
-never be collapsed into a last-write-wins dictionary. The run-scope projection
-is derived from the complete accepted epoch and is only authoritative while
-that epoch remains active in source_path_control.
+The v1.05 and v1.06 manifests are append-only two-column field/value streams.
+They must never be collapsed into a last-write-wins dictionary. Collector
+version is checked against the verified SQLite catalogue descriptor. The
+run-scope projection is authoritative only for the active source epoch.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from collector_csv_contracts import (
     EXPECTED_SYMBOL,
     MANIFEST_HISTORY_SOURCE_CONTRACT,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
+    SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS,
 )
 from source_admission import FactWriteContext, FactWriteResult
 
@@ -38,7 +39,6 @@ MANIFEST_FACT_TABLE = "collector_manifest_entries"
 MANIFEST_SCOPE_TABLE = "collector_manifest_run_scope"
 
 _COLLECTOR_NAME = "JollaGoldReadOnlyCollector"
-_COLLECTOR_VERSION = "1.06"
 
 _RUN_STATUS_VALUES = {
     "STARTING",
@@ -207,6 +207,7 @@ def convert_manifest_history_row(
     *,
     data_record_ordinal: int,
     expected_run_id: str,
+    expected_collector_version: str | None = None,
 ) -> CollectorRowConversion:
     """Convert one ordered field/value occurrence without flattening its key.
 
@@ -222,6 +223,8 @@ def convert_manifest_history_row(
         raise ValueError("INVALID_DATA_RECORD_ORDINAL")
     if not isinstance(expected_run_id, str) or not expected_run_id:
         raise CollectorRowStructuralError("verified source run identity is missing")
+    if expected_collector_version not in SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS:
+        raise CollectorRowStructuralError("verified catalogue collector version is missing or unsupported")
 
     try:
         field = required_text(row, "field")
@@ -241,7 +244,7 @@ def convert_manifest_history_row(
     # These values must independently agree with the path/catalogue scope.
     expected_identity = {
         "collector_name": _COLLECTOR_NAME,
-        "collector_version": _COLLECTOR_VERSION,
+        "collector_version": expected_collector_version,
         "run_id": expected_run_id,
         "account_mode": EXPECTED_MODE,
         "server": EXPECTED_SERVER,
@@ -288,6 +291,16 @@ def convert_manifest_history_row(
         state_match = _tick_stream_key(field)
         final_status_match = _FINAL_STATUS_KEY.fullmatch(field)
         final_stalled_match = _FINAL_STALLED_KEY.fullmatch(field)
+        if expected_collector_version == "1.05" and (
+            state_match is not None
+            or final_status_match is not None
+            or final_stalled_match is not None
+            or field.startswith("tick_stream_state_")
+            or field.startswith("tick_stream_final_")
+        ):
+            raise CollectorRowStructuralError(
+                "v1.05 manifest contains v1.06-only tick-stream telemetry"
+            )
         if state_match is not None or final_status_match is not None:
             if value not in _TICK_STREAM_STATUS_VALUES:
                 return conversion(
@@ -446,6 +459,7 @@ def _project_manifest_history(
 
     collector_name = singleton_values.get("collector_name")
     collector_version = singleton_values.get("collector_version")
+    catalogued_collector_version = context.verified_source.catalogued_collector_version
     account_mode = singleton_values.get("account_mode")
     server = singleton_values.get("server")
     broker_company = singleton_values.get("broker_company")
@@ -509,7 +523,8 @@ def _project_manifest_history(
         scope_status = "PENDING"
     elif (
         collector_name == _COLLECTOR_NAME
-        and collector_version == _COLLECTOR_VERSION
+        and catalogued_collector_version in SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS
+        and collector_version == catalogued_collector_version
         and account_mode == EXPECTED_MODE
         and server == EXPECTED_SERVER
         and parsed_symbols == [EXPECTED_SYMBOL]
@@ -578,13 +593,23 @@ def write_manifest_history_archive_facts(
     """Write a verified manifest and refresh its derived projection atomically."""
     from auxiliary_csv_writer import write_auxiliary_csv_archive_facts
 
+    catalogued_version = context.verified_source.catalogued_collector_version
+
+    def converter(row, *, data_record_ordinal: int, expected_run_id: str):
+        return convert_manifest_history_row(
+            row,
+            data_record_ordinal=data_record_ordinal,
+            expected_run_id=expected_run_id,
+            expected_collector_version=catalogued_version,
+        )
+
     result = write_auxiliary_csv_archive_facts(
         db,
         context,
         contract=MANIFEST_HISTORY_SOURCE_CONTRACT,
         quality_table=MANIFEST_QUALITY_TABLE,
         fact_table=MANIFEST_FACT_TABLE,
-        converter=convert_manifest_history_row,
+        converter=converter,
         batch_size=batch_size,
     )
     _project_manifest_history(db, context)

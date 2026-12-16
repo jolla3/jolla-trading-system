@@ -36,6 +36,7 @@ from collector_csv_contracts import (
     CLOCK_SAMPLE_SOURCE_NAMESPACE,
     MANIFEST_HISTORY_SOURCE_NAMESPACE,
     SOURCE_CONTRACTS,
+    SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS,
     CsvSourceContract,
     SourceContractError,
     TICK_SOURCE_CONTRACT,
@@ -147,6 +148,7 @@ class _ObservationMetadata:
 class _CatalogueView:
     account_mode: str
     server: str
+    collector_version: str
     source_run_id: str
     head_sha256: str
     head_source_object_id: str
@@ -304,7 +306,7 @@ def _validate_run_source_path(source_path: Any, key: SourcePathKey) -> None:
 
 def _required_schema(connection: sqlite3.Connection) -> None:
     required = {
-        "runs": {"run_id", "source_path", "account_mode", "server"},
+        "runs": {"run_id", "source_path", "account_mode", "server", "collector_version"},
         "source_path_heads": {
             "run_id", "relative_path", "head_sha256",
             "head_source_object_id", "head_size", "observation_count",
@@ -726,7 +728,7 @@ def _read_metadata_snapshot(
         _required_schema(connection)
 
         runs = connection.execute(
-            "SELECT source_path, account_mode, server FROM runs WHERE run_id=?",
+            "SELECT source_path, account_mode, server, collector_version FROM runs WHERE run_id=?",
             (key.run_id,),
         ).fetchall()
         if len(runs) != 1:
@@ -735,6 +737,12 @@ def _read_metadata_snapshot(
                 f"Expected one runs row for {key.run_id!r}, found {len(runs)}",
             )
         account_mode, server = runs[0]["account_mode"], runs[0]["server"]
+        collector_version = runs[0]["collector_version"]
+        if collector_version not in SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS:
+            raise CatalogueIntegrityError(
+                "RUN_COLLECTOR_VERSION_UNSUPPORTED",
+                f"runs.collector_version must be one of {sorted(SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS)!r}; observed {collector_version!r}",
+            )
         _validate_run_source_path(runs[0]["source_path"], key)
         if account_mode != EXPECTED_MODE or server != EXPECTED_SERVER:
             raise CatalogueIntegrityError(
@@ -909,6 +917,7 @@ def _read_metadata_snapshot(
         return _CatalogueView(
             account_mode=account_mode,
             server=server,
+            collector_version=collector_version,
             source_run_id=source_run_id,
             head_sha256=head_row["head_sha256"],
             head_source_object_id=head_row["head_source_object_id"],
@@ -1389,6 +1398,7 @@ def build_path_snapshot(
         observed_record_count=current_verified.observed_row_count,
         header_fingerprint=current_verified.header_fingerprint,
         ends_with_line_terminator=current_verified.ends_with_line_terminator,
+        catalogued_collector_version=view.collector_version,
     )
     return SnapshotBundle(
         snapshot=snapshot,

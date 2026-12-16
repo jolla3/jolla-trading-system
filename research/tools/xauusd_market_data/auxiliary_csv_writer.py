@@ -24,6 +24,7 @@ from archive_catalogue import header_fingerprint, safe_join, source_object_id
 from collector_csv_common import (
     CollectorRowConversion,
     CollectorRowStructuralError,
+    conversion,
 )
 from collector_csv_contracts import (
     CLOCK_SAMPLE_SOURCE_CONTRACT,
@@ -246,6 +247,7 @@ def write_auxiliary_csv_archive_facts(
     fact_table: str,
     converter: RowConverter,
     batch_size: int = APPENDER_BATCH_SIZE,
+    rejected_surplus_field_ordinals: frozenset[int] = frozenset(),
 ) -> FactWriteResult:
     """Stream one registered collector CSV gzip object inside the caller's admission transaction.
 
@@ -267,6 +269,19 @@ def write_auxiliary_csv_archive_facts(
         raise ValueError("quality and fact tables must be distinct")
 
     expected_run_id, archive_path = _validate_context(context, contract)
+    if not isinstance(rejected_surplus_field_ordinals, frozenset) or any(
+        not isinstance(ordinal, int) or isinstance(ordinal, bool) or ordinal <= 0
+        for ordinal in rejected_surplus_field_ordinals
+    ):
+        raise ValueError("rejected_surplus_field_ordinals must be a frozenset of positive integers")
+    if rejected_surplus_field_ordinals and (
+        contract != COLLECTOR_EVENTS_SOURCE_CONTRACT
+        or context.key.run_id != "LIVE|HFMarketsKE-Live2|20261116_125446_93500228"
+        or context.key.source_relative_path != "events.csv"
+        or context.verified_source.catalogued_collector_version != "1.05"
+        or rejected_surplus_field_ordinals != frozenset({3})
+    ):
+        raise CollectorCsvWriteError("surplus-row rejection policy is not valid for this exact catalogued event source")
     source = context.verified_source
     if (
         not isinstance(source.original_size, int)
@@ -320,6 +335,7 @@ def write_auxiliary_csv_archive_facts(
     complete_records = 0
     incomplete_tail = False
     new_occurrence_count = 0
+    rejected_surplus_seen: set[int] = set()
     sentinel = object()
     hashing_reader: _HashingRawReader | None = None
 
@@ -390,11 +406,24 @@ def write_auxiliary_csv_archive_facts(
 
                             observed_records += 1
                             ordinal = row.data_record_ordinal
+                            expected_ordinal = complete_records + 1
+                            if ordinal != expected_ordinal:
+                                raise CollectorCsvWriteError(
+                                    "logical CSV ordinal discontinuity: "
+                                    f"expected={expected_ordinal} observed={ordinal}"
+                                )
                             if row.is_blank:
                                 raise CollectorCsvWriteError(
                                     f"blank logical collector record at ordinal {ordinal}"
                                 )
-                            if row.has_surplus_fields:
+                            allowlisted_surplus = ordinal in rejected_surplus_field_ordinals
+                            if allowlisted_surplus:
+                                if not row.has_surplus_fields or len(row.surplus_fields) != 1:
+                                    raise CollectorCsvWriteError(
+                                        "allowlisted malformed event ordinal no longer has exactly one surplus field"
+                                    )
+                                rejected_surplus_seen.add(ordinal)
+                            elif row.has_surplus_fields:
                                 raise CollectorCsvWriteError(
                                     f"surplus CSV fields at logical collector ordinal {ordinal}"
                                 )
@@ -415,13 +444,6 @@ def write_auxiliary_csv_archive_facts(
                                     f"incomplete non-terminal collector row at ordinal {ordinal}"
                                 )
 
-                            expected_ordinal = complete_records + 1
-                            if ordinal != expected_ordinal:
-                                raise CollectorCsvWriteError(
-                                    "logical CSV ordinal discontinuity: "
-                                    f"expected={expected_ordinal} observed={ordinal}"
-                                )
-
                             try:
                                 converted = converter(
                                     row,
@@ -432,6 +454,12 @@ def write_auxiliary_csv_archive_facts(
                                 raise CollectorCsvWriteError(
                                     f"collector source identity failure at ordinal {ordinal}: {exc}"
                                 ) from exc
+                            if allowlisted_surplus:
+                                converted = conversion(
+                                    "REJECTED",
+                                    set(converted.issue_codes) | {"SURPLUS_CSV_FIELDS"},
+                                    None,
+                                )
                             if (
                                 not isinstance(converted, CollectorRowConversion)
                                 or converted.quality_status not in {"ACCEPTED", "DEGRADED", "REJECTED"}
@@ -514,6 +542,10 @@ def write_auxiliary_csv_archive_facts(
                             if len(occurrence_rows) >= batch_size:
                                 flush_batch()
 
+                        if rejected_surplus_seen != set(rejected_surplus_field_ordinals):
+                            raise CollectorCsvWriteError(
+                                "configured malformed-row ordinal was not observed as the exact allowlisted surplus record"
+                            )
                         remainder = text_stream.read()
                         if remainder:
                             raise CollectorCsvWriteError(

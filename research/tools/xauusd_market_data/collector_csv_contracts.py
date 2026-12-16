@@ -1,7 +1,8 @@
-"""Explicit collector CSV source-family contracts.
+"""Explicit collector CSV source-family contracts for audited HFM archives.
 
-The tick contract remains the legacy default. Auxiliary contracts are bound
-to the exact v1.06 collector headers and run-local filenames.
+The ten normalized source families share the verified v1.05/v1.06 CSV
+headers. Collector version is bound separately to trusted catalogue metadata
+and the append-only manifest history.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 EXPECTED_MODE = "LIVE"
 EXPECTED_SERVER = "HFMarketsKE-Live2"
 EXPECTED_SYMBOL = "XAUUSD"
+SUPPORTED_NORMALIZED_COLLECTOR_VERSIONS = frozenset({"1.05", "1.06"})
 
 TICK_SOURCE_NAMESPACE = "hfm-mt5-ticks-v1"
 POLL_METRICS_SOURCE_NAMESPACE = "hfm-mt5-poll-metrics-v1"

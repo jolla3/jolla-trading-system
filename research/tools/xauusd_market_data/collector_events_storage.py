@@ -23,6 +23,11 @@ from source_admission import FactWriteContext, FactWriteResult
 
 EVENT_QUALITY_TABLE = "collector_event_occurrence_quality"
 EVENT_FACT_TABLE = "collector_events"
+_KNOWN_MALFORMED_EVENT_ROW = (
+    "LIVE|HFMarketsKE-Live2|20261116_125446_93500228",
+    "events.csv",
+    3,
+)
 
 COLLECTOR_EVENTS_DDL = f"""
 CREATE TABLE IF NOT EXISTS {EVENT_QUALITY_TABLE} (
@@ -155,6 +160,15 @@ def write_collector_events_archive_facts(
     """Boundedly load one events source object in the caller-owned transaction."""
     from auxiliary_csv_writer import write_auxiliary_csv_archive_facts
 
+    rejected_surplus_field_ordinals = (
+        frozenset({_KNOWN_MALFORMED_EVENT_ROW[2]})
+        if (
+            context.key.run_id == _KNOWN_MALFORMED_EVENT_ROW[0]
+            and context.key.source_relative_path == _KNOWN_MALFORMED_EVENT_ROW[1]
+            and context.verified_source.catalogued_collector_version == "1.05"
+        )
+        else frozenset()
+    )
     return write_auxiliary_csv_archive_facts(
         db,
         context,
@@ -163,4 +177,5 @@ def write_collector_events_archive_facts(
         fact_table=EVENT_FACT_TABLE,
         converter=convert_collector_event_row,
         batch_size=batch_size,
+        rejected_surplus_field_ordinals=rejected_surplus_field_ordinals,
     )

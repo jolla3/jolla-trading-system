@@ -199,9 +199,9 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
             connection.execute(
                 """
                 INSERT INTO runs
-                    (run_id, source_path, account_mode, server,
+                    (run_id, source_path, account_mode, server, collector_version,
                      first_seen_utc, last_ingested_utc)
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, '1.06', ?, ?)
                 """,
                 (
                     run_id,
@@ -275,9 +275,9 @@ class NormalizedIngestionWorkerTests(unittest.TestCase):
             connection.execute(
                 """
                 INSERT INTO runs
-                    (run_id, source_path, account_mode, server,
+                    (run_id, source_path, account_mode, server, collector_version,
                      first_seen_utc, last_ingested_utc)
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, '1.06', ?, ?)
                 """,
                 (
                     run_id,
