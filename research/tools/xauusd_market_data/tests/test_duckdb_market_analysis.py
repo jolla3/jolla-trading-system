@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -390,7 +390,7 @@ class DuckDBAdapterIntegrationTests(unittest.TestCase):
                 (loaded.verified_intervals[0].start_msc, loaded.verified_intervals[0].end_msc),
                 (1_000, 1_101),
             )
-            self.assertEqual(loaded.symbol_specification.tick_size, __import__("decimal").Decimal("0.01"))
+            self.assertEqual(loaded.symbol_specification.tick_size, Decimal("0.01"))
             self.assertEqual(report.metrics["tick_frequency"].tick_count, 1)
             self.assertEqual(report.metrics["spread_distribution"].valid_quote_count, 1)
             self.assertEqual(len(loaded.source_set_fingerprint), 64)
