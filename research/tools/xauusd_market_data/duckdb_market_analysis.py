@@ -323,6 +323,7 @@ def _load_quality_joined_rows(
              AND f.run_id = ?
             WHERE q.source_epoch_id IN ({placeholders})
               AND f.source_epoch_id IS NULL
+              AND UPPER(q.quality_status) <> 'REJECTED'
             """,
             [run_id, *epoch_ids],
         ).fetchone()[0]
@@ -331,6 +332,37 @@ def _load_quality_joined_rows(
                 f"{quality_table} has {orphan_count} orphan quality occurrence(s) in selected source epochs"
             )
     return joined
+
+
+def _load_rejected_orphan_quality(
+    connection: duckdb.DuckDBPyConnection,
+    *,
+    run_id: str,
+    facts_table: str,
+    quality_table: str,
+) -> list[dict[str, Any]]:
+    """Retain valid REJECTED occurrences, which intentionally have no fact row."""
+    return _rows(
+        connection,
+        f"""
+        SELECT q.source_epoch_id, q.data_record_ordinal,
+               q.source_object_id, q.source_sha256,
+               q.quality_status, q.issue_codes_json,
+               e.run_id AS epoch_run_id
+        FROM {quality_table} q
+        JOIN source_path_epochs e
+          ON e.source_epoch_id = q.source_epoch_id
+        LEFT JOIN {facts_table} f
+          ON f.source_epoch_id = q.source_epoch_id
+         AND f.data_record_ordinal = q.data_record_ordinal
+         AND f.run_id = ?
+        WHERE e.run_id = ?
+          AND UPPER(q.quality_status) = 'REJECTED'
+          AND f.source_epoch_id IS NULL
+        ORDER BY q.source_epoch_id, q.data_record_ordinal
+        """,
+        (run_id, run_id),
+    )
 
 
 def _quality_summary(rows: Sequence[Mapping[str, Any]], *, table: str) -> dict[str, Any]:
@@ -541,7 +573,7 @@ def _build_verified_intervals(
             and after == anchor
             and persisted == 0
             and not capped
-            and (returned < 0 or returned == before[1])
+            and (returned == -1 or returned == before[1])
         )
         if safe_retry:
             summary["unchanged_unqualified_polls"] += 1
@@ -627,6 +659,18 @@ def load_run_analysis(db_path: str | Path, run_id: str) -> RunAnalysisInput:
             quality_table="tick_poll_metric_occurrence_quality",
             epoch_ids=epoch_ids,
         )
+        tick_rejected_orphans = _load_rejected_orphan_quality(
+            connection,
+            run_id=run_id,
+            facts_table="tick_facts",
+            quality_table="tick_occurrence_quality",
+        )
+        poll_rejected_orphans = _load_rejected_orphan_quality(
+            connection,
+            run_id=run_id,
+            facts_table="tick_poll_metrics",
+            quality_table="tick_poll_metric_occurrence_quality",
+        )
         if not tick_rows:
             raise DuckDBAnalysisError(
                 f"run_id={run_id} has no tick facts; tick-derived metrics cannot be computed"
@@ -686,9 +730,10 @@ def load_run_analysis(db_path: str | Path, run_id: str) -> RunAnalysisInput:
             previous_time = tick.time_msc_server
 
         poll_quality_summary = _quality_summary(
-            poll_rows, table="tick_poll_metric_occurrence_quality"
+            poll_rows + poll_rejected_orphans,
+            table="tick_poll_metric_occurrence_quality",
         )
-        for row in poll_rows:
+        for row in poll_rows + poll_rejected_orphans:
             ordinal = int(row["data_record_ordinal"])
             if row["run_id"] != run_id or row["symbol"] != EXPECTED_SYMBOL:
                 raise DuckDBAnalysisError("tick poll metrics contain an unexpected symbol or run")
@@ -698,10 +743,19 @@ def load_run_analysis(db_path: str | Path, run_id: str) -> RunAnalysisInput:
             _source_identity(
                 row, epochs, identities, table="tick_poll_metric_occurrence_quality"
             )
+        for row in poll_rejected_orphans:
+            _source_identity(
+                row, epochs, identities, table="tick_poll_metric_occurrence_quality"
+            )
 
         tick_quality_summary = _quality_summary(
-            tick_rows, table="tick_occurrence_quality"
+            tick_rows + tick_rejected_orphans,
+            table="tick_occurrence_quality",
         )
+        for row in tick_rejected_orphans:
+            _source_identity(
+                row, epochs, identities, table="tick_occurrence_quality"
+            )
 
         facts_by_batch: dict[int, list[dict[str, Any]]] = defaultdict(list)
         for row in tick_rows:
