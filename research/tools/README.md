@@ -1318,3 +1318,42 @@ The final database size was 9,449,472 bytes with 42,499,330,048 bytes free.
 The SQLite catalogue and raw archive objects remained unchanged. This is
 real-data acceptance for four CSV families only; it is not JSON ingestion or
 ten-family coverage.
+
+
+## Read-only four-run descriptive report (2026-12-17)
+
+The report builder is `research/tools/xauusd_market_data/build_research_report.py`. It reads one selected DuckDB database in read-only mode and writes two repository artifacts:
+
+- `research/xauusd-four-run-research-report-20261217.md` — human-readable per-run findings and limitations.
+- `research/xauusd-four-run-research-report-20261217.json` — structured run metrics, quality counts, source fingerprints and supporting evidence.
+
+For the accepted four-STOPPED-run scratch profile, the reproducible command is:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 "$HOME/.venvs/jolla-xauusd-research/bin/python" -B \
+  research/tools/xauusd_market_data/build_research_report.py \
+  --db /mnt/storage/AI/jolla-market-research/research-preflight-xauusd-stopped-426-20261216.duckdb \
+  --force
+```
+
+The accepted scratch input for this report has SHA-256 `eef0e65954671ae99d3d4728fe6ea115dfad1ca0db04ae34c05464df96e21011`. The builder records the input database SHA-256 before and after analysis and must refuse successful completion if the database changes. It does not ingest, repair, checkpoint, or write normalized facts. The generator and its regression tests are part of the current implementation working tree and must be promoted with the documentation; a clean checkout needs the script file before this command can run. `--force` explicitly permits replacing the two existing report outputs; without it, existing outputs are not overwritten. Use the named isolated scratch database for this report, not the canonical `research.duckdb`.
+
+### Run outcomes are not metric-eligibility decisions
+
+The current coarse run outcomes are:
+
+- `NO_TICK_FACTS`: no normalized tick facts exist; tick-derived metrics are unavailable.
+- `LOADED_NO_ACCEPTED_TICKS`: facts exist, but none are accepted; accepted-tick metrics are unavailable.
+- `LOADED_NO_VERIFIED_COVERAGE`: accepted observations exist but no positive verified interval is available.
+- `NOT_ANALYZABLE`: an analysis error prevented computation.
+- `ANALYZED`: the current adapter computed descriptive outputs for the run. This does **not** mean every metric passed a metric-specific minimum-coverage, sample-size, uncertainty or source-quality gate. Those policies remain a separate required engineering step.
+
+Keep runs separate. Frequency uses accepted observations over verified covered duration; spread uses valid accepted Bid/Ask updates; quote gaps and realized log volatility must not bridge verified intervals. Do not interpolate gaps, pool different run IDs, infer UTC from broker-server timestamps, or treat the report as a BUY/SELL signal, strategy result or execution authorization. The 7 December run has only about 3.80 minutes of verified coverage and is not a like-for-like comparison with the approximately 13.53-hour main November run.
+
+### Clock evidence and symbol-specification caveats
+
+For the main run's largest accepted-tick gap (3,600,588 ms), the report's associated poll window is sequences 21,706–28,907 and has 720 clock samples. A separate diagnostic counted 721 samples over sequences 21,702–28,902. These are different sequence windows; state the bounds when comparing counts. The gap overlaps the captured 00:00–01:00 broker-server-time quote-session break, but this is supporting evidence, not proof of complete market history. The collector's OnTimer `TimeCurrent()` can reflect another Market Watch instrument, so `fresh_quote_crosscheck` is not proof of a fresh XAUUSD quote.
+
+The 7 December symbol specification has `tick_size=0.01` but zero tick-value, tick-value-loss and tick-value-profit fields, with `ZERO_TICK_VALUE*` issues. Price-space spread/return calculations do not require those monetary fields. Point conversion may use the positive tick size only with a degraded-specification caveat. Monetary valuation and tick-value-derived P&L must not be computed from this specification.
+
+The four-run report is preliminary descriptive research. A separate metric-specific eligibility policy must define minimum verified duration, accepted sample/return counts, quality dispositions and applicable symbol-specification requirements before any metric is considered eligible for downstream strategy research.

@@ -4668,4 +4668,40 @@ The first downstream report is descriptive and per-run. It must show source cove
 - Do not treat the 23,132 zero-persisted polls as 23,132 data failures; they are expected no-fresh-row outcomes, except for the separately degraded API-error poll.
 - Do not treat a clean batch reconciliation as proof of complete broker history, complete market coverage or a cadence/freshness SLO.
 - Do not turn the degraded Dec 7 symbol specification into an accepted contract specification. Price-unit metrics and any point conversion must retain the field-level caveat.
-- Next implementation gate: write and test the read-only per-run DuckDB adapter and interval builder against this contract, then produce a quality-labelled descriptive scratch report. Canonical promotion, RUNNING-run admission, independent history completeness, SLO acceptance, strategy evaluation and trading authorization remain separate decisions.
+- Completed for this slice on 2026-12-17: the read-only per-run DuckDB adapter/verified-interval analysis and a preliminary quality-labelled four-run scratch report were exercised against this contract. This closes the first descriptive-report implementation gate only. Metric-specific eligibility and sufficiency policies, canonical promotion, RUNNING-run admission, independent history completeness, SLO acceptance, strategy evaluation and trading authorization remain separate decisions.
+
+
+## 17.88 Preliminary four-run descriptive report and metric-eligibility boundary (2026-12-17)
+
+### Reported result and immutable input
+
+The first four-run descriptive report was generated from the isolated schema-v2 scratch database `research-preflight-xauusd-stopped-426-20261216.duckdb`, whose recorded SHA-256 is `eef0e65954671ae99d3d4728fe6ea115dfad1ca0db04ae34c05464df96e21011`. The generated artifacts are `research/xauusd-four-run-research-report-20261217.md` and its companion JSON. The report builder uses a read-only DuckDB connection and verifies the database SHA-256 before and after analysis; the operator run reported `DATABASE UNCHANGED: True`. The canonical `research.duckdb`, raw archive, SQLite catalogue and collector/runtime are outside this report operation.
+
+The four run outcomes are deliberately distinct:
+
+- `20261116_125446_93500228`: `LOADED_NO_ACCEPTED_TICKS` — 4,438 tick facts, all degraded; no verified coverage. The initial-window CopyTicks error 4403 and paused cursor remain quality evidence.
+- `20261118_215514_99190`: `NO_TICK_FACTS` — no normalized tick facts; its degraded API-error poll does not create or imply tick observations.
+- `20261118_215906_331088`: `ANALYZED` — 274,635 accepted and 5,402 degraded tick facts, with 48,706,546 ms (13.5296 h) verified coverage.
+- `20261207_222820_108564573`: `ANALYZED` — 887 accepted and 3,739 degraded tick facts, with 227,748 ms (about 3.80 min) verified coverage.
+
+### Meaning of the run outcome versus metric eligibility
+
+`ANALYZED` is the current coarse run-level execution outcome: tick facts exist, an analysis result was produced without an analysis error, accepted tick observations exist, and verified coverage is positive. It is **not** evidence that every metric passed its own eligibility or sample-sufficiency policy. In particular, the current classifier does not define minimum coverage, minimum sample/return counts, acceptable degraded fractions, or confidence/sensitivity requirements for each metric. Do not use the word `ANALYZED` as a green light for strategy research, cross-run pooling or a claim of representative market coverage.
+
+Retain the existing metric contracts: frequency uses accepted observations within verified intervals and verified duration as denominator; spread uses accepted valid Bid/Ask updates; quote gaps are calculated only within verified intervals; realized log volatility uses accepted explicit price updates and never bridges intervals. Keep price units and point-conversion assumptions explicit. The 7 December run's 3.80-minute verified interval and 20.12% coverage fraction are a short descriptive sample and must not be compared with the 13.53-hour November run as equivalent evidence. No minimum coverage threshold is established by this report.
+
+### Clock-window reconciliation for the main-run gap
+
+The report records the largest adjacent accepted-tick gap as 3,600,588 ms. Its associated poll range is sequence 21,706 through 28,907; the report's clock-sample count of 720 is scoped to that range. A separate earlier diagnostic counted 721 clock samples using sequence bounds 21,702 through 28,902. These are different query windows, not competing counts for an identical predicate and not evidence of a missing ingestion row. Future references must state their sequence bounds alongside any clock count.
+
+The recorded XAUUSD quote schedule places the gap across the midnight-to-01:00 broker-server-time break. Polls continued and the associated poll evidence shows no non-OK API result. This supports the interpretation that the gap coincides with the captured scheduled quote-session break; it is not proof that every quiet interval is scheduled or that broker history is complete. The collector's `TimeCurrent()` OnTimer observation can reflect the latest quote from any Market Watch instrument, not necessarily XAUUSD. A `fresh_quote_crosscheck` label, terminal connection or terminal trade-permission state is therefore not proof of a fresh XAUUSD quote or an open XAUUSD session. Broker-server timestamps remain unconverted absent independent clock mapping.
+
+### Symbol-specification limitation
+
+The 7 December symbol-specification occurrence is `DEGRADED`: `tick_size=0.01`, while `tick_value`, `tick_value_loss` and `tick_value_profit` are zero and carry `ZERO_TICK_VALUE*` issue codes. Price-space spread and log-return calculations do not require monetary tick value. A point conversion may use the separately recorded positive tick size only while retaining the degraded specification caveat. Monetary tick-value conversion, contract valuation and tick-value-derived P&L are unavailable from this specification and must not be inferred or fabricated.
+
+### Acceptance and next gate
+
+On the pinned local environment (Python 3.14.4), the focused adapter, report-builder and pure-analysis suites passed 19/19, 7/7 and 24/24 tests respectively (50/50 total). The generated report and JSON are preliminary descriptive artifacts tied to the exact scratch-database hash above; they do not establish full historical coverage, canonical-store readiness, SLO acceptance or a trading edge.
+
+Next, specify and test **metric-specific eligibility policies** before expanding the report's analytical claims. For each metric define required source families, accepted/degraded/rejected dispositions, continuity conditions, minimum verified duration, minimum observation/return counts, relevant symbol-specification fields and explicit not-eligible reasons. Keep execution outcome separate from eligibility. Do not invent thresholds from these four runs; choose and justify them independently, then add boundary and insufficiency fixtures. Canonical promotion, RUNNING-run admission, model training, strategy evaluation, order paths and broker execution remain out of scope.
